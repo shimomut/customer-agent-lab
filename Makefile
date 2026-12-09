@@ -1,0 +1,69 @@
+# Developer utilities. Run `make` or `make help` to list targets.
+#
+# Personal settings (profiles, model ID) go in local.mk, which is gitignored:
+#   TARGET_PROFILE = <test-account-profile>
+#   PLATFORM_PROFILE = <bedrock-profile>
+#   MODEL = <bedrock-model-or-inference-profile-id>
+-include local.mk
+
+PRODUCT          ?= products/example
+CHARTER          ?= first-time-setup
+TARGET_PROFILE   ?=
+PLATFORM_PROFILE ?=
+BEDROCK_REGION   ?= us-west-2
+MODEL            ?=
+ARGS             ?=
+
+UV  := uv
+CLI := $(UV) run customer-agent-lab
+
+.DEFAULT_GOAL := help
+.PHONY: help install lint format format-check test validate check run runs clean clean-runs
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@echo
+	@echo "  run settings: PRODUCT=$(PRODUCT) CHARTER=$(CHARTER) BEDROCK_REGION=$(BEDROCK_REGION)"
+	@echo "                TARGET_PROFILE=$(or $(TARGET_PROFILE),<unset>) PLATFORM_PROFILE=$(or $(PLATFORM_PROFILE),<default chain>) MODEL=$(or $(MODEL),<unset>)"
+
+install: ## Install dependencies and the Playwright browser
+	$(UV) sync
+	$(UV) run playwright install chromium
+
+lint: ## Run ruff lint
+	$(UV) run ruff check .
+
+format: ## Format code and apply lint fixes
+	$(UV) run ruff format .
+	$(UV) run ruff check --fix .
+
+format-check: ## Check formatting without changing files
+	$(UV) run ruff format --check .
+
+test: ## Run unit tests
+	$(UV) run pytest
+
+validate: ## Validate all product definitions and charters
+	$(CLI) validate products/*/
+
+check: lint format-check test validate ## Run everything CI runs
+
+run: ## Run a charter locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
+	@test -n "$(TARGET_PROFILE)" || { echo "TARGET_PROFILE is required (a dedicated test account profile)"; exit 1; }
+	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
+	$(CLI) run $(PRODUCT) --charter $(CHARTER) \
+		--target-profile $(TARGET_PROFILE) \
+		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
+		--bedrock-region $(BEDROCK_REGION) --model $(MODEL) $(ARGS)
+
+runs: ## List local runs with their outcome
+	@$(UV) run python scripts/list_runs.py runs
+
+clean: ## Remove caches and build artifacts
+	rm -rf .pytest_cache .ruff_cache dist build
+	find . -name __pycache__ -type d -not -path './.venv/*' -prune -exec rm -rf {} +
+
+clean-runs: ## Delete local run output in runs/ (asks first)
+	@test -d runs || { echo "no runs/ directory"; exit 0; }
+	@printf "Delete all local runs in runs/? [y/N] "; read ans; \
+		case "$$ans" in y|yes) rm -rf ./runs && echo "deleted runs/";; *) echo "aborted";; esac

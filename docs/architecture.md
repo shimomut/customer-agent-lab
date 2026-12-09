@@ -15,4 +15,20 @@ decisions). This page will track the as-built architecture as milestones land.
 ## Status
 
 - M0 (schemas, samples, lint/test): done
-- M1 (local prototype): not started
+- M1 (local prototype): done — see [ADR 0002](decisions/0002-local-prototype-tools.md)
+
+## Customer Agent tools (M1)
+
+| Tool | Module | Local backend | AgentCore backend (M3) |
+|---|---|---|---|
+| `search_guide`, `read_guide_section`, `list_guide_sections`, `open_guide_link` | `tools/guide.py` | httpx + BeautifulSoup | same |
+| `run_aws_cli` | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter |
+| `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser |
+| `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |
+
+## Run output
+
+`runs/<run_id>/manifest.json` (schema: `schemas/manifest.schema.json`) lists every
+evidence item and records product/charter/guide versions (sha256), models, region,
+outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
+conversation for debugging and is never given to the Judge (D3).

@@ -32,3 +32,6 @@ cdk.context.json
 .DS_Store
 .idea/
 .vscode/
+
+# Personal Makefile settings
+local.mk

@@ -26,11 +26,14 @@ live outside it; `schemas/` is the source of truth for data formats.
 
 ## Commands
 
+`make help` lists utility targets (`make check` runs everything CI runs). Underlying commands:
+
 ```bash
-uv sync                                          # install (Python 3.12)
+uv sync && uv run playwright install chromium    # install (Python 3.12)
 uv run pytest                                    # tests
 uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/*/   # validate product/charter files
+uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 ```
 
 ## Implementation rules

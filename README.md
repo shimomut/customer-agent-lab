@@ -12,7 +12,7 @@ goal in mind, and independently evaluates the results.
 Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
-> **Status:** early development (milestone M0: schemas and samples).
+> **Status:** early development (milestone M1: local prototype of the Customer Agent).
 > See [HANDOFF.md](HANDOFF.md) for the design and roadmap.
 
 ## Use cases
@@ -38,10 +38,33 @@ charter, the Judge's rubric, and the output format.
 Requires [uv](https://docs.astral.sh/uv/) (Python 3.12 is installed automatically).
 
 ```bash
-uv sync
-uv run pytest
-uv run customer-agent-lab validate products/example
+make install   # uv sync + Playwright Chromium
+make check     # lint, format check, tests, validate samples
+make help      # list all targets
 ```
+
+### Run a charter locally
+
+You need two AWS identities:
+
+- **Target**: a profile for a *dedicated test account* with customer-equivalent
+  permissions. The Customer Agent acts with these credentials.
+- **Platform**: a profile (or the default credential chain) that can call Amazon Bedrock
+  with the model you choose.
+
+```bash
+uv run customer-agent-lab run products/example --charter first-time-setup \
+  --target-profile <test-account-profile> \
+  --platform-profile <bedrock-profile> --bedrock-region us-west-2 \
+  --model <bedrock-model-or-inference-profile-id>
+```
+
+Or put `TARGET_PROFILE`, `PLATFORM_PROFILE`, and `MODEL` in a gitignored `local.mk`
+and run `make run` (`make runs` lists past runs).
+
+The CLI shows the target identity and asks for confirmation before starting. Evidence
+is written to `runs/<run_id>/` (`manifest.json`, `evidence/`, `journal.jsonl`), which
+is gitignored. Review it before sharing.
 
 ## Concepts
 
@@ -57,8 +80,8 @@ The files in `products/example/` are samples with placeholder values.
 ## Repository layout
 
 ```
-src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, config loading, CLI
-schemas/                  JSON Schema for product, charter, finding
+src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidence store, CLI
+schemas/                  JSON Schema for product, charter, finding, manifest
 products/example/         Sample product definition and charter
 tests/                    Unit tests
 docs/                     Architecture notes and decision records

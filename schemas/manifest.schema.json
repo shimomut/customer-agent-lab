@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/customer-agent-lab/schemas/manifest.schema.json",
+  "title": "Evidence manifest",
+  "description": "Everything collected in one run, handed to the Judge. Contains no executor reasoning (D3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "product", "charter", "guide", "conditions", "started_at", "ended_at", "outcome", "items"],
+  "properties": {
+    "run_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$" },
+    "product": { "$ref": "#/$defs/versioned" },
+    "charter": { "$ref": "#/$defs/versioned" },
+    "guide": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "value", "sha256"],
+        "properties": {
+          "type": { "enum": ["url", "s3", "file"] },
+          "value": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "fetched_at": { "type": "string" },
+          "path": { "type": "string", "description": "Snapshot of the guide text, relative to the run directory." }
+        }
+      }
+    },
+    "conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["models", "region", "stage", "backend"],
+      "properties": {
+        "models": { "type": "object", "additionalProperties": { "type": "string" } },
+        "region": { "type": "string" },
+        "stage": { "type": "string" },
+        "backend": { "enum": ["local", "agentcore"] },
+        "repeat_index": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "started_at": { "type": "string" },
+    "ended_at": { "type": "string" },
+    "elapsed_seconds": { "type": "number", "minimum": 0 },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["achieved", "not_achieved", "stuck", "budget_exhausted", "error"] },
+        "reported_by": { "enum": ["agent", "runner"] },
+        "summary": { "type": "string" }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input_tokens": { "type": "integer", "minimum": 0 },
+        "output_tokens": { "type": "integer", "minimum": 0 },
+        "total_tokens": { "type": "integer", "minimum": 0 },
+        "model_calls": { "type": "integer", "minimum": 0 },
+        "tool_calls": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["seq", "kind", "summary", "recorded_at"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "kind": { "enum": ["command", "screenshot", "page", "note", "approval", "guide", "browser"] },
+          "summary": { "type": "string" },
+          "recorded_at": { "type": "string" },
+          "path": { "type": ["string", "null"] },
+          "data": { "type": "object" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "versioned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256"],
+      "properties": {
+        "id": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

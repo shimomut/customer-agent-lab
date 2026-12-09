@@ -62,7 +62,12 @@
       "required": ["max_usd_per_run", "max_minutes_per_run"],
       "properties": {
         "max_usd_per_run": { "type": "number", "exclusiveMinimum": 0 },
-        "max_minutes_per_run": { "type": "integer", "exclusiveMinimum": 0 }
+        "max_minutes_per_run": { "type": "integer", "exclusiveMinimum": 0 },
+        "max_total_tokens_per_run": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "Cap on cumulative model tokens (input + output) for the Customer Agent."
+        }
       }
     },
     "tags": {
@@ -76,7 +81,12 @@
       "required": ["customer_agent", "judge"],
       "properties": {
         "customer_agent": { "type": "string", "minLength": 1 },
-        "judge": { "type": "string", "minLength": 1 }
+        "judge": { "type": "string", "minLength": 1 },
+        "browser_operator": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Model used inside the browser tool. Defaults to customer_agent."
+        }
       }
     }
   },

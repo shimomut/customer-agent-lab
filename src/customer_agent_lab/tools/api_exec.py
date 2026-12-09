@@ -1,0 +1,301 @@
+"""API/CLI execution tool.
+
+The Customer Agent runs AWS CLI commands the way a customer would. The local backend
+uses a subprocess; the AgentCore backend (M3) will use Code Interpreter. Both sit
+behind :class:`CommandRunner`.
+
+Credential handling (local backend):
+- Credentials are resolved in-process from a named profile and passed to the child
+  process as environment variables. ``HOME`` points at the run workspace and the AWS
+  config/credentials files are disabled, so ``--profile`` cannot reach other profiles.
+- Commands that print credentials are rejected, and all output is masked before it is
+  saved or returned. The model never sees keys or tokens.
+- Local file arguments (``file://``, ``fileb://``, local paths in ``aws s3 cp/mv/sync``)
+  must stay inside the run workspace.
+
+This is defense in depth for a local prototype, not a sandbox. Real isolation comes
+from the AgentCore runtime (M3) and test-account isolation (M4).
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from strands import tool
+
+from customer_agent_lab.evidence import EvidenceStore
+
+ALLOWED_EXECUTABLES = frozenset({"aws"})
+
+# (service, operation) pairs whose output is credentials.
+DENIED_OPERATIONS = frozenset(
+    {
+        ("configure", "*"),
+        ("sts", "get-session-token"),
+        ("sts", "get-federation-token"),
+        ("sts", "assume-role"),
+        ("sts", "assume-role-with-saml"),
+        ("sts", "assume-role-with-web-identity"),
+        ("sso", "get-role-credentials"),
+        ("ecr", "get-login-password"),
+        ("ecr-public", "get-login-password"),
+        ("codeartifact", "get-authorization-token"),
+        ("iam", "create-access-key"),
+        ("iam", "create-login-profile"),
+    }
+)
+DENIED_OPTIONS = frozenset({"--profile", "--debug"})
+LOCAL_PATH_S3_COMMANDS = frozenset({"cp", "mv", "sync"})
+MAX_OUTPUT_TO_MODEL = 6000
+
+
+class CommandRejected(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    argv: list[str]
+    exit_code: int
+    stdout: str
+    stderr: str
+    duration_seconds: float
+    timed_out: bool = False
+
+
+class CommandRunner(Protocol):
+    def run(self, argv: list[str], timeout_seconds: int) -> CommandResult: ...
+
+
+def _inside(path_text: str, workspace: Path) -> bool:
+    if path_text.startswith("~"):
+        return False
+    path = Path(path_text)
+    resolved = (path if path.is_absolute() else workspace / path).resolve()
+    return resolved == workspace.resolve() or workspace.resolve() in resolved.parents
+
+
+# Global options that take a value and may appear before the service name.
+GLOBAL_VALUE_OPTIONS = frozenset(
+    {
+        "--region",
+        "--output",
+        "--query",
+        "--endpoint-url",
+        "--color",
+        "--ca-bundle",
+        "--cli-read-timeout",
+        "--cli-connect-timeout",
+        "--cli-binary-format",
+        "--profile",
+    }
+)
+
+
+def _find_service_index(argv: list[str]) -> int | None:
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg.startswith("-"):
+            i += 2 if arg in GLOBAL_VALUE_OPTIONS else 1
+            continue
+        return i
+    return None
+
+
+def parse_and_check(command: str, workspace: Path) -> list[str]:
+    """Split a command line and enforce the local command policy. Returns argv."""
+    try:
+        argv = shlex.split(command)
+    except ValueError as e:
+        raise CommandRejected(f"could not parse command: {e}") from e
+    if not argv:
+        raise CommandRejected("empty command")
+    if argv[0] not in ALLOWED_EXECUTABLES:
+        raise CommandRejected(
+            f"only these executables are available: {', '.join(sorted(ALLOWED_EXECUTABLES))}. "
+            "Shell features (pipes, redirection, &&) are not supported."
+        )
+
+    service_idx = _find_service_index(argv)
+    service = argv[service_idx] if service_idx is not None else ""
+    op_idx = service_idx + 1 if service_idx is not None else None
+    operation = argv[op_idx] if op_idx is not None and op_idx < len(argv) else ""
+    if (service, "*") in DENIED_OPERATIONS or (service, operation) in DENIED_OPERATIONS:
+        raise CommandRejected(
+            f"'aws {service} {operation}' returns credentials and is not available"
+        )
+
+    for arg in argv[1:]:
+        if arg.split("=", 1)[0] in DENIED_OPTIONS:
+            raise CommandRejected(f"option {arg.split('=', 1)[0]} is not available")
+        value = arg.split("=", 1)[1] if arg.startswith("--") and "=" in arg else arg
+        for prefix in ("file://", "fileb://"):
+            if value.startswith(prefix) and not _inside(value[len(prefix) :], workspace):
+                raise CommandRejected(f"{prefix} paths must be inside the working directory")
+
+    if service == "s3" and operation in LOCAL_PATH_S3_COMMANDS and op_idx is not None:
+        # Syntax: aws s3 cp <src> <dst> [options]
+        for p in [a for a in argv[op_idx + 1 : op_idx + 3] if not a.startswith("-")]:
+            if not p.startswith("s3://") and not _inside(p, workspace):
+                raise CommandRejected("local paths must be inside the working directory")
+    return argv
+
+
+class LocalSubprocessRunner:
+    """Runs commands in a subprocess with credentials from a callable (refreshed per call)."""
+
+    def __init__(
+        self,
+        workspace: Path,
+        credentials: Callable[[], dict[str, str]],
+        region: str,
+        extra_env: dict[str, str] | None = None,
+    ) -> None:
+        self.workspace = workspace
+        self._credentials = credentials
+        self.region = region
+        self.extra_env = extra_env or {}
+
+    def _env(self) -> dict[str, str]:
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(self.workspace),
+            "LANG": "C.UTF-8",
+            "AWS_CONFIG_FILE": str(self.workspace / ".aws-config-disabled"),
+            "AWS_SHARED_CREDENTIALS_FILE": str(self.workspace / ".aws-credentials-disabled"),
+            "AWS_REGION": self.region,
+            "AWS_DEFAULT_REGION": self.region,
+            "AWS_PAGER": "",
+            "AWS_CLI_AUTO_PROMPT": "off",
+        }
+        env.update(self.extra_env)
+        env.update(self._credentials())
+        return env
+
+    def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
+        start = time.monotonic()
+        try:
+            proc = subprocess.run(  # argv is validated by parse_and_check
+                argv,
+                cwd=self.workspace,
+                env=self._env(),
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+                check=False,
+            )
+            return CommandResult(
+                argv, proc.returncode, proc.stdout, proc.stderr, time.monotonic() - start
+            )
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+            err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
+            return CommandResult(argv, -1, out, err, time.monotonic() - start, timed_out=True)
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_TO_MODEL) -> tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    head = text[: limit * 2 // 3]
+    tail = text[-limit // 3 :]
+    return f"{head}\n... [{len(text) - len(head) - len(tail)} characters omitted] ...\n{tail}", True
+
+
+def make_api_tool(runner: CommandRunner, store: EvidenceStore, timeout_seconds: int = 300) -> Any:
+    masker = store.masker
+
+    @tool
+    def run_aws_cli(command: str, purpose: str) -> dict[str, Any]:
+        """Run one AWS CLI command in the test account, as a customer would.
+
+        The command runs in your working directory with your customer credentials and
+        default region already configured. Shell features (pipes, redirection, &&, $VAR)
+        are not supported: pass a single `aws ...` command. To pass JSON, write it inline
+        or use file:// with a file you created in the working directory via the CLI.
+        Placeholders such as <account-id> in your command are filled in automatically.
+
+        Args:
+            command: The full command line, starting with `aws`.
+            purpose: One sentence on what you expect this command to do and why.
+        """
+        try:
+            argv = parse_and_check(masker.unmask(command), store.workspace_dir)
+        except CommandRejected as e:
+            store.record(
+                "command",
+                f"rejected: {command}",
+                data={"command": command, "purpose": purpose, "rejected": str(e)},
+            )
+            return {"status": "rejected", "reason": str(e)}
+
+        result = runner.run(argv, timeout_seconds)
+        stdout = masker.mask(result.stdout)
+        stderr = masker.mask(result.stderr)
+        item = store.record(
+            "command",
+            f"exit {result.exit_code}: {command}",
+            json_data={
+                "command": command,
+                "purpose": purpose,
+                "exit_code": result.exit_code,
+                "timed_out": result.timed_out,
+                "duration_seconds": round(result.duration_seconds, 2),
+                "stdout": stdout,
+                "stderr": stderr,
+            },
+            data={"exit_code": result.exit_code, "purpose": purpose},
+        )
+        out, out_cut = _truncate(stdout)
+        err, err_cut = _truncate(stderr, 3000)
+        return {
+            "status": "timed_out" if result.timed_out else "completed",
+            "exit_code": result.exit_code,
+            "stdout": out,
+            "stderr": err,
+            "truncated": out_cut or err_cut,
+            "evidence": item.path,
+        }
+
+    return run_aws_cli
+
+
+MAX_WRITE_BYTES = 1_000_000
+
+
+def make_file_tool(store: EvidenceStore) -> Any:
+    @tool
+    def write_file(path: str, content: str) -> dict[str, Any]:
+        """Create or overwrite a text file in your working directory, e.g. a file to
+        upload or a JSON document to pass with file://. Paths are relative to the
+        working directory that run_aws_cli uses.
+
+        Args:
+            path: Relative file path, e.g. "hello.txt" or "policies/bucket.json".
+            content: Text content of the file.
+        """
+        workspace = store.workspace_dir
+        if Path(path).is_absolute() or not _inside(path, workspace):
+            return {"status": "rejected", "reason": "path must be inside the working directory"}
+        data = store.masker.unmask(content).encode()
+        if len(data) > MAX_WRITE_BYTES:
+            return {"status": "rejected", "reason": f"content exceeds {MAX_WRITE_BYTES} bytes"}
+        target = workspace / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        store.record(
+            "command",
+            f"write_file {path} ({len(data)} bytes)",
+            text=content,
+            data={"tool": "write_file", "path": path, "bytes": len(data)},
+        )
+        return {"status": "written", "path": path, "bytes": len(data)}
+
+    return write_file

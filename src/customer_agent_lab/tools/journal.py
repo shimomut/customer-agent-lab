@@ -1,0 +1,101 @@
+"""Tools for recording the exploration itself: notes, approvals, and the final outcome."""
+
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+from strands import ToolContext, tool
+
+from customer_agent_lab.evidence import EvidenceStore
+
+NoteKind = Literal["stuck", "guess", "doc_gap", "observation", "agent_failure"]
+Outcome = Literal["achieved", "not_achieved", "stuck"]
+
+
+class ApprovalProvider(Protocol):
+    def request(self, action: str, reason: str) -> tuple[bool, str]: ...
+
+
+class ConsoleApproval:
+    """Asks the operator on the terminal. Denies when there is no interactive terminal."""
+
+    def request(self, action: str, reason: str) -> tuple[bool, str]:
+        if not sys.stdin.isatty():
+            return False, "denied: no interactive operator available"
+        print(f"\n[approval requested] {action}\n  reason: {reason}", file=sys.stderr)
+        answer = input("  approve? [y/N] ").strip().lower()
+        return (True, "approved by operator") if answer in ("y", "yes") else (False, "denied")
+
+
+class DenyAll:
+    def request(self, action: str, reason: str) -> tuple[bool, str]:
+        return False, "denied: approvals are disabled for this run"
+
+
+@dataclass
+class SessionState:
+    outcome: str | None = None
+    summary: str = ""
+    notes: dict[str, int] = field(default_factory=dict)
+
+
+def make_journal_tools(
+    store: EvidenceStore, state: SessionState, approvals: ApprovalProvider
+) -> list[Any]:
+    @tool
+    def record_note(kind: NoteKind, detail: str) -> dict[str, Any]:
+        """Record something notable about your exploration. Use it whenever:
+        - stuck: you cannot make progress at some point
+        - guess: you had to act on an assumption the guide does not support
+        - doc_gap: the guide is missing, wrong, or unclear about something you needed
+        - observation: the product behaved in a way worth noting (good or bad)
+        - agent_failure: a tool failed for reasons unrelated to the product
+
+        Args:
+            kind: One of stuck, guess, doc_gap, observation, agent_failure.
+            detail: What happened, concretely, with references to the guide where relevant.
+        """
+        item = store.record(
+            "note", f"{kind}: {detail[:200]}", data={"kind": kind, "detail": detail}
+        )
+        state.notes[kind] = state.notes.get(kind, 0) + 1
+        return {"recorded": item.seq}
+
+    @tool
+    def request_approval(action: str, reason: str) -> dict[str, Any]:
+        """Ask a human operator for approval before a high-impact action listed in your
+        constraints. Do not perform the action unless this returns approved=true.
+
+        Args:
+            action: The exact action you intend to take.
+            reason: Why it is needed for the goal.
+        """
+        approved, detail = approvals.request(action, reason)
+        store.record(
+            "approval",
+            f"{'approved' if approved else 'denied'}: {action[:160]}",
+            data={"action": action, "reason": reason, "approved": approved, "detail": detail},
+        )
+        return {"approved": approved, "detail": detail}
+
+    @tool(context=True)
+    def finish(outcome: Outcome, summary: str, tool_context: ToolContext) -> str:
+        """End the session when an exit criterion is met. Call this exactly once, last.
+
+        Args:
+            outcome: achieved (goal reached), not_achieved (an exit criterion other than
+                success was met), or stuck (cannot proceed).
+            summary: What you achieved or where and why you stopped, in a few sentences.
+        """
+        state.outcome, state.summary = outcome, summary
+        store.record(
+            "note",
+            f"finish: {outcome}",
+            data={"kind": "finish", "outcome": outcome, "summary": summary},
+        )
+        tool_context.agent.cancel(message=summary, after_current_tools=True)
+        return "Session ended."
+
+    return [record_note, request_approval, finish]

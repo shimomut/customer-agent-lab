@@ -6,8 +6,13 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "boto3>=1.44.22",
+    "httpx>=0.29.0",
     "jsonschema>=4.23",
+    "playwright>=1.65.3",
     "pyyaml>=6.0",
+    "strands-agents>=1.69.0",
 ]
 
 [project.scripts]
