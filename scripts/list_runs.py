@@ -12,9 +12,14 @@ def main(runs_dir: str) -> int:
         return 0
     for path in manifests:
         m = json.loads(path.read_text())
+        report_path = path.parent / "report.json"
+        judged = "-"
+        if report_path.exists():
+            r = json.loads(report_path.read_text())
+            judged = f"judge:{r['goal_achieved']} findings:{len(r['findings'])}"
         print(
             f"{m['run_id']}  {m['charter']['id']:<24} {m['outcome']['status']:<16} "
-            f"{m.get('elapsed_seconds', '-')}s"
+            f"{m.get('elapsed_seconds', '-')}s  {judged}"
         )
     return 0
 

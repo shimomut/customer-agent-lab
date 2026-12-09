@@ -12,13 +12,15 @@ TARGET_PROFILE   ?=
 PLATFORM_PROFILE ?=
 BEDROCK_REGION   ?= us-west-2
 MODEL            ?=
+JUDGE_MODEL      ?=
 ARGS             ?=
+RUN              ?= $(lastword $(sort $(wildcard runs/*/)))
 
 UV  := uv
 CLI := $(UV) run customer-agent-lab
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint format format-check test validate check run runs clean clean-runs
+.PHONY: help install lint format format-check test validate check run judge report runs clean clean-runs
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -55,6 +57,16 @@ run: ## Run a charter locally (needs TARGET_PROFILE and MODEL; extra flags via A
 		--target-profile $(TARGET_PROFILE) \
 		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
 		--bedrock-region $(BEDROCK_REGION) --model $(MODEL) $(ARGS)
+
+judge: ## Judge a run and write its report (RUN=runs/<run_id>, default: latest)
+	@test -n "$(RUN)" || { echo "no runs found; set RUN=runs/<run_id>"; exit 1; }
+	$(CLI) judge $(RUN) \
+		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
+		--bedrock-region $(BEDROCK_REGION) $(if $(JUDGE_MODEL),--model $(JUDGE_MODEL))
+
+report: ## Re-render report.md from report.json without a model (RUN=..., default: latest)
+	@test -n "$(RUN)" || { echo "no runs found; set RUN=runs/<run_id>"; exit 1; }
+	$(CLI) report $(RUN)
 
 runs: ## List local runs with their outcome
 	@$(UV) run python scripts/list_runs.py runs

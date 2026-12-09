@@ -11,8 +11,8 @@ from typing import Any, Literal
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
-SchemaKind = Literal["product", "charter", "finding", "manifest"]
-SCHEMA_KINDS: tuple[SchemaKind, ...] = ("product", "charter", "finding", "manifest")
+SchemaKind = Literal["product", "charter", "finding", "manifest", "report"]
+SCHEMA_KINDS: tuple[SchemaKind, ...] = ("product", "charter", "finding", "manifest", "report")
 
 
 class ValidationError(ValueError):

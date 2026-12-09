@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/customer-agent-lab/schemas/report.schema.json",
+  "title": "Judge report",
+  "description": "The Judge's verdict for one run. Each entry in findings must also validate against finding.schema.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "judged_at", "judge", "goal_achieved", "goal_assessment", "findings", "needs_human_confirmation"],
+  "properties": {
+    "run_id": { "type": "string" },
+    "judged_at": { "type": "string" },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "rubric"],
+      "properties": {
+        "model": { "type": "string" },
+        "rubric": { "type": "string" },
+        "usage": { "type": "object", "additionalProperties": { "type": "integer" } }
+      }
+    },
+    "goal_achieved": { "enum": ["yes", "partially", "no"] },
+    "goal_assessment": { "type": "string" },
+    "value_assessment": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "experienced", "notes"],
+        "properties": {
+          "value": { "type": "string" },
+          "experienced": { "enum": ["yes", "partially", "no", "not_tested"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "findings": { "type": "array", "items": { "type": "object" } },
+    "needs_human_confirmation": {
+      "type": "array",
+      "description": "IDs of critical/high findings that a human must confirm before they are final.",
+      "items": { "type": "string" }
+    },
+    "exploration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stuck_points": { "type": "array", "items": { "type": "string" } },
+        "guesses_beyond_guide": { "type": "array", "items": { "type": "string" } },
+        "agent_failures": { "type": "array", "items": { "type": "string" } },
+        "focus_coverage": { "type": "string" }
+      }
+    }
+  }
+}

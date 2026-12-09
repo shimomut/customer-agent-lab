@@ -12,7 +12,7 @@ goal in mind, and independently evaluates the results.
 Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
-> **Status:** early development (milestone M1: local prototype of the Customer Agent).
+> **Status:** early development (milestones M1-M2: local Customer Agent, Judge, and reports).
 > See [HANDOFF.md](HANDOFF.md) for the design and roadmap.
 
 ## Use cases
@@ -64,7 +64,9 @@ and run `make run` (`make runs` lists past runs).
 
 The CLI shows the target identity and asks for confirmation before starting. Evidence
 is written to `runs/<run_id>/` (`manifest.json`, `evidence/`, `journal.jsonl`), which
-is gitignored. Review it before sharing.
+is gitignored. After the run, the Judge writes `report.json` and `report.md` to the
+same directory (skip with `--no-judge`; re-judge with `customer-agent-lab judge
+runs/<run_id>`, or `make judge`). Review output before sharing.
 
 ## Concepts
 
@@ -72,7 +74,8 @@ is gitignored. Review it before sharing.
 |---|---|---|
 | `products/<product>/product.yaml` | Guide sources, target account/region, allowed domains, budget, models | [product](schemas/product.schema.json) |
 | `products/<product>/charters/<id>.yaml` | Exploratory test instruction (not a script) | [charter](schemas/charter.schema.json) |
-| Finding (Judge output) | One issue with severity, evidence, and recommendation | [finding](schemas/finding.schema.json) |
+| `runs/<run_id>/manifest.json` | Evidence collected in one run | [manifest](schemas/manifest.schema.json) |
+| `runs/<run_id>/report.json` | Judge verdict and findings | [report](schemas/report.schema.json), [finding](schemas/finding.schema.json) |
 
 Products and charters are configuration data; adding one requires no redeployment.
 The files in `products/example/` are samples with placeholder values.
@@ -81,7 +84,7 @@ The files in `products/example/` are samples with placeholder values.
 
 ```
 src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidence store, CLI
-schemas/                  JSON Schema for product, charter, finding, manifest
+schemas/                  JSON Schema for product, charter, finding, manifest, report
 products/example/         Sample product definition and charter
 tests/                    Unit tests
 docs/                     Architecture notes and decision records

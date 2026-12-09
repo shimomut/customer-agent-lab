@@ -186,27 +186,32 @@ class Guide:
         return GuidePage("url", url, title, text, links)
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        terms = set(_WORD.findall(query.lower()))
-        if not terms:
-            return []
-        scored = []
-        for s in self.sections:
-            words = _WORD.findall((s.heading + " " + s.text).lower())
-            hits = sum(1 for w in words if w in terms)
-            coverage = len(terms & set(words))
-            heading_bonus = len(terms & set(_WORD.findall(s.heading.lower())))
-            if coverage:
-                scored.append((coverage * 10 + heading_bonus * 5 + min(hits, 20), s))
-        scored.sort(key=lambda x: (-x[0], x[1].index))
-        return [
-            {
-                "index": s.index,
-                "page": s.page,
-                "heading": s.heading,
-                "snippet": _snippet(s.text, terms),
-            }
-            for _, s in scored[:limit]
-        ]
+        return search_sections(self.sections, query, limit)
+
+
+def search_sections(sections: list[Section], query: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Rank sections by query-term coverage, heading matches, then hit count."""
+    terms = set(_WORD.findall(query.lower()))
+    if not terms:
+        return []
+    scored = []
+    for s in sections:
+        words = _WORD.findall((s.heading + " " + s.text).lower())
+        hits = sum(1 for w in words if w in terms)
+        coverage = len(terms & set(words))
+        heading_bonus = len(terms & set(_WORD.findall(s.heading.lower())))
+        if coverage:
+            scored.append((coverage * 10 + heading_bonus * 5 + min(hits, 20), s))
+    scored.sort(key=lambda x: (-x[0], x[1].index))
+    return [
+        {
+            "index": s.index,
+            "page": s.page,
+            "heading": s.heading,
+            "snippet": _snippet(s.text, terms),
+        }
+        for _, s in scored[:limit]
+    ]
 
 
 def _snippet(text: str, terms: set[str], width: int = 300) -> str:

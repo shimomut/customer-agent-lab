@@ -60,6 +60,8 @@ def _run(args: argparse.Namespace) -> int:
         record_video=args.record_video,
         approvals=DenyAll() if args.no_approvals else ConsoleApproval(),
         confirm_target=_confirm_target(args.yes),
+        judge=not args.no_judge,
+        on_judge_error=lambda d, e: print(f"judge failed for {d}: {e}", file=sys.stderr),
     )
     try:
         run_dirs = run_charter(opts)
@@ -68,7 +70,50 @@ def _run(args: argparse.Namespace) -> int:
         return 1
     for d in run_dirs:
         print(f"\nrun complete: {d}/manifest.json")
+        if (d / "report.md").exists():
+            print(f"report:       {d}/report.md")
     return 0
+
+
+def _judge(args: argparse.Namespace) -> int:
+    import boto3
+    from strands.models import BedrockModel
+
+    from customer_agent_lab.agents.judge.judge import JudgeError
+    from customer_agent_lab.runner import judge_and_report
+
+    session = boto3.Session(profile_name=args.platform_profile, region_name=args.bedrock_region)
+    status = 0
+    for run_dir in args.run_dirs:
+        try:
+            manifest = config.load("manifest", run_dir / "manifest.json")
+            model_id = args.model or manifest["conditions"]["models"].get("judge")
+            if not model_id:
+                raise JudgeError("no judge model recorded; pass --model")
+            path = judge_and_report(
+                run_dir,
+                BedrockModel(model_id=model_id, boto_session=session),
+                model_id,
+                Path.cwd(),
+            )
+            print(f"report: {path}")
+        except (JudgeError, config.ValidationError, OSError) as e:
+            print(f"error: {run_dir}: {e}", file=sys.stderr)
+            status = 1
+    return status
+
+
+def _report(args: argparse.Namespace) -> int:
+    from customer_agent_lab.report import write_report
+
+    status = 0
+    for run_dir in args.run_dirs:
+        if not (run_dir / "report.json").exists():
+            print(f"error: {run_dir} has not been judged yet (run `judge` first)", file=sys.stderr)
+            status = 1
+            continue
+        print(f"report: {write_report(run_dir)}")
+    return status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -98,6 +143,16 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--record-video", action="store_true", help="record browser video")
     p_run.add_argument("--no-approvals", action="store_true", help="deny all approval requests")
     p_run.add_argument("--yes", action="store_true", help="skip the target-account confirmation")
+    p_run.add_argument("--no-judge", action="store_true", help="collect evidence only")
+
+    p_judge = sub.add_parser("judge", help="judge finished runs and write report.json/report.md")
+    p_judge.add_argument("run_dirs", nargs="+", type=Path)
+    p_judge.add_argument("--model", help="judge model (default: the one recorded in the run)")
+    p_judge.add_argument("--platform-profile", help="AWS profile used to call Amazon Bedrock")
+    p_judge.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
+
+    p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
+    p_report.add_argument("run_dirs", nargs="+", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -107,6 +162,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if problems else 0
     if args.command == "run":
         return _run(args)
+    if args.command == "judge":
+        return _judge(args)
+    if args.command == "report":
+        return _report(args)
     return 2
 
 

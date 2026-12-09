@@ -34,6 +34,7 @@ uv run pytest                                    # tests
 uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/*/   # validate product/charter files
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
+uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
 ```
 
 ## Implementation rules

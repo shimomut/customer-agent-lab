@@ -16,6 +16,7 @@ decisions). This page will track the as-built architecture as milestones land.
 
 - M0 (schemas, samples, lint/test): done
 - M1 (local prototype): done — see [ADR 0002](decisions/0002-local-prototype-tools.md)
+- M2 (Judge and report): done — see [ADR 0003](decisions/0003-judge-and-report.md)
 
 ## Customer Agent tools (M1)
 
@@ -32,3 +33,11 @@ decisions). This page will track the as-built architecture as milestones land.
 evidence item and records product/charter/guide versions (sha256), models, region,
 outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
 conversation for debugging and is never given to the Judge (D3).
+
+## Judge (M2)
+
+Inputs: `manifest.json`, `inputs/charter.yaml`, guide snapshots, evidence files.
+Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
+`view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
+(`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
+`report.md` rendered by `report.py` (HANDOFF.md section 7 structure).

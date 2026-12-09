@@ -16,3 +16,8 @@ def test_validate_reports_invalid_charter(tmp_path):
     )
     (tmp_path / "charters" / "bad.yaml").write_text("id: bad\npurpose: test\n")
     assert main(["validate", str(tmp_path)]) == 1
+
+
+def test_report_requires_judged_run(tmp_path, capsys):
+    assert main(["report", str(tmp_path)]) == 1
+    assert "has not been judged yet" in capsys.readouterr().err

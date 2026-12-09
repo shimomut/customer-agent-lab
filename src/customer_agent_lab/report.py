@@ -1,0 +1,186 @@
+"""Render a human-readable Markdown report from manifest.json and report.json.
+
+Deterministic (no model calls), so it is unit-tested and can be re-run at any time.
+Structure follows HANDOFF.md section 7.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from customer_agent_lab import config
+from customer_agent_lab.agents.judge.models import SEVERITY_ORDER
+
+NOTE_LABELS = {
+    "stuck": "Stuck",
+    "guess": "Guessed beyond the guide",
+    "doc_gap": "Documentation gap (claimed by the agent)",
+    "agent_failure": "Agent-side failure",
+    "observation": "Observation",
+}
+
+
+def _cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def _usage_line(usage: dict[str, Any] | None) -> str:
+    if not usage:
+        return "n/a"
+    return (
+        f"{usage.get('total_tokens', 0):,} tokens ({usage.get('input_tokens', 0):,} in / "
+        f"{usage.get('output_tokens', 0):,} out)"
+    )
+
+
+def render(manifest: dict[str, Any], report: dict[str, Any]) -> str:
+    findings = report["findings"]
+    counts = Counter(f["severity"] for f in findings)
+    cond = manifest["conditions"]
+    out: list[str] = []
+    w = out.append
+
+    w(f"# Report: {manifest['product']['id']} / {manifest['charter']['id']}")
+    w("")
+    w(f"Run `{manifest['run_id']}` · judged {report['judged_at']}")
+    w("")
+
+    # 1. Summary
+    w("## 1. Summary")
+    w("")
+    w("| | |")
+    w("|---|---|")
+    w(f"| Goal achieved (Judge) | **{report['goal_achieved']}** |")
+    w(f"| Outcome reported by the agent | {manifest['outcome']['status']} |")
+    sev = ", ".join(f"{s}: {counts.get(s, 0)}" for s in SEVERITY_ORDER)
+    w(f"| Findings | {len(findings)} ({sev}) |")
+    if report["needs_human_confirmation"]:
+        ids = ", ".join(report["needs_human_confirmation"])
+        w(f"| Needs human confirmation | {ids} |")
+    w(f"| Elapsed | {manifest.get('elapsed_seconds', 'n/a')} s |")
+    w(f"| Customer Agent usage | {_usage_line(manifest.get('usage'))} |")
+    w(f"| Judge usage | {_usage_line(report['judge'].get('usage'))} |")
+    w("| Runs | 1 |")
+    w("")
+    w(report["goal_assessment"])
+    w("")
+    if report.get("value_assessment"):
+        w("**Promised value**")
+        w("")
+        w("| Value | Experienced | Notes |")
+        w("|---|---|---|")
+        for v in report["value_assessment"]:
+            w(f"| {_cell(v['value'])} | {v['experienced']} | {_cell(v['notes'])} |")
+        w("")
+
+    # 2. Run conditions
+    w("## 2. Run conditions")
+    w("")
+    w(f"- Product: `{manifest['product']['id']}` (sha256 `{manifest['product']['sha256'][:12]}`)")
+    w(f"- Charter: `{manifest['charter']['id']}` (sha256 `{manifest['charter']['sha256'][:12]}`)")
+    for g in manifest["guide"]:
+        w(f"- Guide ({g['type']}): {g['value']} (sha256 `{g['sha256'][:12]}`)")
+    models = {**cond["models"], "judge": report["judge"]["model"]}  # the judge that wrote this
+    w("- Models: " + ", ".join(f"{k}: `{v}`" for k, v in models.items()))
+    w(f"- Rubric: {report['judge']['rubric']}")
+    w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
+    w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
+    w("")
+
+    # 3. Findings list
+    w("## 3. Findings")
+    w("")
+    if findings:
+        w("| ID | Severity | Category | Title |")
+        w("|---|---|---|---|")
+        for f in findings:
+            w(
+                f"| [{f['id']}](#{f['id'].lower()}) | {f['severity']} | {f['category']} | "
+                f"{_cell(f['title'])} |"
+            )
+    else:
+        w("No findings.")
+    w("")
+
+    # 4. Details
+    w("## 4. Finding details")
+    w("")
+    for f in findings:
+        w(f"### {f['id']}")
+        w("")
+        w(f"**{f['title']}**")
+        w("")
+        confirm = (
+            " · needs human confirmation" if f["id"] in report["needs_human_confirmation"] else ""
+        )
+        w(
+            f"- Severity: {f['severity']} · Category: {f['category']} · "
+            f"Confidence: {f.get('confidence', 'n/a')}{confirm}"
+        )
+        w(f"- Goal impact: {f['goal_impact']}")
+        if f.get("guide_reference"):
+            w(f"- Guide reference: {f['guide_reference']}")
+        if f.get("expected"):
+            w(f"- Expected: {f['expected']}")
+        w(f"- Actual: {f['actual']}")
+        if f.get("steps_to_reproduce"):
+            w("- Steps to reproduce:")
+            for i, step in enumerate(f["steps_to_reproduce"], 1):
+                w(f"  {i}. {step}")
+        w("- Evidence: " + ", ".join(f"`{e}`" for e in f["evidence"]))
+        if f.get("recommendation"):
+            w(f"- Recommendation: {f['recommendation']}")
+        w("")
+
+    # 5. Exploration log
+    w("## 5. Exploration log")
+    w("")
+    exp = report.get("exploration") or {}
+    for key, label in (
+        ("stuck_points", "Stuck points"),
+        ("guesses_beyond_guide", "Guesses beyond the guide"),
+        ("agent_failures", "Agent-side failures"),
+    ):
+        w(f"**{label}** (Judge): " + ("" if exp.get(key) else "none"))
+        for x in exp.get(key) or []:
+            w(f"- {x}")
+        w("")
+    if exp.get("focus_coverage"):
+        w(f"**Focus coverage**: {exp['focus_coverage']}")
+        w("")
+    notes = [
+        i for i in manifest["items"] if i["kind"] == "note" and i["data"].get("kind") in NOTE_LABELS
+    ]
+    w("**Notes recorded by the agent**")
+    w("")
+    if notes:
+        for n in notes:
+            w(f"- #{n['seq']} {NOTE_LABELS[n['data']['kind']]}: {n['data'].get('detail', '')}")
+    else:
+        w("none")
+    w("")
+
+    # 6. Appendix
+    w("## 6. Appendix: evidence")
+    w("")
+    w("| # | Kind | Summary | File |")
+    w("|---|---|---|---|")
+    for i in manifest["items"]:
+        path = f"`{i['path']}`" if i["path"] else ""
+        w(f"| {i['seq']} | {i['kind']} | {_cell(i['summary'])[:160]} | {path} |")
+    w("")
+    w("Traces: not available for local runs.")
+    w("")
+    return "\n".join(out)
+
+
+def write_report(run_dir: Path) -> Path:
+    manifest = config.load("manifest", run_dir / "manifest.json")
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    config.validate("report", report, source=str(run_dir / "report.json"))
+    path = run_dir / "report.md"
+    path.write_text(render(manifest, report), encoding="utf-8")
+    return path

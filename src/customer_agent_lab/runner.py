@@ -59,6 +59,8 @@ class RunOptions:
     # Called with the target identity before anything runs; return False to abort.
     confirm_target: Callable[[TargetIdentity], bool] = lambda _: True
     callback_handler: Any = None
+    judge: bool = True
+    on_judge_error: Callable[[Path, Exception], None] = lambda _d, _e: None
 
 
 def _sha256_file(path: Path) -> str:
@@ -125,19 +127,44 @@ def run_charter(opts: RunOptions) -> list[Path]:
     }
     repeat = opts.repeat or charter.get("repeat", 1)
     run_dirs = []
+    repo_root = opts.product_dir.resolve().parents[1]
     for i in range(1, repeat + 1):
-        run_dirs.append(
-            _run_once(
-                opts, product, charter, models, region, identity, target, bedrock, versions, i
-            )
+        run_dir = _run_once(
+            opts,
+            product,
+            charter,
+            charter_path,
+            models,
+            region,
+            identity,
+            target,
+            bedrock,
+            versions,
+            i,
         )
+        run_dirs.append(run_dir)
+        if opts.judge:
+            try:
+                judge_and_report(run_dir, bedrock(models["judge"]), models["judge"], repo_root)
+            except Exception as e:  # keep the run's evidence even if judging fails
+                opts.on_judge_error(run_dir, e)
     return run_dirs
+
+
+def judge_and_report(run_dir: Path, model: Any, model_id: str, repo_root: Path) -> Path:
+    """Judge a finished run and render report.md. Returns the report path."""
+    from customer_agent_lab.agents.judge.judge import judge_run
+    from customer_agent_lab.report import write_report
+
+    judge_run(run_dir, model, model_id, repo_root)
+    return write_report(run_dir)
 
 
 def _run_once(
     opts: RunOptions,
     product: dict[str, Any],
     charter: dict[str, Any],
+    charter_path: Path,
     models: dict[str, str],
     region: str,
     identity: TargetIdentity,
@@ -149,6 +176,10 @@ def _run_once(
     run_id = new_run_id()
     masker = Masker({identity.account: "<account-id>"})
     store = EvidenceStore(opts.runs_root, run_id, masker)
+    # Exact charter bytes this run used, so the Judge reads the same version (sha256 matches).
+    snapshot = store.run_dir / "inputs" / "charter.yaml"
+    snapshot.parent.mkdir(exist_ok=True)
+    snapshot.write_bytes(charter_path.read_bytes())
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
     time_limit = TimeLimit(product["budget"]["max_minutes_per_run"] * 60)
