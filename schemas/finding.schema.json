@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/customer-agent-lab/schemas/finding.schema.json",
+  "title": "Finding",
+  "description": "A single issue determined by the Judge, backed by evidence. Severity reflects impact on the goal.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "severity", "category", "title", "goal_impact", "actual", "evidence"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^F-\\d{3,}$" },
+    "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+    "category": { "enum": ["bug", "documentation", "ux", "security", "cost", "agent-failure"] },
+    "title": { "type": "string", "minLength": 1 },
+    "goal_impact": { "type": "string", "minLength": 1 },
+    "steps_to_reproduce": { "type": "array", "items": { "type": "string" } },
+    "expected": { "type": "string", "description": "What the guide says should happen." },
+    "actual": { "type": "string", "minLength": 1 },
+    "guide_reference": { "type": "string" },
+    "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "recommendation": { "type": "string" },
+    "confidence": { "enum": ["high", "medium", "low"] }
+  }
+}

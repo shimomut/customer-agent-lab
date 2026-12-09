@@ -1,0 +1,70 @@
+"""Load and validate product definitions, charters, and findings against JSON Schema."""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from importlib import resources
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+
+SchemaKind = Literal["product", "charter", "finding"]
+SCHEMA_KINDS: tuple[SchemaKind, ...] = ("product", "charter", "finding")
+
+
+class ValidationError(ValueError):
+    """Raised when a document does not match its schema."""
+
+    def __init__(self, kind: str, source: str, errors: list[str]) -> None:
+        self.kind = kind
+        self.source = source
+        self.errors = errors
+        super().__init__(f"invalid {kind} ({source}):\n  " + "\n  ".join(errors))
+
+
+def _schema_dir() -> Path:
+    # Installed wheel: schemas are force-included into the package.
+    packaged = resources.files("customer_agent_lab") / "schemas"
+    if packaged.is_dir():
+        return Path(str(packaged))
+    # Source checkout / editable install: repository-root schemas/.
+    return Path(__file__).resolve().parents[2] / "schemas"
+
+
+@cache
+def _validator(kind: SchemaKind) -> Draft202012Validator:
+    path = _schema_dir() / f"{kind}.schema.json"
+    schema = json.loads(path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, format_checker=FormatChecker())
+
+
+def _path(parts: Any) -> str:
+    return "/".join(str(p) for p in parts)
+
+
+def validate(kind: SchemaKind, data: Any, source: str = "<data>") -> None:
+    """Validate ``data`` against the schema for ``kind``; raise ValidationError on failure."""
+    errors = sorted(_validator(kind).iter_errors(data), key=lambda e: _path(e.absolute_path))
+    if errors:
+        messages = [f"{_path(e.absolute_path) or '<root>'}: {e.message}" for e in errors]
+        raise ValidationError(kind, source, messages)
+
+
+def load(kind: SchemaKind, path: str | Path) -> dict[str, Any]:
+    """Read a YAML (or JSON) file, validate it, and return the parsed document."""
+    path = Path(path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    validate(kind, data, source=str(path))
+    return data
+
+
+def load_product(path: str | Path) -> dict[str, Any]:
+    return load("product", path)
+
+
+def load_charter(path: str | Path) -> dict[str, Any]:
+    return load("charter", path)

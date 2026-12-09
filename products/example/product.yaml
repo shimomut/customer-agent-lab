@@ -1,0 +1,25 @@
+# Sample product definition. Safe to publish: placeholders only.
+# Real product definitions (account IDs, role names, non-public stages) belong
+# outside this repository, e.g. in the platform S3 bucket.
+id: example
+name: Amazon S3 (example)
+guide:
+  - type: url
+    value: https://docs.aws.amazon.com/AmazonS3/latest/userguide/GetStartedWithS3.html
+target:
+  account_role_arn: arn:aws:iam::<test-account-id>:role/<customer-like-role>
+  regions: [us-west-2]
+  stage: prod
+  endpoint_overrides: {}
+allowed_domains:
+  - docs.aws.amazon.com
+  - console.aws.amazon.com
+  - signin.aws.amazon.com
+budget:
+  max_usd_per_run: 5
+  max_minutes_per_run: 30
+tags:
+  product: example
+model:
+  customer_agent: <bedrock-model-or-inference-profile-id>
+  judge: <bedrock-model-or-inference-profile-id>

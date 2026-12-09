@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+Working rules for Claude Code in this repository. The full design lives in
+[HANDOFF.md](HANDOFF.md) — read it before non-trivial work.
+
+## This repository will be public
+
+Never commit, even in samples, tests, comments, or commit messages:
+credentials, account IDs, email addresses, internal domains/URLs/tool names,
+unreleased features or endpoints, non-public stages, or real test results.
+Use placeholders such as `<test-account-id>`. Non-public configuration must be
+loadable from outside the repo (see HANDOFF.md D13).
+
+## Decisions
+
+Follow HANDOFF.md §3 (D1–D14) as-is. To change one, propose it with reasoning;
+once accepted, record it as an ADR in `docs/decisions/NNNN-title.md`.
+Answers to HANDOFF.md §10 open questions also go there. Do not implement
+AgentCore features from guesses — check current official docs first.
+
+## Layout
+
+See [docs/decisions/0001-repository-layout.md](docs/decisions/0001-repository-layout.md).
+Agent code is the `customer_agent_lab` package under `src/`; Lambdas and infra
+live outside it; `schemas/` is the source of truth for data formats.
+
+## Commands
+
+```bash
+uv sync                                          # install (Python 3.12)
+uv run pytest                                    # tests
+uv run ruff check . && uv run ruff format .      # lint + format
+uv run customer-agent-lab validate products/*/   # validate product/charter files
+```
+
+## Implementation rules
+
+- Python 3.12, uv, ruff, pytest. Keep `ruff check`, `ruff format --check`, and `pytest` green.
+- Unit-test all logic that does not call a model (schema validation, reports, Janitor).
+- Tools return structured data. Never put raw screenshots or DOM in the agent's context (D2).
+- Tools sit behind interfaces with local (subprocess, Playwright) and AgentCore backends.
+- The Judge must not see the Customer Agent's reasoning — only charter, guide, and evidence (D3).
+- Model IDs come from configuration, never hard-coded (D7).
+- All evidence for a run goes under one `run_id` folder (locally `runs/<run_id>/`, gitignored).
+- Every AWS resource created during a test carries `product` and `run_id` tags (D12).
+- Change a data format by editing the JSON Schema in `schemas/` first, then samples and tests.
+
+## Safety
+
+Tests run only in dedicated test accounts with Budgets and per-run limits.
+High-impact operations (GPU launches, destructive actions) require approval.
+Mask account IDs, emails, and credentials in screenshots and videos.
