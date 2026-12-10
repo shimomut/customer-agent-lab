@@ -1,6 +1,8 @@
 import json
 import re
 
+from fakes import FAKE_SECRET_ACCESS_KEY, FAKE_SESSION_TOKEN, FAKE_TEMP_ACCESS_KEY_ID
+
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id
 
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
@@ -21,15 +23,16 @@ def test_masker_known_values_roundtrip():
 
 def test_masker_redacts_credentials():
     m = Masker()
-    text = (
-        '{"AccessKeyId": "ASIAABCDEFGHIJKLMNOP", '
-        '"SecretAccessKey": "abcdEFGH1234/+abcdEFGH1234abcdEFGH1234ab", '
-        '"SessionToken": "IQoJb3JpZ2luX2VjEXAMPLETOKENVALUE"}'
+    text = json.dumps(
+        {
+            "AccessKeyId": FAKE_TEMP_ACCESS_KEY_ID,
+            "SecretAccessKey": FAKE_SECRET_ACCESS_KEY,
+            "SessionToken": FAKE_SESSION_TOKEN,
+        }
     )
     out = m.mask(text)
-    assert "ASIAABCDEFGHIJKLMNOP" not in out
-    assert "abcdEFGH1234/+" not in out
-    assert "IQoJb3JpZ2luX2VjEXAMPLETOKENVALUE" not in out
+    for value in (FAKE_TEMP_ACCESS_KEY_ID, FAKE_SECRET_ACCESS_KEY, FAKE_SESSION_TOKEN):
+        assert value not in out
     assert '"SecretAccessKey": "<redacted>"' in out
 
 

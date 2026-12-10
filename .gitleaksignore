@@ -1,0 +1,7 @@
+# Fake credential-shaped test values in an early commit (now built at runtime in
+# tests/fakes.py). None of these are real credentials.
+970a97892e52857211fd31ae452e21d4e60a9f5c:tests/test_api_exec.py:aws-access-token:74
+970a97892e52857211fd31ae452e21d4e60a9f5c:tests/test_api_exec.py:aws-access-token:88
+970a97892e52857211fd31ae452e21d4e60a9f5c:tests/test_evidence.py:generic-api-key:26
+970a97892e52857211fd31ae452e21d4e60a9f5c:tests/test_evidence.py:aws-access-token:25
+970a97892e52857211fd31ae452e21d4e60a9f5c:tests/test_evidence.py:aws-access-token:30

@@ -1,4 +1,7 @@
+import json
+
 import pytest
+from fakes import FAKE_ACCESS_KEY_ID
 
 from customer_agent_lab.evidence import EvidenceStore, Masker
 from customer_agent_lab.tools.api_exec import (
@@ -71,7 +74,7 @@ class FakeRunner:
 
 def test_tool_masks_output_and_unmasks_input(tmp_path):
     store = EvidenceStore(tmp_path, "r1", Masker({"123456789012": "<account-id>"}))
-    out = '{"Account": "123456789012", "AccessKeyId": "AKIAABCDEFGHIJKLMNOP"}'
+    out = json.dumps({"Account": "123456789012", "AccessKeyId": FAKE_ACCESS_KEY_ID})
     runner = FakeRunner(CommandResult([], 0, out, "", 0.1))
     run_aws_cli = make_api_tool(runner, store)
     result = run_aws_cli(
@@ -85,7 +88,7 @@ def test_tool_masks_output_and_unmasks_input(tmp_path):
     assert "arn:aws:iam::123456789012:role/r" in runner.calls[0]
     assert result["status"] == "completed"
     assert "123456789012" not in result["stdout"]
-    assert "AKIAABCDEFGHIJKLMNOP" not in result["stdout"]
+    assert FAKE_ACCESS_KEY_ID not in result["stdout"]
     saved = (tmp_path / "r1" / result["evidence"]).read_text()
     assert "123456789012" not in saved and "AKIA" not in saved
 
