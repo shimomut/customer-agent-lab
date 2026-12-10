@@ -1,0 +1,140 @@
+"""Client side of a cloud run (M3): sync products, invoke the runtimes, fetch results.
+
+Orchestration lives here for now; scheduled runs (M5) will move it into the platform.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import boto3
+from botocore.exceptions import ClientError
+
+from customer_agent_lab import config
+from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
+from customer_agent_lab.evidence import new_run_id
+
+STACK_NAME = "CustomerAgentLabPlatform"
+
+
+class CloudError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Platform:
+    bucket: str
+    customer_runtime_arn: str
+    judge_runtime_arn: str
+
+
+def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
+    try:
+        stack = session.client("cloudformation").describe_stacks(StackName=stack_name)["Stacks"][0]
+    except ClientError as e:
+        raise CloudError(f"platform stack {stack_name} not found: {e}") from e
+    outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+    try:
+        return Platform(
+            outputs["BucketName"], outputs["CustomerRuntimeArn"], outputs["JudgeRuntimeArn"]
+        )
+    except KeyError as e:
+        raise CloudError(f"platform stack is missing output {e}") from e
+
+
+def sync_products(session: boto3.Session, platform: Platform, product_dirs: list[Path]) -> int:
+    """Validate and upload product directories to s3://bucket/products/<id>/."""
+    s3 = session.client("s3")
+    total = 0
+    for d in product_dirs:
+        product = config.load_product(d / "product.yaml")
+        for charter in sorted((d / "charters").glob("*.yaml")):
+            config.load_charter(charter)
+        total += upload_dir(s3, d, platform.bucket, f"products/{product['id']}")
+    return total
+
+
+def _invoke(session: boto3.Session, arn: str, payload: dict[str, Any], run_id: str) -> dict:
+    client = session.client("bedrock-agentcore")
+    resp = client.invoke_agent_runtime(
+        agentRuntimeArn=arn,
+        runtimeSessionId=f"cal-{run_id}-{uuid.uuid4().hex[:12]}",  # >= 33 characters
+        payload=json.dumps(payload).encode(),
+        contentType="application/json",
+        accept="application/json",
+    )
+    body = resp["response"].read()
+    data = json.loads(body) if body else {}
+    if isinstance(data, dict) and data.get("status") == "error":
+        raise CloudError(f"runtime error: {data.get('error')}")
+    return data
+
+
+def _get_json(s3: Any, bucket: str, key: str) -> dict | None:
+    try:
+        return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            return None
+        raise
+
+
+def cloud_run(
+    session: boto3.Session,
+    platform: Platform,
+    product_id: str,
+    charter_id: str,
+    model: str | None,
+    timeout_minutes: int,
+    runs_root: Path,
+    judge: bool = True,
+    log: Callable[[str], None] = print,
+    poll_seconds: int = 15,
+) -> Path:
+    """Run a charter in the cloud, judge it, and download the run directory locally."""
+    run_id = new_run_id()
+    payload: dict[str, Any] = {"product_id": product_id, "charter_id": charter_id, "run_id": run_id}
+    if model:
+        payload["model"] = model
+    started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
+    log(f"started run {started.get('run_id', run_id)}")
+
+    s3 = session.client("s3")
+    deadline = time.monotonic() + timeout_minutes * 60
+    while True:
+        if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
+            break
+        error = _get_json(s3, platform.bucket, f"runs/{run_id}/error.json")
+        if error is not None:
+            raise CloudError(f"run {run_id} failed: {error.get('error')}")
+        if time.monotonic() > deadline:
+            raise CloudError(f"run {run_id} did not finish within {timeout_minutes} minutes")
+        time.sleep(poll_seconds)
+    log(f"evidence ready: s3://{platform.bucket}/runs/{run_id}/")
+
+    if judge:
+        verdict = _invoke(
+            session,
+            platform.judge_runtime_arn,
+            {"run_id": run_id, **({"model": model} if model else {})},
+            run_id,
+        )
+        log(
+            f"judged: goal_achieved={verdict.get('goal_achieved')} "
+            f"findings={verdict.get('findings')}"
+        )
+    return fetch_run(session, platform, run_id, runs_root)
+
+
+def fetch_run(session: boto3.Session, platform: Platform, run_id: str, runs_root: Path) -> Path:
+    local = runs_root / run_id
+    count = download_dir(session.client("s3"), platform.bucket, f"runs/{run_id}", local)
+    if count == 0:
+        raise CloudError(f"no objects found for run {run_id}")
+    return local

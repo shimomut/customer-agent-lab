@@ -12,7 +12,7 @@ goal in mind, and independently evaluates the results.
 Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
-> **Status:** early development (milestones M1-M2: local Customer Agent, Judge, and reports).
+> **Status:** early development (milestones M1-M3: local and AgentCore runs, Judge, and reports).
 > See [HANDOFF.md](HANDOFF.md) for the design and roadmap.
 
 ## Use cases
@@ -68,6 +68,24 @@ is gitignored. After the run, the Judge writes `report.json` and `report.md` to 
 same directory (skip with `--no-judge`; re-judge with `customer-agent-lab judge
 runs/<run_id>`, or `make judge`). Review output before sharing.
 
+### Run on Amazon Bedrock AgentCore
+
+`infra/platform` is a CDK app that deploys the platform into your account: an S3 bucket,
+the Customer Agent and Judge runtimes, a custom Code Interpreter (whose execution role holds
+the customer's permissions), and a custom Browser. It uses direct code deployment, so no
+container engine is needed; Node.js is needed for the CDK CLI (`npx aws-cdk@2`).
+
+```bash
+make cdk-diff   PLATFORM_PROFILE=<profile>   # build the bundle and review changes
+make cdk-deploy PLATFORM_PROFILE=<profile>
+make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-profile-id>
+```
+
+`cloud-run` uploads the product to S3, starts the run on AgentCore, judges it, and downloads
+the run to `runs/<run_id>/`. In M3 the customer role lives in the platform account and is
+limited to S3 buckets named with the product's `resource_name_prefix`; use a dedicated
+account.
+
 ## Concepts
 
 | File | Purpose | Schema |
@@ -88,10 +106,11 @@ schemas/                  JSON Schema for product, charter, finding, manifest, r
 products/example/         Sample product definition and charter
 tests/                    Unit tests
 docs/                     Architecture notes and decision records
+infra/platform/           CDK app for the AgentCore platform
+scripts/                  Runtime bundle builder, helpers
 ```
 
-Planned: `lambdas/` (Janitor, sign-in URL) and `infra/` (CDK platform stack,
-CloudFormation test-account stack). See
+Planned: `lambdas/` (Janitor, sign-in URL) and `infra/test_account/` (CloudFormation). See
 [docs/decisions/0001-repository-layout.md](docs/decisions/0001-repository-layout.md).
 
 ## License

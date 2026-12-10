@@ -1,0 +1,190 @@
+"""AgentCore Runtime entrypoint. One code bundle serves both runtimes; ``CAL_ROLE`` selects:
+
+- ``customer``: starts a run in the background (async task, /ping reports HealthyBusy) and
+  returns its run_id at once. Product files are read from ``s3://$CAL_BUCKET/products/<id>/``;
+  evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends.
+- ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
+
+Payloads:
+  customer: {"product_id": "...", "charter_id": "...", "run_id"?: "...", "model"?: "..."}
+  judge:    {"run_id": "...", "model"?: "..."}
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+import traceback
+from pathlib import Path
+from typing import Any
+
+import boto3
+from bedrock_agentcore.runtime import BedrockAgentCoreApp
+
+from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
+from customer_agent_lab.evidence import new_run_id, utcnow
+
+log = logging.getLogger("customer_agent_lab.cloud")
+app = BedrockAgentCoreApp()
+
+WORK = Path(os.environ.get("CAL_WORK_DIR", "/tmp/cal"))
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
+
+
+def _env(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"environment variable {name} is not set")
+    return value
+
+
+def _require(payload: dict[str, Any], key: str, pattern: re.Pattern[str]) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not pattern.match(value):
+        raise ValueError(f"invalid or missing '{key}'")
+    return value
+
+
+def _put_json(s3: Any, bucket: str, key: str, data: Any) -> None:
+    s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=json.dumps(data, indent=2).encode(),
+        ContentType="application/json",
+    )
+
+
+def _customer_run(
+    run_id: str, product_id: str, charter_id: str, model: str | None, task_id: int
+) -> None:
+    from customer_agent_lab.runner import RunOptions, run_charter
+
+    bucket = _env("CAL_BUCKET")
+    s3 = boto3.client("s3")
+    work = WORK / run_id
+    try:
+        product_dir = work / "products" / product_id
+        if download_dir(s3, bucket, f"products/{product_id}", product_dir) == 0:
+            raise RuntimeError(f"product '{product_id}' not found in the platform bucket")
+        opts = RunOptions(
+            product_dir=product_dir,
+            charter_id=charter_id,
+            runs_root=work / "runs",
+            model_override=model,
+            repeat=1,
+            run_id=run_id,
+            judge=False,
+            backend="agentcore",
+            code_interpreter_id=_env("CAL_CODE_INTERPRETER_ID"),
+            browser_id=os.environ.get("CAL_BROWSER_ID") or None,
+            agentcore_region=os.environ.get("AWS_REGION"),
+            bedrock_region=os.environ.get("AWS_REGION"),
+            callback_handler=None,
+        )
+        run_charter(opts)
+    except Exception as e:
+        log.exception("run %s failed", run_id)
+        _put_json(
+            s3,
+            bucket,
+            f"runs/{run_id}/error.json",
+            {
+                "run_id": run_id,
+                "error": f"{type(e).__name__}: {e}",
+                "traceback": traceback.format_exc()[-4000:],
+                "at": utcnow(),
+            },
+        )
+    finally:
+        run_dir = work / "runs" / run_id
+        if run_dir.exists():
+            upload_dir(s3, run_dir, bucket, f"runs/{run_id}")
+        shutil.rmtree(work, ignore_errors=True)
+        app.complete_async_task(task_id)
+
+
+def _start_customer(payload: dict[str, Any]) -> dict[str, Any]:
+    product_id = _require(payload, "product_id", ID_RE)
+    charter_id = _require(payload, "charter_id", ID_RE)
+    run_id = payload.get("run_id") or new_run_id()
+    if not RUN_ID_RE.match(run_id):
+        raise ValueError("invalid 'run_id'")
+    model = payload.get("model")
+    bucket = _env("CAL_BUCKET")
+    _put_json(
+        boto3.client("s3"),
+        bucket,
+        f"runs/{run_id}/status.json",
+        {
+            "run_id": run_id,
+            "status": "started",
+            "product_id": product_id,
+            "charter_id": charter_id,
+            "at": utcnow(),
+        },
+    )
+    task_id = app.add_async_task("customer-run", {"run_id": run_id})
+    threading.Thread(
+        target=_customer_run,
+        args=(run_id, product_id, charter_id, model, task_id),
+        name=f"run-{run_id}",
+        daemon=True,
+    ).start()
+    return {"run_id": run_id, "status": "started"}
+
+
+def _judge(payload: dict[str, Any]) -> dict[str, Any]:
+    from strands.models import BedrockModel
+
+    from customer_agent_lab import config
+    from customer_agent_lab.runner import judge_and_report
+
+    run_id = _require(payload, "run_id", RUN_ID_RE)
+    bucket = _env("CAL_BUCKET")
+    s3 = boto3.client("s3")
+    work = WORK / f"judge-{run_id}"
+    run_dir = work / run_id
+    try:
+        if download_dir(s3, bucket, f"runs/{run_id}", run_dir) == 0:
+            raise RuntimeError(f"run '{run_id}' not found")
+        manifest = config.load("manifest", run_dir / "manifest.json")
+        model_id = payload.get("model") or manifest["conditions"]["models"]["judge"]
+        model = BedrockModel(model_id=model_id, region_name=os.environ.get("AWS_REGION"))
+        judge_and_report(run_dir, model, model_id, work)
+        for name in ("report.json", "report.md"):
+            s3.upload_file(str(run_dir / name), bucket, f"runs/{run_id}/{name}")
+        report = json.loads((run_dir / "report.json").read_text())
+        return {
+            "run_id": run_id,
+            "status": "judged",
+            "goal_achieved": report["goal_achieved"],
+            "findings": len(report["findings"]),
+        }
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+@app.entrypoint
+def invoke(payload: dict[str, Any]) -> dict[str, Any]:
+    role = _env("CAL_ROLE")
+    try:
+        if role == "customer":
+            return _start_customer(payload)
+        if role == "judge":
+            return _judge(payload)
+        return {"status": "error", "error": f"unknown CAL_ROLE {role}"}
+    except ValueError as e:
+        return {"status": "error", "error": str(e)}
+
+
+def main() -> None:
+    app.run()
+
+
+if __name__ == "__main__":
+    main()

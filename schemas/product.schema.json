@@ -45,6 +45,11 @@
           "default": "prod",
           "description": "Target stage. Only 'prod' (public endpoints) is defined in this repository."
         },
+        "resource_name_prefix": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{0,15}$",
+          "description": "Names of resources the agent creates must start with '<prefix>-'. The customer role's permissions are scoped to this prefix."
+        },
         "endpoint_overrides": {
           "type": "object",
           "additionalProperties": { "type": "string", "format": "uri" }

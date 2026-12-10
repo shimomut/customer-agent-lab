@@ -10,6 +10,7 @@ target:
   account_role_arn: arn:aws:iam::<test-account-id>:role/<customer-like-role>
   regions: [us-west-2]
   stage: prod
+  resource_name_prefix: cal   # the customer role only allows S3 buckets named cal-*
   endpoint_overrides: {}
 allowed_domains:
   - docs.aws.amazon.com

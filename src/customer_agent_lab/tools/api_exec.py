@@ -270,7 +270,19 @@ def make_api_tool(runner: CommandRunner, store: EvidenceStore, timeout_seconds: 
 MAX_WRITE_BYTES = 1_000_000
 
 
-def make_file_tool(store: EvidenceStore) -> Any:
+def _local_writer(store: EvidenceStore) -> Callable[[str, bytes], None]:
+    def write(path: str, data: bytes) -> None:
+        target = store.workspace_dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    return write
+
+
+def make_file_tool(store: EvidenceStore, writer: Callable[[str, bytes], None] | None = None) -> Any:
+    """``writer(path, data)`` stores the file where run_aws_cli runs (local or remote)."""
+    write_bytes = writer or _local_writer(store)
+
     @tool
     def write_file(path: str, content: str) -> dict[str, Any]:
         """Create or overwrite a text file in your working directory, e.g. a file to
@@ -287,9 +299,10 @@ def make_file_tool(store: EvidenceStore) -> Any:
         data = store.masker.unmask(content).encode()
         if len(data) > MAX_WRITE_BYTES:
             return {"status": "rejected", "reason": f"content exceeds {MAX_WRITE_BYTES} bytes"}
-        target = workspace / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        try:
+            write_bytes(path, data)
+        except OSError as e:
+            return {"status": "error", "reason": str(e)}
         store.record(
             "command",
             f"write_file {path} ({len(data)} bytes)",

@@ -116,6 +116,45 @@ def _report(args: argparse.Namespace) -> int:
     return status
 
 
+def _cloud(args: argparse.Namespace) -> int:
+    import boto3
+
+    from customer_agent_lab.cloud import client
+
+    session = boto3.Session(profile_name=args.profile, region_name=args.region)
+    try:
+        platform = client.load_platform(session, args.stack)
+        if args.cloud_command == "sync-products":
+            n = client.sync_products(session, platform, args.product_dirs)
+            print(f"uploaded {n} files to s3://{platform.bucket}/products/")
+        elif args.cloud_command == "run":
+            product = config.load_product(args.product_dir / "product.yaml")
+            client.sync_products(session, platform, [args.product_dir])
+            timeout = args.timeout_minutes or product["budget"]["max_minutes_per_run"] + 15
+            run_dir = client.cloud_run(
+                session,
+                platform,
+                product["id"],
+                args.charter,
+                args.model,
+                timeout,
+                args.runs_dir,
+                judge=not args.no_judge,
+                log=lambda m: print(m, file=sys.stderr),
+            )
+            print(f"run downloaded: {run_dir}")
+            if (run_dir / "report.md").exists():
+                print(f"report:         {run_dir}/report.md")
+        elif args.cloud_command == "fetch":
+            print(
+                f"run downloaded: {client.fetch_run(session, platform, args.run_id, args.runs_dir)}"
+            )
+    except (client.CloudError, config.ValidationError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="customer-agent-lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -153,6 +192,23 @@ def main(argv: list[str] | None = None) -> int:
 
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
+
+    p_cloud = sub.add_parser("cloud", help="run on Amazon Bedrock AgentCore (deployed platform)")
+    p_cloud.add_argument("--profile", help="AWS profile for the platform account")
+    p_cloud.add_argument("--region", help="platform region")
+    p_cloud.add_argument("--stack", default="CustomerAgentLabPlatform", help="platform stack name")
+    p_cloud.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    cloud_sub = p_cloud.add_subparsers(dest="cloud_command", required=True)
+    p_sync = cloud_sub.add_parser("sync-products", help="upload product directories to S3")
+    p_sync.add_argument("product_dirs", nargs="+", type=Path)
+    p_crun = cloud_sub.add_parser("run", help="run a charter in the cloud and download results")
+    p_crun.add_argument("product_dir", type=Path)
+    p_crun.add_argument("--charter", required=True)
+    p_crun.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
+    p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
+    p_crun.add_argument("--no-judge", action="store_true")
+    p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
+    p_fetch.add_argument("run_id")
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -166,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "cloud":
+        return _cloud(args)
     return 2
 
 

@@ -7,7 +7,9 @@ the manifest. Judging (M2) and cleanup (Janitor, M4) come later.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -61,6 +63,29 @@ class RunOptions:
     callback_handler: Any = None
     judge: bool = True
     on_judge_error: Callable[[Path, Exception], None] = lambda _d, _e: None
+    # "local": subprocess + local Playwright. "agentcore": Code Interpreter + AgentCore Browser.
+    backend: str = "local"
+    code_interpreter_id: str | None = None
+    browser_id: str | None = None
+    agentcore_region: str | None = None
+    run_id: str | None = None  # fixed run id (repeat must be 1)
+
+
+@dataclass
+class Backend:
+    """Where the Customer Agent's commands and browser actually run."""
+
+    name: str
+    command_runner: Any
+    browser: Any
+    file_writer: Callable[[str, bytes], None] | None
+    closers: list[Callable[[], None]]
+
+    def close(self) -> None:
+        for close in self.closers:
+            # Best effort: failing to close one backend must not skip the others.
+            with contextlib.suppress(Exception):
+                close()
 
 
 def _sha256_file(path: Path) -> str:
@@ -110,11 +135,18 @@ def run_charter(opts: RunOptions) -> list[Path]:
     models = resolve_models(product, opts.model_override)
     region = product["target"]["regions"][0]
 
-    target = boto3.Session(profile_name=opts.target_profile, region_name=region)
-    ident = target.client("sts").get_caller_identity()
-    identity = TargetIdentity(ident["Account"], ident["Arn"])
-    if not opts.confirm_target(identity):
-        raise RunError("aborted by operator")
+    if opts.backend not in ("local", "agentcore"):
+        raise RunError(f"unknown backend: {opts.backend}")
+    if opts.run_id and (opts.repeat or charter.get("repeat", 1)) != 1:
+        raise RunError("a fixed run_id requires repeat=1")
+    target: boto3.Session | None = None
+    identity: TargetIdentity | None = None
+    if opts.backend == "local":
+        target = boto3.Session(profile_name=opts.target_profile, region_name=region)
+        ident = target.client("sts").get_caller_identity()
+        identity = TargetIdentity(ident["Account"], ident["Arn"])
+        if not opts.confirm_target(identity):
+            raise RunError("aborted by operator")
 
     platform = boto3.Session(profile_name=opts.platform_profile, region_name=opts.bedrock_region)
 
@@ -167,14 +199,14 @@ def _run_once(
     charter_path: Path,
     models: dict[str, str],
     region: str,
-    identity: TargetIdentity,
-    target: boto3.Session,
+    identity: TargetIdentity | None,
+    target: boto3.Session | None,
     bedrock: Callable[[str], Any],
     versions: dict[str, Any],
     repeat_index: int,
 ) -> Path:
-    run_id = new_run_id()
-    masker = Masker({identity.account: "<account-id>"})
+    run_id = opts.run_id or new_run_id()
+    masker = Masker()
     store = EvidenceStore(opts.runs_root, run_id, masker)
     # Exact charter bytes this run used, so the Judge reads the same version (sha256 matches).
     snapshot = store.run_dir / "inputs" / "charter.yaml"
@@ -186,16 +218,15 @@ def _run_once(
     allowed = product["allowed_domains"]
 
     http = httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30)
-    browser = PlaywrightBrowser(
-        allowed,
-        mask_pairs=masker.pairs,
-        headless=opts.headless,
-        video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
-    )
     outcome: dict[str, Any]
     usage: dict[str, int] = {}
     guide = Guide(allowed, opts.product_dir, http, store)
+    backend: Backend | None = None
     try:
+        backend = _make_backend(opts, store, region, allowed, target)
+        if identity is None:
+            identity = _identity_via(backend.command_runner)
+        masker.add(identity.account, "<account-id>")
         for src in product["guide"]:
             try:
                 guide.load(src["type"], src["value"])
@@ -208,13 +239,13 @@ def _run_once(
         if not guide.pages:
             raise RunError("no guide pages could be loaded")
 
-        runner = LocalSubprocessRunner(store.workspace_dir, _frozen_env(target), region)
         forbidden = charter.get("constraints", {}).get("forbidden_actions", [])
+        operator = bedrock(models["browser_operator"])
         tools = [
             *make_guide_tools(guide),
-            make_api_tool(runner, store),
-            make_file_tool(store),
-            make_browser_tool(browser, store, bedrock(models["browser_operator"]), forbidden),
+            make_api_tool(backend.command_runner, store),
+            make_file_tool(store, backend.file_writer),
+            make_browser_tool(backend.browser, store, operator, forbidden),
             *make_journal_tools(store, state, opts.approvals),
         ]
         agent = build_customer_agent(
@@ -248,7 +279,8 @@ def _run_once(
             "summary": f"{type(e).__name__}: {e}",
         }
     finally:
-        browser.close()
+        if backend is not None:
+            backend.close()
         http.close()
 
     manifest = {
@@ -259,7 +291,7 @@ def _run_once(
             "models": models,
             "region": region,
             "stage": product["target"].get("stage", "prod"),
-            "backend": "local",
+            "backend": opts.backend,
             "repeat_index": repeat_index,
         },
         "started_at": started_at,
@@ -272,6 +304,53 @@ def _run_once(
     config.validate("manifest", manifest, source=f"{run_id}/manifest.json")
     store.write_json("manifest.json", manifest)
     return store.run_dir
+
+
+def _make_backend(
+    opts: RunOptions,
+    store: EvidenceStore,
+    region: str,
+    allowed: list[str],
+    target: boto3.Session | None,
+) -> Backend:
+    masker = store.masker
+    if opts.backend == "local":
+        assert target is not None
+        browser = PlaywrightBrowser(
+            allowed,
+            mask_pairs=masker.pairs,
+            headless=opts.headless,
+            video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
+        )
+        runner = LocalSubprocessRunner(store.workspace_dir, _frozen_env(target), region)
+        return Backend("local", runner, browser, None, [browser.close])
+
+    from customer_agent_lab.tools.agentcore_backends import (
+        DEFAULT_BROWSER_ID,
+        AgentCoreBrowser,
+        CodeInterpreterRunner,
+    )
+
+    if not opts.code_interpreter_id:
+        raise RunError("the agentcore backend needs a code interpreter id")
+    ac_region = opts.agentcore_region or region
+    runner = CodeInterpreterRunner(opts.code_interpreter_id, ac_region, region)
+    browser = AgentCoreBrowser(
+        allowed,
+        ac_region,
+        identifier=opts.browser_id or DEFAULT_BROWSER_ID,
+        mask_pairs=masker.pairs,
+    )
+    return Backend("agentcore", runner, browser, runner.write_file, [browser.close, runner.close])
+
+
+def _identity_via(runner: Any) -> TargetIdentity:
+    """Ask the backend itself who the customer is (e.g. the code interpreter's role)."""
+    result = runner.run(["aws", "sts", "get-caller-identity", "--output", "json"], 60)
+    if result.exit_code != 0:
+        raise RunError(f"could not determine the customer identity: {result.stderr[:300]}")
+    ident = json.loads(result.stdout)
+    return TargetIdentity(ident["Account"], ident["Arn"])
 
 
 def _outcome(state: SessionState, stop_reason: str, time_hit: bool, last: str) -> dict[str, Any]:

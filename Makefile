@@ -18,9 +18,11 @@ RUN              ?= $(lastword $(sort $(wildcard runs/*/)))
 
 UV  := uv
 CLI := $(UV) run customer-agent-lab
+CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROFILE)) CDK_DEFAULT_REGION=$(BEDROCK_REGION) npx --yes aws-cdk@2
+CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION)
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint format format-check test validate check run judge report runs clean clean-runs
+.PHONY: help install lint format format-check test validate check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch clean clean-runs
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -67,6 +69,26 @@ judge: ## Judge a run and write its report (RUN=runs/<run_id>, default: latest)
 report: ## Re-render report.md from report.json without a model (RUN=..., default: latest)
 	@test -n "$(RUN)" || { echo "no runs found; set RUN=runs/<run_id>"; exit 1; }
 	$(CLI) report $(RUN)
+
+bundle: ## Build the AgentCore Runtime code bundle (Linux arm64) into build/runtime
+	$(UV) run python scripts/build_runtime_bundle.py
+
+cdk-synth: bundle ## Synthesize the platform stack
+	$(CDK) synth --quiet
+
+cdk-diff: bundle ## Show what cdk-deploy would change
+	$(CDK) diff
+
+cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter, browser)
+	$(CDK) deploy --require-approval broadening
+
+cloud-run: ## Run a charter on AgentCore, judge it, and download it (needs MODEL)
+	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
+	$(CLOUD) run $(PRODUCT) --charter $(CHARTER) --model $(MODEL) $(ARGS)
+
+cloud-fetch: ## Download a cloud run (RUN_ID=<run_id>)
+	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
+	$(CLOUD) fetch $(RUN_ID)
 
 runs: ## List local runs with their outcome
 	@$(UV) run python scripts/list_runs.py runs

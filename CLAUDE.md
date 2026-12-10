@@ -35,6 +35,7 @@ uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/*/   # validate product/charter files
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
+make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
 ```
 
 ## Implementation rules
@@ -48,6 +49,11 @@ uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re
 - All evidence for a run goes under one `run_id` folder (locally `runs/<run_id>/`, gitignored).
 - Every AWS resource created during a test carries `product` and `run_id` tags (D12).
 - Change a data format by editing the JSON Schema in `schemas/` first, then samples and tests.
+
+## AWS changes
+
+Never run `cdk deploy`, `cdk destroy`, or other write operations against AWS without the
+user's explicit go-ahead for that change; show `cdk diff` first.
 
 ## Safety
 

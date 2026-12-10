@@ -223,7 +223,8 @@ class PlaywrightBrowser:
         def run() -> None:
             for obj in (self._context, self._browser):
                 if obj is not None:
-                    obj.close()
+                    with contextlib.suppress(Exception):  # remote contexts may refuse close
+                        obj.close()
             if self._pw is not None:
                 self._pw.stop()
             self._page = self._context = self._browser = self._pw = None

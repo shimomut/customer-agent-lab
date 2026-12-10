@@ -15,6 +15,12 @@ def build_system_prompt(product: dict[str, Any], charter: dict[str, Any], run_id
     tag_text = ", ".join(f"{k}={v}" for k, v in tags.items())
     region = product["target"]["regions"][0]
     budget = product["budget"]
+    naming = ""
+    if prefix := product["target"].get("resource_name_prefix"):
+        naming = (
+            f"\n  Start every resource name with '{prefix}-' (for example "
+            f"'{prefix}-{run_id.lower()}'); your permissions only cover such names."
+        )
     return f"""\
 You are a customer trying out {product["name"]}. Stay in this role for the whole session.
 
@@ -50,7 +56,7 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 # Rules
 - You act in AWS region {region}. Your credentials are those of an ordinary customer.
 - Tag every resource you create with: {tag_text}.
-  Include the run id ({run_id}) in resource names where names must be unique.
+  Include the run id ({run_id}) in resource names where names must be unique.{naming}
 - Never do any of the following:
 {_bullets(constraints.get("forbidden_actions"))}
 - Before doing any of the following, call request_approval and proceed only if approved:

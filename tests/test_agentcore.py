@@ -1,0 +1,174 @@
+"""AgentCore backends and cloud plumbing, tested with fakes (no AWS calls)."""
+
+import json
+import shlex
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from customer_agent_lab import config
+from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
+from customer_agent_lab.cloud import app as cloud_app
+from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
+from customer_agent_lab.tools.agentcore_backends import (
+    CodeInterpreterRunner,
+    build_shell_command,
+    parse_command_result,
+)
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "products" / "example"
+
+
+def test_shell_command_quotes_every_argument():
+    argv = ["aws", "s3", "cp", "a b.txt", "s3://x/$(rm -rf ~)", "--metadata", "k=v;echo"]
+    cmd = build_shell_command(argv, "us-west-2", 300)
+    parts = shlex.split(cmd)
+    assert parts[:5] == [
+        "env",
+        "AWS_REGION=us-west-2",
+        "AWS_DEFAULT_REGION=us-west-2",
+        "AWS_PAGER=",
+        "timeout",
+    ]
+    assert parts[6:] == argv  # the shell sees exactly argv: nothing is expanded or chained
+
+
+def test_parse_structured_and_text_results():
+    structured = {
+        "stream": [
+            {"result": {"structuredContent": {"stdout": "out", "stderr": "err", "exitCode": 3}}}
+        ]
+    }
+    assert parse_command_result(structured) == ("out", "err", 3)
+    text_error = {"stream": [{"result": {"isError": True, "content": [{"text": "boom"}]}}]}
+    assert parse_command_result(text_error) == ("", "boom", 1)
+    assert parse_command_result({"stream": []}) == ("", "", None)
+
+
+class FakeCI:
+    def __init__(self):
+        self.calls = []
+        self.started = 0
+        self.stopped = 0
+
+    def start(self, **kw):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
+
+    def invoke(self, method, params):
+        self.calls.append((method, params))
+        if method == "executeCommand":
+            return {
+                "stream": [
+                    {
+                        "result": {
+                            "structuredContent": {
+                                "stdout": '{"Account": "123456789012", "Arn": "arn:x"}',
+                                "stderr": "",
+                                "exitCode": 0,
+                            }
+                        }
+                    }
+                ]
+            }
+        return {"stream": [{"result": {"content": []}}]}
+
+
+def test_code_interpreter_runner_session_and_files():
+    fake = FakeCI()
+    runner = CodeInterpreterRunner("ci-1", "us-west-2", "eu-west-1", client=fake)
+    result = runner.run(["aws", "sts", "get-caller-identity"], 60)
+    runner.write_file("hello.txt", b"hi")
+    runner.write_file("bin.dat", b"\xff\xfe")
+    runner.close()
+    runner.close()
+    assert result.exit_code == 0 and "123456789012" in result.stdout
+    assert fake.started == 1 and fake.stopped == 1
+    assert "AWS_REGION=eu-west-1" in fake.calls[0][1]["command"]
+    assert fake.calls[1] == ("writeFiles", {"content": [{"path": "hello.txt", "text": "hi"}]})
+    assert fake.calls[2][1]["content"][0]["blob"] == b"\xff\xfe"
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+
+    def upload_file(self, filename, bucket, key):
+        self.objects[key] = Path(filename).read_bytes()
+
+    def download_file(self, bucket, key, filename):
+        Path(filename).write_bytes(self.objects[key])
+
+    def get_paginator(self, name):
+        objects = self.objects
+
+        class P:
+            def paginate(self, Bucket, Prefix):
+                yield {"Contents": [{"Key": k} for k in sorted(objects) if k.startswith(Prefix)]}
+
+        return P()
+
+
+def test_s3_sync_roundtrip_and_traversal_guard(tmp_path):
+    src = tmp_path / "src"
+    (src / "charters").mkdir(parents=True)
+    (src / "product.yaml").write_text("x")
+    (src / "charters" / "c.yaml").write_text("y")
+    s3 = FakeS3()
+    assert upload_dir(s3, src, "b", "products/demo") == 2
+    assert set(s3.objects) == {"products/demo/product.yaml", "products/demo/charters/c.yaml"}
+    assert download_dir(s3, "b", "products/demo", tmp_path / "dst") == 2
+    assert (tmp_path / "dst" / "charters" / "c.yaml").read_text() == "y"
+    s3.objects["products/demo/../../evil"] = b"x"
+    with pytest.raises(ValueError, match="refusing to write outside"):
+        download_dir(s3, "b", "products/demo", tmp_path / "dst2")
+
+
+def test_entrypoint_validates_payload(monkeypatch):
+    monkeypatch.setenv("CAL_ROLE", "customer")
+    monkeypatch.setenv("CAL_BUCKET", "bucket")
+    bad = cloud_app.invoke({"product_id": "../etc", "charter_id": "x"})
+    assert bad["status"] == "error" and "product_id" in bad["error"]
+    bad = cloud_app.invoke({"product_id": "example", "charter_id": "c", "run_id": "nope"})
+    assert bad["status"] == "error" and "run_id" in bad["error"]
+    monkeypatch.setenv("CAL_ROLE", "judge")
+    assert "run_id" in cloud_app.invoke({"run_id": "../../x"})["error"]
+
+
+def test_customer_start_returns_run_id(monkeypatch):
+    monkeypatch.setenv("CAL_ROLE", "customer")
+    monkeypatch.setenv("CAL_BUCKET", "bucket")
+    puts, started = [], []
+    monkeypatch.setattr(
+        cloud_app.boto3,
+        "client",
+        lambda name: SimpleNamespace(put_object=lambda **kw: puts.append(kw)),
+    )
+    monkeypatch.setattr(
+        cloud_app.threading,
+        "Thread",
+        lambda **kw: SimpleNamespace(start=lambda: started.append(kw["args"])),
+    )
+    out = cloud_app.invoke({"product_id": "example", "charter_id": "first-time-setup"})
+    assert out["status"] == "started"
+    assert puts[0]["Key"] == f"runs/{out['run_id']}/status.json"
+    assert started[0][:3] == (out["run_id"], "example", "first-time-setup")
+    cloud_app.app.complete_async_task(started[0][4])
+
+
+def test_prompt_includes_naming_prefix():
+    product = config.load_product(EXAMPLE / "product.yaml")
+    charter = config.load_charter(EXAMPLE / "charters" / "first-time-setup.yaml")
+    prompt = build_system_prompt(product, charter, "20261209T000000Z-ABCDEF")
+    assert "Start every resource name with 'cal-'" in prompt
+    assert "'cal-20261209t000000z-abcdef'" in prompt
+
+
+def test_manifest_accepts_agentcore_backend():
+    schema = json.loads(
+        (Path(config.__file__).parents[2] / "schemas/manifest.schema.json").read_text()
+    )
+    assert "agentcore" in schema["properties"]["conditions"]["properties"]["backend"]["enum"]
