@@ -34,8 +34,8 @@ docs/{architecture.md,decisions/}
 runs/                        # local evidence and reports (gitignored)
 ```
 
-Directories are created when the milestone that needs them starts; `lambdas/` and
-`infra/` do not exist yet.
+Directories are created when the milestone that needs them starts. The top-level
+`lambdas/` directory was superseded by `customer_agent_lab/lambdas/` (ADR 0006).
 
 ## Consequences
 

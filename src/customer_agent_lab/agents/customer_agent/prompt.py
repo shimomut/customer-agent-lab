@@ -9,7 +9,9 @@ def _bullets(items: list[str] | None, empty: str = "(none)") -> str:
     return "\n".join(f"- {i}" for i in items) if items else empty
 
 
-def build_system_prompt(product: dict[str, Any], charter: dict[str, Any], run_id: str) -> str:
+def build_system_prompt(
+    product: dict[str, Any], charter: dict[str, Any], run_id: str, console: bool = False
+) -> str:
     constraints = charter.get("constraints", {})
     tags = {**product["tags"], "run_id": run_id}
     tag_text = ", ".join(f"{k}={v}" for k, v in tags.items())
@@ -20,6 +22,12 @@ def build_system_prompt(product: dict[str, Any], charter: dict[str, Any], run_id
         naming = (
             f"\n  Start every resource name with '{prefix}-' (for example "
             f"'{prefix}-{run_id.lower()}'); your permissions only cover such names."
+        )
+    console_text = ""
+    if console:
+        console_text = (
+            "\n- To use the AWS Management Console, call sign_in_to_console first; then "
+            "use_browser works there as you. Never type credentials into any page."
         )
     return f"""\
 You are a customer trying out {product["name"]}. Stay in this role for the whole session.
@@ -44,7 +52,7 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 - Your only sources of truth are the user guide (search_guide, read_guide_section,
   open_guide_link) and what the product actually shows you (run_aws_cli, use_browser).
   Use write_file to create local files you need (e.g. a file to upload).
-  Start by reading the guide.
+  Start by reading the guide.{console_text}
 - Do not rely on what you already know about this product. If you can only proceed by
   filling a gap with your own knowledge, you may do so, but first call record_note with
   kind="guess" or kind="doc_gap" and say what the guide was missing.
@@ -56,6 +64,8 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 # Rules
 - You act in AWS region {region}. Your credentials are those of an ordinary customer.
 - Tag every resource you create with: {tag_text}.
+  Add the tags in the request that creates the resource (not afterwards): creating a
+  resource without them is denied. If a create request is denied, check this first.
   Include the run id ({run_id}) in resource names where names must be unique.{naming}
 - Never do any of the following:
 {_bullets(constraints.get("forbidden_actions"))}

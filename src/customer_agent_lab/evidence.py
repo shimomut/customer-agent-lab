@@ -48,6 +48,7 @@ class Masker:
             r"(?i)(\"?(?:aws_)?(?:secret_?access_?key|session_?token|secretaccesskey|sessiontoken)"
             r"\"?\s*[:=]\s*\"?)([A-Za-z0-9/+=]{16,})"
         ),
+        re.compile(r"(?i)(SigninToken=)[^&\s\"']+"),
     )
 
     def __init__(self, known: dict[str, str] | None = None) -> None:
@@ -65,6 +66,7 @@ class Masker:
             text = text.replace(value, placeholder)
         text = self._CREDENTIAL_PATTERNS[0].sub("<redacted-access-key-id>", text)
         text = self._CREDENTIAL_PATTERNS[1].sub(r"\1<redacted>", text)
+        text = self._CREDENTIAL_PATTERNS[2].sub(r"\1<redacted>", text)
         return text
 
     def unmask(self, text: str) -> str:

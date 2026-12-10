@@ -130,3 +130,63 @@ def test_confirmation_can_abort(product_dir, tmp_path):
     with pytest.raises(runner.RunError, match="aborted"):
         runner.run_charter(opts)
     assert not (tmp_path / "runs").exists()
+
+
+def _with_target(product_dir, extra):
+    p = product_dir / "product.yaml"
+    p.write_text(
+        p.read_text().replace("  regions: [us-west-2]\n", f"  regions: [us-west-2]\n{extra}")
+    )
+
+
+def test_agentcore_rejects_account_role_arn(product_dir, tmp_path):
+    _with_target(product_dir, "  account_role_arn: arn:aws:iam::111122223333:role/customer\n")
+    opts = runner.RunOptions(
+        product_dir=product_dir,
+        charter_id="smoke",
+        runs_root=tmp_path / "runs",
+        backend="agentcore",
+        code_interpreter_id="ci",
+    )
+    with pytest.raises(runner.RunError, match="account_role_arn"):
+        runner.run_charter(opts)
+
+
+def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monkeypatch):
+    _with_target(
+        product_dir,
+        "  account_role_arn: arn:aws:iam::111122223333:role/customer\n"
+        "  resource_name_prefix: cal\n",
+    )
+    assumed, cleaned = [], []
+
+    def fake_assume(session, role_arn, region):
+        assumed.append(role_arn)
+        return session
+
+    from customer_agent_lab.lambdas import janitor
+
+    monkeypatch.setattr(runner, "assume_target_role", fake_assume)
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    monkeypatch.setattr(
+        janitor, "run", lambda s, prefix, run_id, dry_run: cleaned.append((prefix, run_id)) or {}
+    )
+    opts = runner.RunOptions(
+        product_dir=product_dir, charter_id="smoke", repeat=1, runs_root=tmp_path / "runs"
+    )
+    [d] = runner.run_charter(opts)
+    assert assumed == ["arn:aws:iam::111122223333:role/customer"]
+    assert cleaned == [("cal", d.name)]
+    assert (d / "janitor.json").exists()
+
+
+def test_prompt_mentions_console_only_when_available():
+    import yaml
+
+    from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
+
+    product = yaml.safe_load(PRODUCT)
+    charter = yaml.safe_load(CHARTER)
+    assert "sign_in_to_console" not in build_system_prompt(product, charter, "r")
+    assert "sign_in_to_console" in build_system_prompt(product, charter, "r", console=True)
+    assert "in the request that creates the resource" in build_system_prompt(product, charter, "r")

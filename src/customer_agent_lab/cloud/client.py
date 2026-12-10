@@ -32,6 +32,7 @@ class Platform:
     bucket: str
     customer_runtime_arn: str
     judge_runtime_arn: str
+    janitor_function: str | None = None
 
 
 def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
@@ -42,7 +43,10 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
     outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
     try:
         return Platform(
-            outputs["BucketName"], outputs["CustomerRuntimeArn"], outputs["JudgeRuntimeArn"]
+            outputs["BucketName"],
+            outputs["CustomerRuntimeArn"],
+            outputs["JudgeRuntimeArn"],
+            outputs.get("JanitorFunctionName"),
         )
     except KeyError as e:
         raise CloudError(f"platform stack is missing output {e}") from e
@@ -96,6 +100,7 @@ def cloud_run(
     judge: bool = True,
     log: Callable[[str], None] = print,
     poll_seconds: int = 15,
+    cleanup: bool = True,
 ) -> Path:
     """Run a charter in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
@@ -129,7 +134,36 @@ def cloud_run(
             f"judged: goal_achieved={verdict.get('goal_achieved')} "
             f"findings={verdict.get('findings')}"
         )
-    return fetch_run(session, platform, run_id, runs_root)
+    local = fetch_run(session, platform, run_id, runs_root)
+    if cleanup:
+        result = invoke_janitor(session, platform, {"run_id": run_id})
+        (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
+        log(f"cleanup: {summarize_janitor(result)}")
+    return local
+
+
+def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, Any]) -> dict:
+    """Invoke the platform's Janitor Lambda ({"run_id"} or {"sweep": true}, opt. dry_run)."""
+    if not platform.janitor_function:
+        raise CloudError("the platform stack has no Janitor (redeploy with M4)")
+    resp = session.client("lambda").invoke(
+        FunctionName=platform.janitor_function, Payload=json.dumps(event).encode()
+    )
+    data = json.loads(resp["Payload"].read() or b"{}")
+    if resp.get("FunctionError"):
+        raise CloudError(f"janitor failed: {data.get('errorMessage', data)}")
+    return data
+
+
+def summarize_janitor(result: dict[str, Any]) -> str:
+    if "error" in result or isinstance(result.get("skipped"), str):
+        return str(result.get("error") or result.get("skipped"))
+    done = [f"{r['bucket']} ({r['status']})" for r in result.get("resources", [])]
+    left = [f"{s['bucket']} ({s['reason']})" for s in result.get("skipped", [])]
+    parts = [f"{len(done)} resource(s): " + (", ".join(done) or "none")]
+    if left:
+        parts.append(f"not deleted: {', '.join(left)}")
+    return "; ".join(parts)
 
 
 def fetch_run(session: boto3.Session, platform: Platform, run_id: str, runs_root: Path) -> Path:

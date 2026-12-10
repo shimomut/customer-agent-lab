@@ -62,6 +62,8 @@ def _run(args: argparse.Namespace) -> int:
         confirm_target=_confirm_target(args.yes),
         judge=not args.no_judge,
         on_judge_error=lambda d, e: print(f"judge failed for {d}: {e}", file=sys.stderr),
+        console_signin=not args.no_console,
+        cleanup=not args.no_cleanup,
     )
     try:
         run_dirs = run_charter(opts)
@@ -72,6 +74,48 @@ def _run(args: argparse.Namespace) -> int:
         print(f"\nrun complete: {d}/manifest.json")
         if (d / "report.md").exists():
             print(f"report:       {d}/report.md")
+        if (d / "janitor.json").exists():
+            print(f"cleanup:      {_janitor_summary(d / 'janitor.json')}")
+    return 0
+
+
+def _janitor_summary(path: Path) -> str:
+    import json
+
+    from customer_agent_lab.cloud.client import summarize_janitor
+
+    return summarize_janitor(json.loads(path.read_text()))
+
+
+def _cleanup(args: argparse.Namespace) -> int:
+    """Local Janitor: delete what a run created, using the target credentials."""
+    import json
+
+    import boto3
+
+    from customer_agent_lab.cloud.client import summarize_janitor
+    from customer_agent_lab.lambdas import janitor
+    from customer_agent_lab.runner import assume_target_role
+
+    product = config.load_product(args.product_dir / "product.yaml")
+    prefix = product["target"].get("resource_name_prefix")
+    if not prefix:
+        print("error: the product has no target.resource_name_prefix", file=sys.stderr)
+        return 1
+    region = product["target"]["regions"][0]
+    session = boto3.Session(profile_name=args.target_profile, region_name=region)
+    role_arn = product["target"].get("account_role_arn")
+    if role_arn and not role_arn.startswith("<"):
+        session = assume_target_role(session, role_arn, region)
+    try:
+        if args.sweep:
+            result = janitor.run(session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run)
+        else:
+            result = janitor.run(session, prefix, run_id=args.run_id, dry_run=args.dry_run)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, default=str) if args.json else summarize_janitor(result))
     return 0
 
 
@@ -141,10 +185,18 @@ def _cloud(args: argparse.Namespace) -> int:
                 args.runs_dir,
                 judge=not args.no_judge,
                 log=lambda m: print(m, file=sys.stderr),
+                cleanup=not args.no_cleanup,
             )
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
                 print(f"report:         {run_dir}/report.md")
+        elif args.cloud_command in ("cleanup", "sweep"):
+            event: dict = {"dry_run": args.dry_run}
+            if args.cloud_command == "sweep":
+                event.update(sweep=True, ttl_hours=args.ttl_hours)
+            else:
+                event["run_id"] = args.run_id
+            print(client.summarize_janitor(client.invoke_janitor(session, platform, event)))
         elif args.cloud_command == "fetch":
             print(
                 f"run downloaded: {client.fetch_run(session, platform, args.run_id, args.runs_dir)}"
@@ -183,6 +235,18 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-approvals", action="store_true", help="deny all approval requests")
     p_run.add_argument("--yes", action="store_true", help="skip the target-account confirmation")
     p_run.add_argument("--no-judge", action="store_true", help="collect evidence only")
+    p_run.add_argument("--no-console", action="store_true", help="no console sign-in tool")
+    p_run.add_argument("--no-cleanup", action="store_true", help="skip the Janitor after runs")
+
+    p_clean = sub.add_parser("cleanup", help="delete resources a run created (Janitor, local)")
+    p_clean.add_argument("product_dir", type=Path)
+    which = p_clean.add_mutually_exclusive_group(required=True)
+    which.add_argument("--run-id", help="clean up one run")
+    which.add_argument("--sweep", action="store_true", help="TTL sweep of tagged resources")
+    p_clean.add_argument("--ttl-hours", type=float, default=24)
+    p_clean.add_argument("--target-profile", help="AWS profile for the test account")
+    p_clean.add_argument("--dry-run", action="store_true", help="only list what would go")
+    p_clean.add_argument("--json", action="store_true", help="print the full result")
 
     p_judge = sub.add_parser("judge", help="judge finished runs and write report.json/report.md")
     p_judge.add_argument("run_dirs", nargs="+", type=Path)
@@ -207,6 +271,13 @@ def main(argv: list[str] | None = None) -> int:
     p_crun.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
     p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
     p_crun.add_argument("--no-judge", action="store_true")
+    p_crun.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
+    p_cclean = cloud_sub.add_parser("cleanup", help="invoke the Janitor for one run")
+    p_cclean.add_argument("run_id")
+    p_cclean.add_argument("--dry-run", action="store_true")
+    p_sweep = cloud_sub.add_parser("sweep", help="invoke the Janitor's TTL sweep")
+    p_sweep.add_argument("--ttl-hours", type=float, default=24)
+    p_sweep.add_argument("--dry-run", action="store_true")
     p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
     p_fetch.add_argument("run_id")
     args = parser.parse_args(argv)
@@ -222,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "cleanup":
+        return _cleanup(args)
     if args.command == "cloud":
         return _cloud(args)
     return 2

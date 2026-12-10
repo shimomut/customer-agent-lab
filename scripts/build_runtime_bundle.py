@@ -3,6 +3,8 @@
 Output: build/runtime/ containing main.py, the customer_agent_lab package (with schemas),
 and all runtime dependencies installed for aarch64 manylinux. CDK zips this folder as is.
 No container engine is needed.
+
+Also writes build/lambda/: just the package's lambdas (standard library + boto3 only).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "runtime"
+LAMBDA_OUT = ROOT / "build" / "lambda"
 PYTHON_VERSION = "3.12"
 PLATFORM = "aarch64-manylinux_2_28"
 
@@ -81,7 +84,22 @@ def main() -> int:
         shutil.rmtree(junk, ignore_errors=True)
     size = sum(p.stat().st_size for p in OUT.rglob("*") if p.is_file())
     print(f"bundle: {OUT} ({size / 1e6:.0f} MB uncompressed; limit 750 MB)")
+    build_lambda()
     return 0
+
+
+def build_lambda() -> None:
+    if LAMBDA_OUT.exists():
+        shutil.rmtree(LAMBDA_OUT)
+    pkg = ROOT / "src" / "customer_agent_lab"
+    (LAMBDA_OUT / "customer_agent_lab").mkdir(parents=True)
+    shutil.copy2(pkg / "__init__.py", LAMBDA_OUT / "customer_agent_lab" / "__init__.py")
+    shutil.copytree(
+        pkg / "lambdas",
+        LAMBDA_OUT / "customer_agent_lab" / "lambdas",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    print(f"lambda code: {LAMBDA_OUT}")
 
 
 if __name__ == "__main__":

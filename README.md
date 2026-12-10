@@ -12,7 +12,7 @@ goal in mind, and independently evaluates the results.
 Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
-> **Status:** early development (milestones M1-M3: local and AgentCore runs, Judge, and reports).
+> **Status:** early development (milestones M1-M4: local and AgentCore runs, Judge, reports, console sign-in, and cleanup).
 > See [HANDOFF.md](HANDOFF.md) for the design and roadmap.
 
 ## Use cases
@@ -82,9 +82,17 @@ make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-pro
 ```
 
 `cloud-run` uploads the product to S3, starts the run on AgentCore, judges it, and downloads
-the run to `runs/<run_id>/`. In M3 the customer role lives in the platform account and is
-limited to S3 buckets named with the product's `resource_name_prefix`; use a dedicated
-account.
+the run to `runs/<run_id>/`, then the Janitor deletes what the run created (result in
+`janitor.json`; `make cloud-cleanup RUN_ID=...` / `make cloud-sweep` run it by hand, with
+`ARGS=--dry-run` to preview). By default the customer role lives in the platform account and
+is limited to S3 buckets named with the product's `resource_name_prefix`; it cannot create a
+bucket without the `product` and `run_id` tags. Use a dedicated account. Setting
+`target.account_role_arn` makes local runs assume that role instead (see
+[ADR 0006](docs/decisions/0006-test-account-isolation.md)).
+
+The Customer Agent can sign in to the AWS Management Console as the customer role
+(`sign_in_to_console`). The login URL is a short-lived secret: it is opened in the browser
+and redacted from evidence, and the model never sees it. Disable with `--no-console`.
 
 ## Concepts
 
@@ -106,12 +114,13 @@ schemas/                  JSON Schema for product, charter, finding, manifest, r
 products/example/         Sample product definition and charter
 tests/                    Unit tests
 docs/                     Architecture notes and decision records
-infra/platform/           CDK app for the AgentCore platform
+infra/platform/           CDK app for the AgentCore platform (runtimes, Lambdas)
 scripts/                  Runtime bundle builder, helpers
 ```
 
-Planned: `lambdas/` (Janitor, sign-in URL) and `infra/test_account/` (CloudFormation). See
-[docs/decisions/0001-repository-layout.md](docs/decisions/0001-repository-layout.md).
+The Janitor and sign-in Lambdas live in `src/customer_agent_lab/lambdas/`. Planned:
+`infra/test_account/` (CloudFormation for a separate test account). See
+[docs/decisions/](docs/decisions/).
 
 ## License
 

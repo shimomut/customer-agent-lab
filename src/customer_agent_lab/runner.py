@@ -2,7 +2,7 @@
 
 Flow (HANDOFF.md §4, local variant): load product/charter/guide and record versions →
 resolve customer credentials for the test account → Customer Agent explores → build
-the manifest. Judging (M2) and cleanup (Janitor, M4) come later.
+the manifest → judge (M2) → clean up what the run created (Janitor, M4).
 """
 
 from __future__ import annotations
@@ -25,6 +25,11 @@ from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
 from customer_agent_lab.tools.api_exec import LocalSubprocessRunner, make_api_tool, make_file_tool
 from customer_agent_lab.tools.browser import PlaywrightBrowser, make_browser_tool
+from customer_agent_lab.tools.console import (
+    CredentialsSigninProvider,
+    LambdaSigninProvider,
+    make_console_tool,
+)
 from customer_agent_lab.tools.guide import USER_AGENT, Guide, GuideError, make_guide_tools
 from customer_agent_lab.tools.journal import (
     ApprovalProvider,
@@ -69,6 +74,12 @@ class RunOptions:
     browser_id: str | None = None
     agentcore_region: str | None = None
     run_id: str | None = None  # fixed run id (repeat must be 1)
+    # Console sign-in (D11). On agentcore, the platform's sign-in Lambda; locally, the
+    # target credentials themselves (they must be temporary).
+    console_signin: bool = True
+    signin_function: str | None = None
+    # Janitor (D5) after each run; locally it uses the target credentials.
+    cleanup: bool = True
 
 
 @dataclass
@@ -80,6 +91,7 @@ class Backend:
     browser: Any
     file_writer: Callable[[str, bytes], None] | None
     closers: list[Callable[[], None]]
+    signin: Any = None  # SigninProvider or None
 
     def close(self) -> None:
         for close in self.closers:
@@ -141,8 +153,18 @@ def run_charter(opts: RunOptions) -> list[Path]:
         raise RunError("a fixed run_id requires repeat=1")
     target: boto3.Session | None = None
     identity: TargetIdentity | None = None
+    role_arn = product["target"].get("account_role_arn")
+    if role_arn and _is_placeholder(role_arn):
+        role_arn = None
+    if opts.backend == "agentcore" and role_arn:
+        raise RunError(
+            "target.account_role_arn is not supported on the agentcore backend yet; "
+            "omit it to use the platform's customer role (ADR 0006)"
+        )
     if opts.backend == "local":
         target = boto3.Session(profile_name=opts.target_profile, region_name=region)
+        if role_arn:
+            target = assume_target_role(target, role_arn, region)
         ident = target.client("sts").get_caller_identity()
         identity = TargetIdentity(ident["Account"], ident["Arn"])
         if not opts.confirm_target(identity):
@@ -180,7 +202,40 @@ def run_charter(opts: RunOptions) -> list[Path]:
                 judge_and_report(run_dir, bedrock(models["judge"]), models["judge"], repo_root)
             except Exception as e:  # keep the run's evidence even if judging fails
                 opts.on_judge_error(run_dir, e)
+        if opts.cleanup and opts.backend == "local" and target is not None:
+            cleanup_run(target, product, run_dir)
     return run_dirs
+
+
+def assume_target_role(session: boto3.Session, role_arn: str, region: str) -> boto3.Session:
+    """Session for ``target.account_role_arn``, assumed from the operator's profile."""
+    creds = session.client("sts").assume_role(
+        RoleArn=role_arn, RoleSessionName="customer-agent-lab", DurationSeconds=3600
+    )["Credentials"]
+    return boto3.Session(
+        aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"],
+        aws_session_token=creds["SessionToken"],
+        region_name=region,
+    )
+
+
+def cleanup_run(
+    session: boto3.Session, product: dict[str, Any], run_dir: Path, dry_run: bool = False
+) -> dict[str, Any]:
+    """Run the Janitor for one run and save its result as ``janitor.json``."""
+    from customer_agent_lab.lambdas import janitor
+
+    prefix = product["target"].get("resource_name_prefix")
+    if not prefix:
+        result: dict[str, Any] = {"skipped": "product has no resource_name_prefix"}
+    else:
+        try:
+            result = janitor.run(session, prefix, run_id=run_dir.name, dry_run=dry_run)
+        except Exception as e:  # report; never fail the run over cleanup
+            result = {"error": f"{type(e).__name__}: {e}"}
+    (run_dir / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
+    return result
 
 
 def judge_and_report(run_dir: Path, model: Any, model_id: str, repo_root: Path) -> Path:
@@ -248,6 +303,8 @@ def _run_once(
             make_browser_tool(backend.browser, store, operator, forbidden),
             *make_journal_tools(store, state, opts.approvals),
         ]
+        if backend.signin is not None:
+            tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
         agent = build_customer_agent(
             bedrock(models["customer_agent"]),
             tools,
@@ -256,6 +313,7 @@ def _run_once(
             run_id,
             hooks=[time_limit],
             callback_handler=opts.callback_handler,
+            console=backend.signin is not None,
         )
         limits: dict[str, int] = {"turns": opts.max_turns}
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
@@ -322,8 +380,10 @@ def _make_backend(
             headless=opts.headless,
             video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
         )
-        runner = LocalSubprocessRunner(store.workspace_dir, _frozen_env(target), region)
-        return Backend("local", runner, browser, None, [browser.close])
+        env = _frozen_env(target)
+        runner = LocalSubprocessRunner(store.workspace_dir, env, region)
+        signin = CredentialsSigninProvider(env) if opts.console_signin else None
+        return Backend("local", runner, browser, None, [browser.close], signin)
 
     from customer_agent_lab.tools.agentcore_backends import (
         DEFAULT_BROWSER_ID,
@@ -341,7 +401,11 @@ def _make_backend(
         identifier=opts.browser_id or DEFAULT_BROWSER_ID,
         mask_pairs=masker.pairs,
     )
-    return Backend("agentcore", runner, browser, runner.write_file, [browser.close, runner.close])
+    signin = None
+    if opts.console_signin and opts.signin_function:
+        signin = LambdaSigninProvider(opts.signin_function, ac_region)
+    closers = [browser.close, runner.close]
+    return Backend("agentcore", runner, browser, runner.write_file, closers, signin)
 
 
 def _identity_via(runner: Any) -> TargetIdentity:

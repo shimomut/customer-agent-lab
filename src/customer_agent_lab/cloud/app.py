@@ -82,6 +82,8 @@ def _customer_run(
             backend="agentcore",
             code_interpreter_id=_env("CAL_CODE_INTERPRETER_ID"),
             browser_id=os.environ.get("CAL_BROWSER_ID") or None,
+            signin_function=os.environ.get("CAL_SIGNIN_FUNCTION") or None,
+            cleanup=False,  # the client invokes the Janitor after judging
             agentcore_region=os.environ.get("AWS_REGION"),
             bedrock_region=os.environ.get("AWS_REGION"),
             callback_handler=None,

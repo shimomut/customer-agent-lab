@@ -37,6 +37,7 @@ def build_customer_agent(
     run_id: str,
     hooks: list[Any],
     callback_handler: Any = None,
+    console: bool = False,
 ) -> Agent:
     kwargs: dict[str, Any] = {}
     if callback_handler is not None:
@@ -44,7 +45,7 @@ def build_customer_agent(
     return Agent(
         model=model,
         tools=tools,
-        system_prompt=build_system_prompt(product, charter, run_id),
+        system_prompt=build_system_prompt(product, charter, run_id, console=console),
         hooks=hooks,
         name="customer-agent",
         # A customer acts one step at a time; concurrent tool calls also make the

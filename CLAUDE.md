@@ -21,8 +21,9 @@ AgentCore features from guesses — check current official docs first.
 ## Layout
 
 See [docs/decisions/0001-repository-layout.md](docs/decisions/0001-repository-layout.md).
-Agent code is the `customer_agent_lab` package under `src/`; Lambdas and infra
-live outside it; `schemas/` is the source of truth for data formats.
+Agent code is the `customer_agent_lab` package under `src/`. Lambdas are in
+`customer_agent_lab/lambdas/` (standard library + boto3 only; ADR 0006); infra lives in
+`infra/`; `schemas/` is the source of truth for data formats.
 
 ## Commands
 
@@ -35,7 +36,9 @@ uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/*/   # validate product/charter files
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
+uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)
 make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
+make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS=--dry-run)
 ```
 
 ## Implementation rules

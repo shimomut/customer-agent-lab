@@ -22,7 +22,7 @@ CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROF
 CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION)
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint format format-check test validate check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch clean clean-runs
+.PHONY: help install lint format format-check test validate check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-cleanup cloud-sweep cleanup clean clean-runs
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -79,7 +79,7 @@ cdk-synth: bundle ## Synthesize the platform stack
 cdk-diff: bundle ## Show what cdk-deploy would change
 	$(CDK) diff
 
-cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter, browser)
+cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter, browser, Lambdas)
 	$(CDK) deploy --require-approval broadening
 
 cloud-run: ## Run a charter on AgentCore, judge it, and download it (needs MODEL)
@@ -89,6 +89,17 @@ cloud-run: ## Run a charter on AgentCore, judge it, and download it (needs MODEL
 cloud-fetch: ## Download a cloud run (RUN_ID=<run_id>)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
 	$(CLOUD) fetch $(RUN_ID)
+
+cloud-cleanup: ## Invoke the Janitor for one cloud run (RUN_ID=<run_id>; ARGS=--dry-run)
+	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
+	$(CLOUD) cleanup $(RUN_ID) $(ARGS)
+
+cloud-sweep: ## Invoke the Janitor's TTL sweep now (ARGS=--dry-run)
+	$(CLOUD) sweep $(ARGS)
+
+cleanup: ## Local Janitor for one run (RUN_ID=<run_id>; needs TARGET_PROFILE; ARGS=--dry-run)
+	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
+	$(CLI) cleanup $(PRODUCT) --run-id $(RUN_ID) $(if $(TARGET_PROFILE),--target-profile $(TARGET_PROFILE)) $(ARGS)
 
 runs: ## List local runs with their outcome
 	@$(UV) run python scripts/list_runs.py runs
