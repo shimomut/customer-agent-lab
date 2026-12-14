@@ -190,3 +190,12 @@ def test_prompt_mentions_console_only_when_available():
     assert "sign_in_to_console" not in build_system_prompt(product, charter, "r")
     assert "sign_in_to_console" in build_system_prompt(product, charter, "r", console=True)
     assert "in the request that creates the resource" in build_system_prompt(product, charter, "r")
+
+
+def test_placeholder_account_role_arn_is_an_error(product_dir, tmp_path):
+    _with_target(product_dir, "  account_role_arn: arn:aws:iam::<test-account-id>:role/x\n")
+    opts = runner.RunOptions(
+        product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs"
+    )
+    with pytest.raises(runner.RunError, match="placeholder"):
+        runner.run_charter(opts)

@@ -58,3 +58,11 @@ def test_store_rejects_unknown_kind(tmp_path):
     store = EvidenceStore(tmp_path, "r1")
     with pytest.raises(ValueError):
         store.record("thoughts", "x")
+
+
+def test_masker_masks_console_account_id_format():
+    m = Masker()
+    m.add_account("123456789012")
+    out = m.mask("Account ID: 1234-5678-9012 / arn:aws:iam::123456789012:role/r")
+    assert "1234-5678-9012" not in out and "123456789012" not in out
+    assert "<account-id-dashed>" in out and "<account-id>" in out

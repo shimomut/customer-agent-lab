@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -105,7 +106,20 @@ def _sha256_file(path: Path) -> str:
 
 
 def _is_placeholder(value: str) -> bool:
-    return value.startswith("<") and value.endswith(">")
+    """True for sample values such as ``<model-id>`` or ``arn:aws:iam::<account-id>:role/x``."""
+    return re.search(r"<[^<>]+>", value) is not None
+
+
+def target_role_arn(product: dict[str, Any]) -> str | None:
+    """``target.account_role_arn``, or None for same-account mode. Placeholders are errors:
+    silently ignoring one could run against an account the operator did not intend."""
+    role_arn = product["target"].get("account_role_arn")
+    if role_arn and _is_placeholder(role_arn):
+        raise RunError(
+            f"target.account_role_arn is a placeholder ({role_arn}); set a real role ARN, "
+            "or remove it to use the platform's customer role (same account)"
+        )
+    return role_arn or None
 
 
 def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, str]:
@@ -153,9 +167,7 @@ def run_charter(opts: RunOptions) -> list[Path]:
         raise RunError("a fixed run_id requires repeat=1")
     target: boto3.Session | None = None
     identity: TargetIdentity | None = None
-    role_arn = product["target"].get("account_role_arn")
-    if role_arn and _is_placeholder(role_arn):
-        role_arn = None
+    role_arn = target_role_arn(product)
     if opts.backend == "agentcore" and role_arn:
         raise RunError(
             "target.account_role_arn is not supported on the agentcore backend yet; "
@@ -281,7 +293,7 @@ def _run_once(
         backend = _make_backend(opts, store, region, allowed, target)
         if identity is None:
             identity = _identity_via(backend.command_runner)
-        masker.add(identity.account, "<account-id>")
+        masker.add_account(identity.account)
         for src in product["guide"]:
             try:
                 guide.load(src["type"], src["value"])

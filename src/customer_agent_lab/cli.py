@@ -95,7 +95,7 @@ def _cleanup(args: argparse.Namespace) -> int:
 
     from customer_agent_lab.cloud.client import summarize_janitor
     from customer_agent_lab.lambdas import janitor
-    from customer_agent_lab.runner import assume_target_role
+    from customer_agent_lab.runner import RunError, assume_target_role, target_role_arn
 
     product = config.load_product(args.product_dir / "product.yaml")
     prefix = product["target"].get("resource_name_prefix")
@@ -104,15 +104,14 @@ def _cleanup(args: argparse.Namespace) -> int:
         return 1
     region = product["target"]["regions"][0]
     session = boto3.Session(profile_name=args.target_profile, region_name=region)
-    role_arn = product["target"].get("account_role_arn")
-    if role_arn and not role_arn.startswith("<"):
-        session = assume_target_role(session, role_arn, region)
     try:
+        if role_arn := target_role_arn(product):
+            session = assume_target_role(session, role_arn, region)
         if args.sweep:
             result = janitor.run(session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run)
         else:
             result = janitor.run(session, prefix, run_id=args.run_id, dry_run=args.dry_run)
-    except ValueError as e:
+    except (ValueError, RunError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(json.dumps(result, indent=2, default=str) if args.json else summarize_janitor(result))

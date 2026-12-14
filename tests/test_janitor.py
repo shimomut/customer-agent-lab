@@ -7,7 +7,7 @@ import pytest
 from customer_agent_lab.lambdas import janitor
 
 RUN = "20261209T120000Z-abc123"
-NOW = datetime(2026, 12, 10, tzinfo=UTC)
+NOW = datetime.now(UTC)  # the handler uses the real clock
 
 
 class NoTags(Exception):

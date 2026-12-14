@@ -40,6 +40,11 @@ Even in same-account mode, the customer role is separate from every platform rol
   reported, never deleted.
 - Account-wide controls (SCPs, Budgets) cannot be used as per-test limits in this mode;
   per-run time/turn/token limits are the primary brake.
+- The customer can list every bucket name in the account (`s3:ListAllMyBuckets`, needed by
+  the console), so names of unrelated buckets can appear in evidence. Another reason to use
+  a dedicated account.
+- Verified 2026-12-11: `CreateBucket` without both tags is denied; with both tags in
+  `CreateBucketConfiguration` it succeeds (AWS CLI 2.33 in the Code Interpreter).
 
 ### Console sign-in (D11)
 A sign-in Lambda assumes the customer role and exchanges the temporary credentials for a
@@ -52,8 +57,10 @@ evidence. The Lambda accepts only a run id and an `https://*.console.aws.amazon.
 destination; the role it can assume is fixed by its environment and IAM policy, so callers
 cannot choose a role. Only the Customer Agent runtime may invoke it.
 
-Whether console sign-in works smoothly inside AgentCore Browser was undocumented (ADR 0004);
-it is verified experimentally in this milestone.
+Whether console sign-in works inside AgentCore Browser was undocumented (ADR 0004).
+Verified 2026-12-11: the federation login lands on Console Home, and the S3 console lists
+buckets as the customer role. The console shows the account ID as `1234-5678-9012`, so the
+masker also masks that form.
 
 ### Janitor (D5)
 Deterministic code, deployed as a Lambda and also usable from the CLI. Invoked per run

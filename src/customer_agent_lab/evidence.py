@@ -61,6 +61,13 @@ class Masker:
         if value:
             self._known[placeholder] = value
 
+    def add_account(self, account_id: str, placeholder: str = "<account-id>") -> None:
+        """Mask an account ID, including the console's ``1234-5678-9012`` display form."""
+        self.add(account_id, placeholder)
+        if len(account_id) == 12 and account_id.isdigit():
+            dashed = f"{account_id[:4]}-{account_id[4:8]}-{account_id[8:]}"
+            self.add(dashed, placeholder[:-1] + "-dashed>")
+
     def mask(self, text: str) -> str:
         for placeholder, value in self._known.items():
             text = text.replace(value, placeholder)

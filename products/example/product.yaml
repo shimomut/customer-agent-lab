@@ -7,7 +7,9 @@ guide:
   - type: url
     value: https://docs.aws.amazon.com/AmazonS3/latest/userguide/GetStartedWithS3.html
 target:
-  account_role_arn: arn:aws:iam::<test-account-id>:role/<customer-like-role>
+  # Omit account_role_arn to use the platform's customer role (same account, ADR 0006).
+  # Set it to have local runs assume a customer-like role, e.g. in a separate test account:
+  # account_role_arn: arn:aws:iam::<test-account-id>:role/<customer-like-role>
   regions: [us-west-2]
   stage: prod
   resource_name_prefix: cal   # the customer role only allows S3 buckets named cal-*
