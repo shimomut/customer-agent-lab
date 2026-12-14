@@ -223,3 +223,12 @@ def test_handler_rejects_unlisted_accounts(monkeypatch):
     monkeypatch.setattr(boto3, "Session", lambda **kw: FakeSession(FakeS3({})))
     with pytest.raises(ValueError, match="not a configured test account"):
         janitor.handler({"run_id": RUN, "account_id": "444455556666"}, None)
+
+
+def test_janitor_results_are_masked_before_saving():
+    from customer_agent_lab.cloud.client import mask_janitor
+
+    out = mask_janitor(
+        {"resources": [{"id": "arn:aws:cloudformation:us-west-2:111122223333:stack/x/1"}]}
+    )
+    assert out["resources"][0]["id"] == "arn:aws:cloudformation:us-west-2:<account-id>:stack/x/1"

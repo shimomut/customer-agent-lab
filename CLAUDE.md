@@ -63,4 +63,6 @@ user's explicit go-ahead for that change; show `cdk diff` first.
 
 Tests run only in dedicated test accounts with Budgets and per-run limits.
 High-impact operations (GPU launches, destructive actions) require approval.
-Mask account IDs, emails, and credentials in screenshots and videos.
+Always redact credentials (keys, tokens, sign-in URLs) in evidence, screenshots, and videos.
+Account IDs and ARNs are masked by default (`evidence.mask_account_ids`); products for
+internal testing turn this off because feature teams need them to investigate.

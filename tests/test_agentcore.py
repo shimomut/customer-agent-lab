@@ -172,3 +172,34 @@ def test_manifest_accepts_agentcore_backend():
         (Path(config.__file__).parents[2] / "schemas/manifest.schema.json").read_text()
     )
     assert "agentcore" in schema["properties"]["conditions"]["properties"]["backend"]["enum"]
+
+
+def test_tail_run_prints_new_journal_lines():
+    import io
+
+    from botocore.exceptions import ClientError
+
+    from customer_agent_lab.cloud import client
+
+    lines = [
+        {
+            "seq": 1,
+            "kind": "note",
+            "summary": "fixture: rig: CREATE_IN_PROGRESS",
+            "recorded_at": "2026-12-14T10:00:01Z",
+        }
+    ]
+
+    class S3:
+        def get_object(self, Bucket, Key):
+            if Key.endswith("progress/journal.jsonl"):
+                body = "\n".join(json.dumps(x) for x in lines).encode()
+                return {"Body": io.BytesIO(body)}
+            if Key.endswith("manifest.json"):
+                return {"Body": io.BytesIO(b"{}")}
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+
+    out = []
+    session = type("S", (), {"client": lambda self, n: S3()})()
+    client.tail_run(session, client.Platform("b", "c", "j"), "r", out=out.append, poll_seconds=0)
+    assert out[0].startswith("10:00:01 #   1 note") and out[-1].startswith("-- run finished")

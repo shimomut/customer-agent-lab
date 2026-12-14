@@ -176,6 +176,17 @@
       "additionalProperties": {
         "$ref": "#/$defs/fixture"
       }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mask_account_ids": {
+          "type": "boolean",
+          "default": true,
+          "description": "Replace account IDs with <account-id> in evidence, screenshots, and what the model sees. Turn off for internal testing where the feature team needs real account IDs and ARNs. Credentials are always redacted."
+        }
+      }
     }
   },
   "$defs": {

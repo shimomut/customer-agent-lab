@@ -214,3 +214,14 @@ def test_placeholder_account_role_arn_is_an_error(product_dir, tmp_path):
     )
     with pytest.raises(runner.RunError, match="placeholder"):
         runner.run_charter(opts)
+
+
+def test_account_ids_kept_when_product_disables_masking(product_dir, tmp_path, monkeypatch):
+    p = product_dir / "product.yaml"
+    p.write_text(p.read_text() + "evidence: {mask_account_ids: false}\n")
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    opts = runner.RunOptions(
+        product_dir=product_dir, charter_id="smoke", repeat=1, runs_root=tmp_path / "runs"
+    )
+    [d] = runner.run_charter(opts)
+    assert "123456789012" in (d / "journal.jsonl").read_text()

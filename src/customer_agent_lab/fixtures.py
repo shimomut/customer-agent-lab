@@ -94,6 +94,7 @@ def create_fixture(
     )["StackId"]
     log(f"fixture {name}: creating stack {stack_name}")
     deadline = time.monotonic() + spec.get("timeout_minutes", 60) * 60
+    last_status = ""
     while True:
         stack = cfn.describe_stacks(StackName=stack_id)["Stacks"][0]
         status = stack["StackStatus"]
@@ -102,6 +103,9 @@ def create_fixture(
         if status in TERMINAL_BAD:
             reasons = "; ".join(failure_reasons(cfn, stack_id)[:8])
             raise FixtureError(f"fixture {name} failed ({status}): {reasons}")
+        if status != last_status:
+            log(f"{name}: {status}")
+            last_status = status
         if time.monotonic() > deadline:
             raise FixtureError(
                 f"fixture {name} not ready after {spec.get('timeout_minutes', 60)} min"

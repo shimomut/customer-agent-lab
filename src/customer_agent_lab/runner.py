@@ -127,6 +127,11 @@ def _is_placeholder(value: str) -> bool:
     return re.search(r"<[^<>]+>", value) is not None
 
 
+def mask_account_ids(product: dict[str, Any]) -> bool:
+    """Credentials are always redacted; account IDs only if the product asks (default)."""
+    return product.get("evidence", {}).get("mask_account_ids", True)
+
+
 def target_role_arn(product: dict[str, Any]) -> str | None:
     """``target.account_role_arn``, or None for same-account mode. Placeholders are errors:
     silently ignoring one could run against an account the operator did not intend."""
@@ -308,6 +313,10 @@ def cleanup_run(
             result = janitor.run(session, prefix, run_id=run_dir.name, dry_run=dry_run)
         except Exception as e:  # report; never fail the run over cleanup
             result = {"error": f"{type(e).__name__}: {e}"}
+    if mask_account_ids(product):
+        from customer_agent_lab.cloud.client import mask_janitor
+
+        result = mask_janitor(result)
     (run_dir / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
     return result
 
@@ -370,7 +379,8 @@ def _run_once(
         )
         if identity is None:
             identity = _identity_via(backend.command_runner)
-        masker.add_account(identity.account)
+        if mask_account_ids(product):
+            masker.add_account(identity.account)
         environment = _prepare_fixtures(opts, product, charter, customer, run_id, region, store)
         time_limit.restart()  # fixture setup does not count against the agent's budget
         for src in product["guide"]:
@@ -491,7 +501,13 @@ def _prepare_fixtures(
         raise RunError("fixtures need target.account_role_arn (a separate test account)")
     try:
         env = fixtures.prepare(
-            customer.session(), product, charter, opts.product_dir, run_id, region
+            customer.session(),
+            product,
+            charter,
+            opts.product_dir,
+            run_id,
+            region,
+            log=lambda m: store.record("note", f"fixture: {m}", data={"kind": "fixture"}),
         )
     except fixtures.FixtureError as e:
         store.record(

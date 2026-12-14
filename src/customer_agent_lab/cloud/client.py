@@ -6,6 +6,7 @@ Orchestration lives here for now; scheduled runs (M5) will move it into the plat
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -102,6 +103,7 @@ def cloud_run(
     poll_seconds: int = 15,
     cleanup: bool = True,
     janitor_target: dict[str, str] | None = None,
+    mask_accounts: bool = True,
 ) -> Path:
     """Run a charter in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
@@ -138,6 +140,8 @@ def cloud_run(
     local = fetch_run(session, platform, run_id, runs_root)
     if cleanup:
         result = invoke_janitor(session, platform, {"run_id": run_id, **(janitor_target or {})})
+        if mask_accounts:
+            result = mask_janitor(result)
         (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
         log(f"cleanup: {summarize_janitor(result)}")
     return local
@@ -165,6 +169,14 @@ def janitor_target(product: dict[str, Any]) -> dict[str, str]:
     return target
 
 
+_ARN_ACCOUNT = re.compile(r"(arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:)\d{12}(:)")
+
+
+def mask_janitor(result: dict[str, Any]) -> dict[str, Any]:
+    """Janitor results carry resource ARNs; mask the account IDs in them before saving."""
+    return json.loads(_ARN_ACCOUNT.sub(r"\1<account-id>\2", json.dumps(result, default=str)))
+
+
 def summarize_janitor(result: dict[str, Any]) -> str:
     if "error" in result or isinstance(result.get("skipped"), str):
         return str(result.get("error") or result.get("skipped"))
@@ -174,6 +186,44 @@ def summarize_janitor(result: dict[str, Any]) -> str:
     if left:
         parts.append(f"not deleted: {', '.join(left)}")
     return "; ".join(parts)
+
+
+def tail_run(
+    session: boto3.Session,
+    platform: Platform,
+    run_id: str,
+    follow: bool = True,
+    out: Callable[[str], None] = print,
+    poll_seconds: int = 30,
+) -> None:
+    """Print a running cloud run's journal as it grows (masked; updated every minute)."""
+    s3 = session.client("s3")
+    seen = 0
+    while True:
+        try:
+            body = s3.get_object(
+                Bucket=platform.bucket, Key=f"runs/{run_id}/progress/journal.jsonl"
+            )["Body"].read()
+        except ClientError as e:
+            if e.response["Error"]["Code"] not in ("NoSuchKey", "404"):
+                raise
+            body = b""
+        lines = body.decode().splitlines()
+        for line in lines[seen:]:
+            item = json.loads(line)
+            at = item.get("recorded_at", "")[11:19]
+            seq, kind = item.get("seq", "?"), item.get("kind", "")
+            out(f"{at} #{seq:>4} {kind:<10} {item.get('summary', '')}")
+        seen = max(seen, len(lines))
+        if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
+            out("-- run finished (manifest.json written)")
+            return
+        if (err := _get_json(s3, platform.bucket, f"runs/{run_id}/error.json")) is not None:
+            out(f"-- run failed: {err.get('error')}")
+            return
+        if not follow:
+            return
+        time.sleep(poll_seconds)
 
 
 def fetch_run(session: boto3.Session, platform: Platform, run_id: str, runs_root: Path) -> Path:

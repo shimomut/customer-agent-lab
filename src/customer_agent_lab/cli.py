@@ -183,6 +183,7 @@ def _cloud(args: argparse.Namespace) -> int:
                 log=lambda m: print(m, file=sys.stderr),
                 cleanup=not args.no_cleanup,
                 janitor_target=client.janitor_target(product),
+                mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
             )
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
@@ -198,6 +199,8 @@ def _cloud(args: argparse.Namespace) -> int:
             else:
                 event["run_id"] = args.run_id
             print(client.summarize_janitor(client.invoke_janitor(session, platform, event)))
+        elif args.cloud_command == "tail":
+            client.tail_run(session, platform, args.run_id, follow=not args.once)
         elif args.cloud_command == "fetch":
             print(
                 f"run downloaded: {client.fetch_run(session, platform, args.run_id, args.runs_dir)}"
@@ -280,6 +283,9 @@ def main(argv: list[str] | None = None) -> int:
     for p in (p_cclean, p_sweep):
         p.add_argument("--dry-run", action="store_true")
         p.add_argument("--product", type=Path, help="product dir: clean its test account/region")
+    p_tail = cloud_sub.add_parser("tail", help="follow a running cloud run's journal")
+    p_tail.add_argument("run_id")
+    p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
     p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
     p_fetch.add_argument("run_id")
     args = parser.parse_args(argv)

@@ -50,6 +50,9 @@ that order. In a dedicated test account, the `run_id` tag decides (the name pref
 applies to buckets only). Stack deletion is asynchronous: the Janitor starts it, reports
 `deleting`, and a later sweep reports what remains. The Lambda assumes a test-account
 Janitor role taken from its own allowlist (environment), never from the event.
+CloudWatch Logs log groups that services create for a run (EKS control plane, Lambda,
+HyperPod node logs) are deliberately left in place. Feature teams use them as evidence when
+they investigate findings.
 
 ### Platform tools in the sandbox
 `target.cli_tools` (for example `[kubectl, helm]`) are installed into the Code Interpreter
@@ -79,6 +82,12 @@ product directory, tagged with `product` and `run_id`). Its outputs are given to
 as "your existing environment". The Janitor deletes it with the run. Use a fixture when the
 product's setup is not what the charter tests; when setup *is* the subject, the agent does
 it from the guide.
+
+A fixture is a shortcut, not a boundary. Anything a real customer could do to reach the
+state a test needs (create another cluster, pick an older release, change settings) the
+Customer Agent may do as well, using the guide. Charters state the state to reach and leave
+that room. They do not forbid the steps a customer would take to get there. If the agent
+cannot reach the state from public information, that is a finding about the product.
 
 ### Insider know-how stays out of the Customer Agent
 - Rig-building know-how goes into fixtures and the Janitor.

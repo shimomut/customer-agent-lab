@@ -2,7 +2,9 @@
 
 - ``customer``: starts a run in the background (async task, /ping reports HealthyBusy) and
   returns its run_id at once. Product files are read from ``s3://$CAL_BUCKET/products/<id>/``;
-  evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends.
+  evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends. While it
+  runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` every minute so
+  operators can follow it (``customer-agent-lab cloud tail``).
 - ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
 
 Payloads:
@@ -59,6 +61,30 @@ def _put_json(s3: Any, bucket: str, key: str, data: Any) -> None:
     )
 
 
+PROGRESS_SECONDS = 60
+
+
+def _progress_loop(s3: Any, bucket: str, run_dir: Path, stop: threading.Event) -> None:
+    """Copy journal.jsonl (already masked) to S3 periodically, so a long run is visible."""
+    key = f"runs/{run_dir.name}/progress/journal.jsonl"
+    last_size = -1
+    while not stop.wait(PROGRESS_SECONDS):
+        journal = run_dir / "journal.jsonl"
+        try:
+            size = journal.stat().st_size if journal.exists() else -1
+            if size != last_size and size >= 0:
+                s3.put_object(Bucket=bucket, Key=key, Body=journal.read_bytes())
+                last_size = size
+            _put_json(
+                s3,
+                bucket,
+                f"runs/{run_dir.name}/progress/heartbeat.json",
+                {"at": utcnow(), "journal_bytes": size},
+            )
+        except Exception:  # progress is best effort; never disturb the run
+            log.warning("progress upload failed", exc_info=True)
+
+
 def _customer_run(
     run_id: str, product_id: str, charter_id: str, model: str | None, task_id: int
 ) -> None:
@@ -67,6 +93,13 @@ def _customer_run(
     bucket = _env("CAL_BUCKET")
     s3 = boto3.client("s3")
     work = WORK / run_id
+    stop = threading.Event()
+    threading.Thread(
+        target=_progress_loop,
+        args=(s3, bucket, work / "runs" / run_id, stop),
+        name="progress",
+        daemon=True,
+    ).start()
     try:
         product_dir = work / "products" / product_id
         if download_dir(s3, bucket, f"products/{product_id}", product_dir) == 0:
@@ -103,6 +136,7 @@ def _customer_run(
             },
         )
     finally:
+        stop.set()
         run_dir = work / "runs" / run_id
         if run_dir.exists():
             upload_dir(s3, run_dir, bucket, f"runs/{run_id}")
