@@ -1,0 +1,184 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  customer-agent-lab test-account roles (ADR 0007). Deploy into a DEDICATED test account
+  only: the customer role is close to an administrator. Deploy with the stack tag
+  customer-agent-lab=test-account so the Janitor never touches this stack.
+
+Parameters:
+  PlatformCustomerRuntimeRoleArn:
+    Type: String
+    Default: ""
+    Description: Platform stack output CustomerRuntimeRoleArn (empty = no cloud runs).
+  PlatformJanitorRoleArn:
+    Type: String
+    Default: ""
+    Description: Platform stack output JanitorRoleArn (empty = no cloud cleanup).
+  TrustThisAccount:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "true"
+    Description: Let principals of this account (with sts:AssumeRole) assume the roles, for local runs.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 500
+    MinValue: 1
+  BudgetEmail:
+    Type: String
+    Default: ""
+    Description: Optional address for budget alerts (80% actual, 100% forecasted).
+
+Conditions:
+  HasCustomerPrincipal: !Not [!Equals [!Ref PlatformCustomerRuntimeRoleArn, ""]]
+  HasJanitorPrincipal: !Not [!Equals [!Ref PlatformJanitorRoleArn, ""]]
+  TrustSelf: !Equals [!Ref TrustThisAccount, "true"]
+  HasEmail: !Not [!Equals [!Ref BudgetEmail, ""]]
+
+Resources:
+  # Explicit denies shared by both roles: no account, billing, audit, or long-lived
+  # credential changes, no long-term purchases, and no changes to this stack's own roles.
+  Guardrails:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: customer-agent-lab-guardrails
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyAccountAndBilling
+            Effect: Deny
+            Action:
+              - organizations:*
+              - account:*
+              - aws-portal:*
+              - billing:*
+              - payments:*
+              - tax:*
+              - invoicing:*
+              - budgets:ModifyBudget
+              - budgets:CreateBudgetAction
+              - budgets:UpdateBudgetAction
+              - budgets:DeleteBudgetAction
+              - budgets:ExecuteBudgetAction
+            Resource: "*"
+          - Sid: DenyLongTermCommitments
+            Effect: Deny
+            Action:
+              - ec2:PurchaseReservedInstancesOffering
+              - ec2:PurchaseScheduledInstances
+              - ec2:PurchaseHostReservation
+              - ec2:PurchaseCapacityBlock
+              - savingsplans:CreateSavingsPlan
+              - sagemaker:CreateTrainingPlan
+              - rds:PurchaseReservedDBInstancesOffering
+              - elasticache:PurchaseReservedCacheNodesOffering
+              - route53domains:*
+              - shield:CreateSubscription
+            Resource: "*"
+          - Sid: DenyLongLivedCredentials
+            Effect: Deny
+            Action:
+              - iam:CreateUser
+              - iam:CreateAccessKey
+              - iam:CreateLoginProfile
+              - iam:UpdateLoginProfile
+              - iam:CreateServiceSpecificCredential
+            Resource: "*"
+          - Sid: DenyAuditTampering
+            Effect: Deny
+            Action:
+              - cloudtrail:StopLogging
+              - cloudtrail:DeleteTrail
+              - cloudtrail:UpdateTrail
+              - cloudtrail:PutEventSelectors
+              - s3:PutAccountPublicAccessBlock
+            Resource: "*"
+          - Sid: DenySelfModification
+            Effect: Deny
+            Action: ["iam:*"]
+            Resource:
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/customer-agent-lab-*
+              - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/customer-agent-lab-*
+          - Sid: DenyThisStack
+            Effect: Deny
+            Action: ["cloudformation:*"]
+            Resource: !Ref AWS::StackId
+
+  CustomerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: customer-agent-lab-customer
+      Description: Customer-equivalent role for customer-agent-lab runs
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal:
+              AWS:
+                - !If [HasCustomerPrincipal, !Ref PlatformCustomerRuntimeRoleArn, !Ref AWS::NoValue]
+                - !If [TrustSelf, !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:root", !Ref AWS::NoValue]
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
+        - !Ref Guardrails
+      Policies:
+        - PolicyName: tag-enforcement
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # D12: stacks (the usual entry point for cluster products) carry run tags.
+              - Sid: DenyStackWithoutRunId
+                Effect: Deny
+                Action: cloudformation:CreateStack
+                Resource: "*"
+                Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
+              - Sid: DenyStackWithoutProduct
+                Effect: Deny
+                Action: cloudformation:CreateStack
+                Resource: "*"
+                Condition: {"Null": {"aws:RequestTag/product": "true"}}
+      Tags:
+        - {Key: customer-agent-lab, Value: test-account}
+
+  JanitorRole:
+    Type: AWS::IAM::Role
+    Condition: HasJanitorPrincipal
+    Properties:
+      RoleName: customer-agent-lab-janitor
+      Description: Deletes resources tagged by customer-agent-lab runs (the Janitor code decides)
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal: {AWS: !Ref PlatformJanitorRoleArn}
+      ManagedPolicyArns:
+        # Deleting a stack deletes everything in it, so this is broad by necessity.
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
+        - !Ref Guardrails
+      Tags:
+        - {Key: customer-agent-lab, Value: test-account}
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: customer-agent-lab-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
+      NotificationsWithSubscribers: !If
+        - HasEmail
+        - - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80}
+            Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+          - Notification: {NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100}
+            Subscribers: [{SubscriptionType: EMAIL, Address: !Ref BudgetEmail}]
+        - !Ref AWS::NoValue
+
+Outputs:
+  CustomerRoleArn:
+    Value: !GetAtt CustomerRole.Arn
+    Description: Use as target.account_role_arn
+  JanitorRoleArn:
+    Condition: HasJanitorPrincipal
+    Value: !GetAtt JanitorRole.Arn

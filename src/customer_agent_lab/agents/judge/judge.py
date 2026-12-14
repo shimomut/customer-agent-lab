@@ -31,7 +31,13 @@ class JudgeError(RuntimeError):
     pass
 
 
-def load_rubric(purpose: str) -> str:
+RUBRIC_SNAPSHOT = Path("inputs") / "rubric.md"
+
+
+def load_rubric(purpose: str, run_dir: Path | None = None) -> str:
+    """The product's rubric snapshotted into the run (ADR 0007) if present, else built-in."""
+    if run_dir is not None and (run_dir / RUBRIC_SNAPSHOT).is_file():
+        return (run_dir / RUBRIC_SNAPSHOT).read_text(encoding="utf-8")
     path = resources.files("customer_agent_lab.agents.judge") / "rubrics" / f"{purpose}.md"
     if not path.is_file():
         raise JudgeError(f"no Judge rubric for purpose '{purpose}' yet")
@@ -124,7 +130,7 @@ def judge_run(run_dir: Path, model: Model, model_id: str, repo_root: Path) -> di
     """Judge one run and write report.json. Returns the report."""
     manifest = config.load("manifest", run_dir / "manifest.json")
     charter = load_charter_for_run(run_dir, manifest, repo_root)
-    rubric = load_rubric(charter["purpose"])
+    rubric = load_rubric(charter["purpose"], run_dir)
     ev = RunEvidence(run_dir, manifest)
 
     agent = Agent(

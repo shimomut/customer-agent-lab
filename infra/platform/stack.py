@@ -15,12 +15,13 @@ Security posture:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack, Tags
 from aws_cdk import aws_bedrockagentcore as agentcore
 from aws_cdk import aws_events as events
-from aws_cdk import aws_events_targets as targets
+from aws_cdk import aws_events_targets as events_targets
 from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
@@ -29,6 +30,24 @@ from constructs import Construct
 
 BUNDLE_DIR = Path(__file__).resolve().parents[2] / "build" / "runtime"
 LAMBDA_DIR = Path(__file__).resolve().parents[2] / "build" / "lambda"
+# Test accounts this platform may act in (ADR 0007). Account-specific, so gitignored;
+# see targets.example.json.
+TARGETS_FILE = Path(__file__).resolve().parent / "targets.json"
+
+
+def load_targets(path: Path = TARGETS_FILE) -> list[dict[str, str]]:
+    if not path.is_file():
+        return []
+    targets = json.loads(path.read_text())["test_accounts"]
+    for t in targets:
+        if set(t) != {"account_id", "customer_role_arn", "janitor_role_arn"}:
+            raise ValueError(
+                f"{path}: each test account needs exactly account_id, "
+                "customer_role_arn, janitor_role_arn"
+            )
+    return targets
+
+
 SWEEP_TTL_HOURS = 24
 
 PUBLIC_EXPOSURE_ACTIONS = [
@@ -50,6 +69,7 @@ class PlatformStack(Stack):
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
         Tags.of(self).add("project", "customer-agent-lab")
+        targets = load_targets()
 
         if not (BUNDLE_DIR / "main.py").exists() or not LAMBDA_DIR.exists():
             raise RuntimeError("build/runtime or build/lambda not found; run `make bundle` first")
@@ -180,8 +200,20 @@ class PlatformStack(Stack):
             description=f"Deletes {customer_bucket_prefix}-* buckets created by test runs",
             timeout=Duration.minutes(5),
             memory_size=256,
-            environment={"CAL_RESOURCE_PREFIX": customer_bucket_prefix},
+            environment={
+                "CAL_RESOURCE_PREFIX": customer_bucket_prefix,
+                "CAL_TARGET_ACCOUNTS": json.dumps(
+                    {t["account_id"]: t["janitor_role_arn"] for t in targets}
+                ),
+            },
         )
+        if targets:
+            janitor_fn.add_to_role_policy(
+                iam.PolicyStatement(
+                    actions=["sts:AssumeRole"],
+                    resources=[t["janitor_role_arn"] for t in targets],
+                )
+            )
         janitor_fn.add_to_role_policy(
             iam.PolicyStatement(actions=["s3:ListAllMyBuckets"], resources=["*"])
         )
@@ -201,20 +233,25 @@ class PlatformStack(Stack):
                 resources=prefix_arns,
             )
         )
-        events.Rule(
-            self,
-            "JanitorSweep",
-            description="TTL sweep of tagged test-run buckets",
-            schedule=events.Schedule.rate(Duration.hours(6)),
-            targets=[
-                targets.LambdaFunction(
-                    janitor_fn,
-                    event=events.RuleTargetInput.from_object(
-                        {"sweep": True, "ttl_hours": SWEEP_TTL_HOURS}
-                    ),
-                )
-            ],
-        )
+        # TTL sweeps: the platform account, and each configured test account.
+        sweeps = [("JanitorSweep", {})] + [
+            (f"JanitorSweep{t['account_id']}", {"account_id": t["account_id"]}) for t in targets
+        ]
+        for rule_id, extra in sweeps:
+            events.Rule(
+                self,
+                rule_id,
+                description="TTL sweep of tagged test-run resources",
+                schedule=events.Schedule.rate(Duration.hours(6)),
+                targets=[
+                    events_targets.LambdaFunction(
+                        janitor_fn,
+                        event=events.RuleTargetInput.from_object(
+                            {"sweep": True, "ttl_hours": SWEEP_TTL_HOURS, **extra}
+                        ),
+                    )
+                ],
+            )
 
         common_env = {"CAL_BUCKET": bucket.bucket_name}
         customer_rt = agentcore.Runtime(
@@ -232,7 +269,7 @@ class PlatformStack(Stack):
             },
             lifecycle_configuration=agentcore.LifecycleConfiguration(
                 idle_runtime_session_timeout=Duration.minutes(15),
-                max_lifetime=Duration.hours(2),
+                max_lifetime=Duration.hours(8),  # cluster products take hours (ADR 0007)
             ),
             network_configuration=agentcore.RuntimeNetworkConfiguration.using_public_network(),
             tracing_enabled=True,
@@ -265,6 +302,13 @@ class PlatformStack(Stack):
         sandbox.grant_use(customer_rt)
         browser.grant_use(customer_rt)
         signin_fn.grant_invoke(customer_rt)
+        if targets:  # cross-account customer roles (ADR 0007)
+            customer_rt.add_to_role_policy(
+                iam.PolicyStatement(
+                    actions=["sts:AssumeRole"],
+                    resources=[t["customer_role_arn"] for t in targets],
+                )
+            )
         bucket.grant_read(customer_rt, "products/*")
         bucket.grant_read_write(customer_rt, "runs/*")
         bucket.grant_read(judge_rt, "runs/*")
@@ -278,3 +322,6 @@ class PlatformStack(Stack):
         CfnOutput(self, "CustomerRoleArn", value=customer_role.role_arn)
         CfnOutput(self, "SigninFunctionName", value=signin_fn.function_name)
         CfnOutput(self, "JanitorFunctionName", value=janitor_fn.function_name)
+        # Principals a test-account stack must trust (infra/test_account).
+        CfnOutput(self, "CustomerRuntimeRoleArn", value=customer_rt.role.role_arn)
+        CfnOutput(self, "JanitorRoleArn", value=janitor_fn.role.role_arn)

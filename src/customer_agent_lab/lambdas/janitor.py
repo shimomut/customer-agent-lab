@@ -1,15 +1,21 @@
 """Janitor (D5): delete resources a test run created. Deterministic; no model involved.
 
-Safety rules (ADR 0006): a resource is deleted only if its name starts with
-``<prefix>-`` AND it belongs to the run (``run_id`` tag, or the run id in its name) — or,
-in a TTL sweep, it carries a ``run_id`` tag and is older than the TTL. Untagged prefixed
-resources are reported, never deleted by a sweep.
+Safety rules (ADR 0006, 0007): a resource is deleted only if it belongs to the run
+(``run_id`` tag; for buckets also the run id in a ``<prefix>-`` name), or, in a TTL sweep,
+it carries a ``run_id`` tag and is older than the TTL. Buckets must also start with
+``<prefix>-``. Untagged resources are reported, never deleted.
 
-Lambda event: {"run_id": "..."} | {"sweep": true, "ttl_hours": 24}, optional "dry_run".
+Order: HyperPod clusters not owned by a stack, then CloudFormation stacks (deletion is
+started, not awaited), then S3 buckets.
+
+Lambda event: {"run_id": "..."} | {"sweep": true, "ttl_hours": 24}; optional "dry_run",
+"region", and "account_id" (a test account listed in CAL_TARGET_ACCOUNTS, whose Janitor
+role is assumed; never a role taken from the event).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -90,51 +96,183 @@ def empty_and_delete_bucket(s3: Any, bucket: str) -> int:
     return removed
 
 
-def run(
-    session: Any,
-    prefix: str,
-    run_id: str | None = None,
-    ttl_hours: float | None = None,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    if run_id is not None and not RUN_ID_RE.match(run_id):
-        raise ValueError("invalid run_id")
-    if not re.match(r"^[a-z][a-z0-9]{0,15}$", prefix):
-        raise ValueError("invalid prefix")
-    s3 = session.client("s3")
-    delete, skipped = plan_s3(s3, prefix, run_id=run_id, ttl_hours=ttl_hours)
+def _older(created: datetime, ttl_hours: float, now: datetime) -> bool:
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=UTC)
+    return created < now - timedelta(hours=ttl_hours)
+
+
+def _decide(
+    tags: dict[str, str], created: datetime, run_id: str | None, ttl_hours: float | None, now
+) -> str | None:
+    """Reason to delete, "untagged" to report, or None to leave alone."""
+    if run_id is not None:
+        return "run_id tag matches" if tags.get("run_id") == run_id else None
+    if not _older(created, ttl_hours or 0, now):
+        return None
+    if "run_id" in tags:
+        return f"older than {ttl_hours} h, run {tags['run_id']}"
+    return "untagged"
+
+
+def plan_stacks(cfn: Any, run_id=None, ttl_hours=None, now=None) -> tuple[list, list]:
+    now = now or datetime.now(UTC)
+    delete, skipped = [], []
+    for page in cfn.get_paginator("describe_stacks").paginate():
+        for st in page.get("Stacks", []):
+            if st.get("ParentId") or st["StackStatus"] == "DELETE_IN_PROGRESS":
+                continue  # nested stacks go with their root
+            tags = {t["Key"]: t["Value"] for t in st.get("Tags", [])}
+            if tags.get("customer-agent-lab") == "test-account":
+                continue  # the test-account stack itself
+            reason = _decide(tags, st["CreationTime"], run_id, ttl_hours, now)
+            item = {"name": st["StackName"], "id": st["StackId"]}
+            if reason == "untagged":
+                skipped.append({**item, "reason": "untagged: not deleted, check manually"})
+            elif reason:
+                delete.append({**item, "reason": reason})
+    return delete, skipped
+
+
+def plan_clusters(sm: Any, run_id=None, ttl_hours=None, now=None) -> tuple[list, list]:
+    now = now or datetime.now(UTC)
+    delete, skipped = [], []
+    for page in sm.get_paginator("list_clusters").paginate():
+        for c in page.get("ClusterSummaries", []):
+            if c["ClusterStatus"] == "Deleting":
+                continue
+            tag_list = sm.list_tags(ResourceArn=c["ClusterArn"]).get("Tags", [])
+            tags = {t["Key"]: t["Value"] for t in tag_list}
+            if "aws:cloudformation:stack-id" in tags:
+                continue  # owned by a stack; deleted with it
+            reason = _decide(tags, c["CreationTime"], run_id, ttl_hours, now)
+            item = {"name": c["ClusterName"], "id": c["ClusterArn"]}
+            if reason == "untagged":
+                skipped.append({**item, "reason": "untagged: not deleted, check manually"})
+            elif reason:
+                delete.append({**item, "reason": reason})
+    return delete, skipped
+
+
+def _started(_response: Any) -> dict[str, str]:
+    """Deletion was accepted and runs asynchronously; a later sweep reports what remains."""
+    return {"status": "deleting"}
+
+
+def _execute(items: list[dict], kind: str, dry_run: bool, action) -> list[dict]:
     results = []
-    for item in delete:
-        entry = {**item, "type": "s3-bucket"}
+    for item in items:
+        entry = {"type": kind, **item}
         if dry_run:
             entry["status"] = "would delete"
         else:
             try:
-                region = s3.get_bucket_location(Bucket=item["bucket"]).get("LocationConstraint")
-                regional = session.client("s3", region_name=region or "us-east-1")
-                entry["objects_removed"] = empty_and_delete_bucket(regional, item["bucket"])
-                entry["status"] = "deleted"
+                entry.update(action(item))
             except Exception as e:  # report and continue with the rest
                 entry["status"] = f"error: {type(e).__name__}: {e}"
         results.append(entry)
+    return results
+
+
+def run(
+    session: Any,
+    prefix: str | None,
+    run_id: str | None = None,
+    ttl_hours: float | None = None,
+    dry_run: bool = False,
+    region: str | None = None,
+    types: tuple[str, ...] = ("sagemaker-cluster", "cloudformation-stack", "s3-bucket"),
+) -> dict[str, Any]:
+    if (run_id is None) == (ttl_hours is None):
+        raise ValueError("pass exactly one of run_id or ttl_hours")
+    if run_id is not None and not RUN_ID_RE.match(run_id):
+        raise ValueError("invalid run_id")
+    if prefix is not None and not re.match(r"^[a-z][a-z0-9]{0,15}$", prefix):
+        raise ValueError("invalid prefix")
+    kw = {"region_name": region} if region else {}
+    results: list[dict] = []
+    skipped: list[dict] = []
+
+    if "sagemaker-cluster" in types:
+        sm = session.client("sagemaker", **kw)
+        d, sk = plan_clusters(sm, run_id, ttl_hours)
+        results += _execute(
+            d,
+            "sagemaker-cluster",
+            dry_run,
+            lambda i: _started(sm.delete_cluster(ClusterName=i["name"])),
+        )
+        skipped += [{"type": "sagemaker-cluster", **x} for x in sk]
+
+    if "cloudformation-stack" in types:
+        cfn = session.client("cloudformation", **kw)
+        d, sk = plan_stacks(cfn, run_id, ttl_hours)
+        results += _execute(
+            d,
+            "cloudformation-stack",
+            dry_run,
+            lambda i: _started(cfn.delete_stack(StackName=i["id"])),
+        )
+        skipped += [{"type": "cloudformation-stack", **x} for x in sk]
+
+    if "s3-bucket" in types and prefix:
+        s3 = session.client("s3")
+        d, sk = plan_s3(s3, prefix, run_id=run_id, ttl_hours=ttl_hours)
+
+        def delete_bucket(item: dict) -> dict:
+            loc = s3.get_bucket_location(Bucket=item["name"]).get("LocationConstraint")
+            regional = session.client("s3", region_name=loc or "us-east-1")
+            return {
+                "status": "deleted",
+                "objects_removed": empty_and_delete_bucket(regional, item["name"]),
+            }
+
+        results += _execute(
+            [{"name": x["bucket"], "reason": x["reason"]} for x in d],
+            "s3-bucket",
+            dry_run,
+            delete_bucket,
+        )
+        skipped += [{"type": "s3-bucket", "name": x["bucket"], "reason": x["reason"]} for x in sk]
+
     return {
         "mode": "run" if run_id else "sweep",
         "run_id": run_id,
         "ttl_hours": ttl_hours,
         "prefix": prefix,
+        "region": region,
         "dry_run": dry_run,
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "resources": results,
-        "skipped": [{**s, "type": "s3-bucket"} for s in skipped],
+        "skipped": skipped,
     }
+
+
+def _target_session(boto3: Any, account_id: str | None) -> Any:
+    if not account_id:
+        return boto3.Session()
+    targets = json.loads(os.environ.get("CAL_TARGET_ACCOUNTS") or "{}")
+    role_arn = targets.get(str(account_id))
+    if not role_arn:
+        raise ValueError("account_id is not a configured test account")
+    creds = boto3.client("sts").assume_role(
+        RoleArn=role_arn, RoleSessionName="cal-janitor", DurationSeconds=900
+    )["Credentials"]
+    return boto3.Session(
+        aws_access_key_id=creds["AccessKeyId"],
+        aws_secret_access_key=creds["SecretAccessKey"],
+        aws_session_token=creds["SessionToken"],
+    )
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     import boto3
 
-    prefix = os.environ["CAL_RESOURCE_PREFIX"]
+    prefix = os.environ.get("CAL_RESOURCE_PREFIX") or None
     dry_run = bool(event.get("dry_run", False))
+    region = event.get("region") or os.environ.get("AWS_REGION")
+    session = _target_session(boto3, event.get("account_id"))
     if event.get("sweep"):
         ttl = float(event.get("ttl_hours", DEFAULT_TTL_HOURS))
-        return run(boto3.Session(), prefix, ttl_hours=ttl, dry_run=dry_run)
-    return run(boto3.Session(), prefix, run_id=event.get("run_id"), dry_run=dry_run)
+        return run(session, prefix, ttl_hours=ttl, dry_run=dry_run, region=region)
+    return run(session, prefix, run_id=event.get("run_id"), dry_run=dry_run, region=region)

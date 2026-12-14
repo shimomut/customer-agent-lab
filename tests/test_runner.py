@@ -139,17 +139,31 @@ def _with_target(product_dir, extra):
     )
 
 
-def test_agentcore_rejects_account_role_arn(product_dir, tmp_path):
-    _with_target(product_dir, "  account_role_arn: arn:aws:iam::111122223333:role/customer\n")
-    opts = runner.RunOptions(
-        product_dir=product_dir,
-        charter_id="smoke",
-        runs_root=tmp_path / "runs",
-        backend="agentcore",
-        code_interpreter_id="ci",
+def test_assumed_role_credentials_refresh_before_expiry():
+    from datetime import UTC, datetime, timedelta
+
+    calls = []
+
+    def assume_role(**kw):
+        calls.append(kw)
+        exp = datetime.now(UTC) + timedelta(minutes=5 if len(calls) == 1 else 60)
+        n = len(calls)
+        return {
+            "Credentials": {
+                "AccessKeyId": f"A{n}",
+                "SecretAccessKey": "S",
+                "SessionToken": "T",
+                "Expiration": exp,
+            }
+        }
+
+    creds = runner.AssumedRoleCredentials(
+        SimpleNamespace(assume_role=assume_role), "arn:aws:iam::1:role/c", "cal-run"
     )
-    with pytest.raises(runner.RunError, match="account_role_arn"):
-        runner.run_charter(opts)
+    assert creds.env()["AWS_ACCESS_KEY_ID"] == "A1"
+    assert creds.env()["AWS_ACCESS_KEY_ID"] == "A2"  # first set expired within the margin
+    assert creds.env()["AWS_ACCESS_KEY_ID"] == "A2"
+    assert calls[0]["RoleSessionName"] == "cal-run"
 
 
 def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monkeypatch):
@@ -160,13 +174,14 @@ def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monk
     )
     assumed, cleaned = [], []
 
-    def fake_assume(session, role_arn, region):
+    def fake_local_customer(profile, role_arn, region):
         assumed.append(role_arn)
-        return session
+        session = FakeSession()
+        return runner.Customer(lambda: {"AWS_ACCESS_KEY_ID": "x"}, lambda: session)
 
     from customer_agent_lab.lambdas import janitor
 
-    monkeypatch.setattr(runner, "assume_target_role", fake_assume)
+    monkeypatch.setattr(runner, "local_customer", fake_local_customer)
     monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
     monkeypatch.setattr(
         janitor, "run", lambda s, prefix, run_id, dry_run: cleaned.append((prefix, run_id)) or {}

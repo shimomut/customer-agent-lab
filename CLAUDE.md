@@ -38,7 +38,8 @@ uv run customer-agent-lab run --help             # local run (needs a dedicated 
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
 uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)
 make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
-make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS=--dry-run)
+make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-run --product <dir>")
+make test-account-deploy TEST_PROFILE=...        # roles + Budget in a test account (ADR 0007)
 ```
 
 ## Implementation rules

@@ -91,11 +91,9 @@ def _cleanup(args: argparse.Namespace) -> int:
     """Local Janitor: delete what a run created, using the target credentials."""
     import json
 
-    import boto3
-
     from customer_agent_lab.cloud.client import summarize_janitor
     from customer_agent_lab.lambdas import janitor
-    from customer_agent_lab.runner import RunError, assume_target_role, target_role_arn
+    from customer_agent_lab.runner import RunError, local_customer, target_role_arn
 
     product = config.load_product(args.product_dir / "product.yaml")
     prefix = product["target"].get("resource_name_prefix")
@@ -103,10 +101,9 @@ def _cleanup(args: argparse.Namespace) -> int:
         print("error: the product has no target.resource_name_prefix", file=sys.stderr)
         return 1
     region = product["target"]["regions"][0]
-    session = boto3.Session(profile_name=args.target_profile, region_name=region)
     try:
-        if role_arn := target_role_arn(product):
-            session = assume_target_role(session, role_arn, region)
+        customer = local_customer(args.target_profile, target_role_arn(product), region)
+        session = customer.session()
         if args.sweep:
             result = janitor.run(session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run)
         else:
@@ -185,12 +182,17 @@ def _cloud(args: argparse.Namespace) -> int:
                 judge=not args.no_judge,
                 log=lambda m: print(m, file=sys.stderr),
                 cleanup=not args.no_cleanup,
+                janitor_target=client.janitor_target(product),
             )
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
                 print(f"report:         {run_dir}/report.md")
         elif args.cloud_command in ("cleanup", "sweep"):
             event: dict = {"dry_run": args.dry_run}
+            if args.product:
+                event.update(
+                    client.janitor_target(config.load_product(args.product / "product.yaml"))
+                )
             if args.cloud_command == "sweep":
                 event.update(sweep=True, ttl_hours=args.ttl_hours)
             else:
@@ -273,10 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     p_crun.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
     p_cclean = cloud_sub.add_parser("cleanup", help="invoke the Janitor for one run")
     p_cclean.add_argument("run_id")
-    p_cclean.add_argument("--dry-run", action="store_true")
     p_sweep = cloud_sub.add_parser("sweep", help="invoke the Janitor's TTL sweep")
     p_sweep.add_argument("--ttl-hours", type=float, default=24)
-    p_sweep.add_argument("--dry-run", action="store_true")
+    for p in (p_cclean, p_sweep):
+        p.add_argument("--dry-run", action="store_true")
+        p.add_argument("--product", type=Path, help="product dir: clean its test account/region")
     p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
     p_fetch.add_argument("run_id")
     args = parser.parse_args(argv)

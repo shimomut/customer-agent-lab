@@ -11,9 +11,11 @@ import contextlib
 import hashlib
 import json
 import re
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +39,9 @@ from customer_agent_lab.tools.journal import (
     DenyAll,
     SessionState,
     make_journal_tools,
+    make_wait_tool,
 )
+from customer_agent_lab.tools.scripts import make_script_tool
 
 
 class RunError(RuntimeError):
@@ -48,6 +52,19 @@ class RunError(RuntimeError):
 class TargetIdentity:
     account: str
     arn: str
+
+
+@dataclass
+class Customer:
+    """How the runner acts as the customer.
+
+    ``env`` gives AWS_* variables for one command; ``session`` a boto3 session for harness
+    work in the test account (fixtures, cleanup). Both None means the backend's own
+    identity (same-account Code Interpreter role, ADR 0006).
+    """
+
+    env: Callable[[], dict[str, str]] | None = None
+    session: Callable[[], boto3.Session] | None = None
 
 
 @dataclass
@@ -165,19 +182,13 @@ def run_charter(opts: RunOptions) -> list[Path]:
         raise RunError(f"unknown backend: {opts.backend}")
     if opts.run_id and (opts.repeat or charter.get("repeat", 1)) != 1:
         raise RunError("a fixed run_id requires repeat=1")
-    target: boto3.Session | None = None
+    customer: Customer | None = None
     identity: TargetIdentity | None = None
     role_arn = target_role_arn(product)
-    if opts.backend == "agentcore" and role_arn:
-        raise RunError(
-            "target.account_role_arn is not supported on the agentcore backend yet; "
-            "omit it to use the platform's customer role (ADR 0006)"
-        )
     if opts.backend == "local":
-        target = boto3.Session(profile_name=opts.target_profile, region_name=region)
-        if role_arn:
-            target = assume_target_role(target, role_arn, region)
-        ident = target.client("sts").get_caller_identity()
+        customer = local_customer(opts.target_profile, role_arn, region)
+        assert customer.session is not None
+        ident = customer.session().client("sts").get_caller_identity()
         identity = TargetIdentity(ident["Account"], ident["Arn"])
         if not opts.confirm_target(identity):
             raise RunError("aborted by operator")
@@ -203,7 +214,8 @@ def run_charter(opts: RunOptions) -> list[Path]:
             models,
             region,
             identity,
-            target,
+            customer,
+            role_arn,
             bedrock,
             versions,
             i,
@@ -214,22 +226,72 @@ def run_charter(opts: RunOptions) -> list[Path]:
                 judge_and_report(run_dir, bedrock(models["judge"]), models["judge"], repo_root)
             except Exception as e:  # keep the run's evidence even if judging fails
                 opts.on_judge_error(run_dir, e)
-        if opts.cleanup and opts.backend == "local" and target is not None:
-            cleanup_run(target, product, run_dir)
+        if opts.cleanup and customer is not None and customer.session is not None:
+            cleanup_run(customer.session(), product, run_dir)
     return run_dirs
 
 
-def assume_target_role(session: boto3.Session, role_arn: str, region: str) -> boto3.Session:
-    """Session for ``target.account_role_arn``, assumed from the operator's profile."""
-    creds = session.client("sts").assume_role(
-        RoleArn=role_arn, RoleSessionName="customer-agent-lab", DurationSeconds=3600
-    )["Credentials"]
-    return boto3.Session(
-        aws_access_key_id=creds["AccessKeyId"],
-        aws_secret_access_key=creds["SecretAccessKey"],
-        aws_session_token=creds["SessionToken"],
-        region_name=region,
-    )
+def local_customer(profile: str | None, role_arn: str | None, region: str) -> Customer:
+    base = boto3.Session(profile_name=profile, region_name=region)
+    if role_arn:
+        creds = AssumedRoleCredentials(base.client("sts"), role_arn, "customer-agent-lab")
+        return Customer(creds.env, lambda: creds.session(region))
+    return Customer(_frozen_env(base), lambda: base)
+
+
+def agentcore_customer(role_arn: str | None, run_id: str, region: str) -> Customer:
+    if not role_arn:
+        return Customer()
+    sts = boto3.Session(region_name=region).client("sts")
+    creds = AssumedRoleCredentials(sts, role_arn, f"cal-{run_id}")
+    return Customer(creds.env, lambda: creds.session(region))
+
+
+class AssumedRoleCredentials:
+    """Temporary credentials for ``role_arn``, re-assumed shortly before they expire.
+
+    ``env()`` returns them as AWS_* environment variables for one command (ADR 0007).
+    """
+
+    REFRESH_MARGIN_SECONDS = 600
+
+    def __init__(self, sts: Any, role_arn: str, session_name: str, duration: int = 3600):
+        self.sts, self.role_arn, self.session_name, self.duration = (
+            sts,
+            role_arn,
+            session_name[:64],
+            duration,
+        )
+        self._creds: dict[str, Any] | None = None
+
+    def _fresh(self) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        if self._creds is None or (self._creds["Expiration"] - now).total_seconds() < (
+            self.REFRESH_MARGIN_SECONDS
+        ):
+            self._creds = self.sts.assume_role(
+                RoleArn=self.role_arn,
+                RoleSessionName=self.session_name,
+                DurationSeconds=self.duration,
+            )["Credentials"]
+        return self._creds
+
+    def env(self) -> dict[str, str]:
+        c = self._fresh()
+        return {
+            "AWS_ACCESS_KEY_ID": c["AccessKeyId"],
+            "AWS_SECRET_ACCESS_KEY": c["SecretAccessKey"],
+            "AWS_SESSION_TOKEN": c["SessionToken"],
+        }
+
+    def session(self, region: str) -> boto3.Session:
+        e = self.env()
+        return boto3.Session(
+            aws_access_key_id=e["AWS_ACCESS_KEY_ID"],
+            aws_secret_access_key=e["AWS_SECRET_ACCESS_KEY"],
+            aws_session_token=e["AWS_SESSION_TOKEN"],
+            region_name=region,
+        )
 
 
 def cleanup_run(
@@ -267,18 +329,25 @@ def _run_once(
     models: dict[str, str],
     region: str,
     identity: TargetIdentity | None,
-    target: boto3.Session | None,
+    customer: Customer | None,
+    role_arn: str | None,
     bedrock: Callable[[str], Any],
     versions: dict[str, Any],
     repeat_index: int,
 ) -> Path:
     run_id = opts.run_id or new_run_id()
+    if customer is None:  # agentcore: one role session per run, named after it
+        customer = agentcore_customer(role_arn, run_id, opts.agentcore_region or region)
     masker = Masker()
     store = EvidenceStore(opts.runs_root, run_id, masker)
     # Exact charter bytes this run used, so the Judge reads the same version (sha256 matches).
     snapshot = store.run_dir / "inputs" / "charter.yaml"
     snapshot.parent.mkdir(exist_ok=True)
     snapshot.write_bytes(charter_path.read_bytes())
+    # A product may bring its own Judge rubric (ADR 0007); the Judge reads only the run dir.
+    rubric = opts.product_dir / "rubrics" / f"{charter['purpose']}.md"
+    if rubric.is_file():
+        (store.run_dir / "inputs" / "rubric.md").write_bytes(rubric.read_bytes())
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
     time_limit = TimeLimit(product["budget"]["max_minutes_per_run"] * 60)
@@ -290,10 +359,20 @@ def _run_once(
     guide = Guide(allowed, opts.product_dir, http, store)
     backend: Backend | None = None
     try:
-        backend = _make_backend(opts, store, region, allowed, target)
+        backend = _make_backend(
+            opts,
+            store,
+            region,
+            allowed,
+            customer,
+            product["target"].get("cli_tools", []),
+            product["budget"]["max_minutes_per_run"] * 60,
+        )
         if identity is None:
             identity = _identity_via(backend.command_runner)
         masker.add_account(identity.account)
+        environment = _prepare_fixtures(opts, product, charter, customer, run_id, region, store)
+        time_limit.restart()  # fixture setup does not count against the agent's budget
         for src in product["guide"]:
             try:
                 guide.load(src["type"], src["value"])
@@ -310,11 +389,23 @@ def _run_once(
         operator = bedrock(models["browser_operator"])
         tools = [
             *make_guide_tools(guide),
-            make_api_tool(backend.command_runner, store),
+            make_api_tool(
+                backend.command_runner, store, tools=product["target"].get("cli_tools", [])
+            ),
             make_file_tool(store, backend.file_writer),
             make_browser_tool(backend.browser, store, operator, forbidden),
             *make_journal_tools(store, state, opts.approvals),
+            make_wait_tool(store, time_limit.seconds_left),
         ]
+        if product["target"].get("allow_scripts"):
+            if backend.name == "agentcore":
+                tools.append(make_script_tool(backend.command_runner, store))
+            else:  # never run model-written scripts on the operator's machine
+                store.record(
+                    "note",
+                    "observation: scripts are disabled on the local backend",
+                    data={"kind": "observation", "detail": "allow_scripts ignored locally"},
+                )
         if backend.signin is not None:
             tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
         agent = build_customer_agent(
@@ -326,6 +417,9 @@ def _run_once(
             hooks=[time_limit],
             callback_handler=opts.callback_handler,
             console=backend.signin is not None,
+            scripts=any(getattr(t, "tool_name", "") == "run_script" for t in tools),
+            environment=environment,
+            method=_read_optional(opts.product_dir / "agent_method.md"),
         )
         limits: dict[str, int] = {"turns": opts.max_turns}
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
@@ -376,23 +470,65 @@ def _run_once(
     return store.run_dir
 
 
+def _read_optional(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def _prepare_fixtures(
+    opts: RunOptions,
+    product: dict[str, Any],
+    charter: dict[str, Any],
+    customer: Customer,
+    run_id: str,
+    region: str,
+    store: EvidenceStore,
+) -> list[dict[str, Any]]:
+    from customer_agent_lab import fixtures
+
+    if not charter.get("fixtures"):
+        return []
+    if customer.session is None:
+        raise RunError("fixtures need target.account_role_arn (a separate test account)")
+    try:
+        env = fixtures.prepare(
+            customer.session(), product, charter, opts.product_dir, run_id, region
+        )
+    except fixtures.FixtureError as e:
+        store.record(
+            "note", f"agent_failure: {e}"[:200], data={"kind": "agent_failure", "detail": str(e)}
+        )
+        raise RunError(str(e)) from e
+    for f in env:
+        store.record(
+            "note",
+            f"fixture ready: {f['name']} ({f['stack_name']})",
+            data={"kind": "fixture", **f},
+        )
+    return env
+
+
 def _make_backend(
     opts: RunOptions,
     store: EvidenceStore,
     region: str,
     allowed: list[str],
-    target: boto3.Session | None,
+    customer: Customer,
+    cli_tools: list[str],
+    budget_seconds: int,
 ) -> Backend:
     masker = store.masker
     if opts.backend == "local":
-        assert target is not None
+        assert customer.env is not None
+        missing = [t for t in cli_tools if shutil.which(t) is None]
+        if missing:
+            raise RunError(f"CLI tools not found on PATH for the local backend: {missing}")
         browser = PlaywrightBrowser(
             allowed,
             mask_pairs=masker.pairs,
             headless=opts.headless,
             video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
         )
-        env = _frozen_env(target)
+        env = customer.env
         runner = LocalSubprocessRunner(store.workspace_dir, env, region)
         signin = CredentialsSigninProvider(env) if opts.console_signin else None
         return Backend("local", runner, browser, None, [browser.close], signin)
@@ -406,15 +542,27 @@ def _make_backend(
     if not opts.code_interpreter_id:
         raise RunError("the agentcore backend needs a code interpreter id")
     ac_region = opts.agentcore_region or region
-    runner = CodeInterpreterRunner(opts.code_interpreter_id, ac_region, region)
+    # Sessions outlive the run's time budget a little, so cleanup steps still work.
+    session_seconds = min(budget_seconds + 1800, 8 * 3600)
+    runner = CodeInterpreterRunner(
+        opts.code_interpreter_id,
+        ac_region,
+        region,
+        session_timeout_seconds=session_seconds,
+        credentials=customer.env,
+        cli_tools=cli_tools,
+    )
     browser = AgentCoreBrowser(
         allowed,
         ac_region,
         identifier=opts.browser_id or DEFAULT_BROWSER_ID,
+        session_timeout_seconds=session_seconds,
         mask_pairs=masker.pairs,
     )
     signin = None
-    if opts.console_signin and opts.signin_function:
+    if opts.console_signin and customer.env is not None:  # cross-account: build it here
+        signin = CredentialsSigninProvider(customer.env)
+    elif opts.console_signin and opts.signin_function:  # same account: platform Lambda
         signin = LambdaSigninProvider(opts.signin_function, ac_region)
     closers = [browser.close, runner.close]
     return Backend("agentcore", runner, browser, runner.write_file, closers, signin)

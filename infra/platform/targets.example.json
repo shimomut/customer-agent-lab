@@ -1,0 +1,9 @@
+{
+  "test_accounts": [
+    {
+      "account_id": "<test-account-id>",
+      "customer_role_arn": "arn:aws:iam::<test-account-id>:role/customer-agent-lab-customer",
+      "janitor_role_arn": "arn:aws:iam::<test-account-id>:role/customer-agent-lab-janitor"
+    }
+  ]
+}

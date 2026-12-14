@@ -90,6 +90,23 @@ bucket without the `product` and `run_id` tags. Use a dedicated account. Setting
 `target.account_role_arn` makes local runs assume that role instead (see
 [ADR 0006](docs/decisions/0006-test-account-isolation.md)).
 
+### Separate test account
+
+For products that create IAM roles or clusters, use a dedicated test account
+([ADR 0007](docs/decisions/0007-real-product-runs.md)):
+
+1. List the account in `infra/platform/targets.json` (gitignored; see
+   `targets.example.json`) and run `make cdk-deploy`.
+2. Deploy the roles into the test account with the platform's `CustomerRuntimeRoleArn` and
+   `JanitorRoleArn` outputs:
+   `make test-account-deploy TEST_PROFILE=<profile> TEST_STACK_ARGS="PlatformCustomerRuntimeRoleArn=... PlatformJanitorRoleArn=..."`
+3. Set `target.account_role_arn` to the stack's `CustomerRoleArn` output.
+
+Products can also list `target.cli_tools` (`kubectl`, `helm`), allow scripts
+(`target.allow_scripts`, AgentCore only), and define fixtures that the harness creates
+before the agent starts. Keep non-public product directories outside this repository and
+pass their path.
+
 The Customer Agent can sign in to the AWS Management Console as the customer role
 (`sign_in_to_console`). The login URL is a short-lived secret: it is opened in the browser
 and redacted from evidence, and the model never sees it. Disable with `--no-console`.

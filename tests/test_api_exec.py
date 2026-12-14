@@ -76,8 +76,8 @@ def test_tool_masks_output_and_unmasks_input(tmp_path):
     store = EvidenceStore(tmp_path, "r1", Masker({"123456789012": "<account-id>"}))
     out = json.dumps({"Account": "123456789012", "AccessKeyId": FAKE_ACCESS_KEY_ID})
     runner = FakeRunner(CommandResult([], 0, out, "", 0.1))
-    run_aws_cli = make_api_tool(runner, store)
-    result = run_aws_cli(
+    run_cli = make_api_tool(runner, store)
+    result = run_cli(
         command="aws iam get-role --role-name r --query 'Role.Arn' "
         "--endpoint-url https://iam.amazonaws.com --region us-east-1 "
         "--color off --output text --no-cli-pager --cli-read-timeout 5 "
@@ -144,3 +144,53 @@ def test_write_file_tool(tmp_path):
     assert "123456789012" not in (tmp_path / "r1" / store.items[0].path).read_text()
     for bad in ("/etc/x", "../x", "~/x"):
         assert write_file(path=bad, content="x")["status"] == "rejected"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kubectl get pods -A",
+        "kubectl apply -f pdb.yaml",
+        "kubectl apply -f https://example.com/manifest.yaml",
+        "helm install x eks/aws-load-balancer-controller --values values.yaml",
+    ],
+)
+def test_tools_allowed_when_configured(tmp_path, command):
+    assert parse_and_check(command, tmp_path, frozenset({"kubectl", "helm"}))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kubectl get pods",  # not configured for this product
+    ],
+)
+def test_tools_rejected_when_not_configured(tmp_path, command):
+    with pytest.raises(CommandRejected, match="only these executables"):
+        parse_and_check(command, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "kubectl port-forward svc/x 8080:80",
+        "kubectl proxy",
+        "kubectl cp pod:/etc/passwd x",
+        "kubectl get pods --kubeconfig /tmp/other",
+        "kubectl get pods --token=abc",
+        "kubectl apply -f /etc/passwd",
+        "kubectl apply --filename=../outside.yaml",
+        "kubectl apply -f -",
+        "helm plugin install https://example.com/x",
+        "helm install x chart --set-file key=/etc/shadow",
+    ],
+)
+def test_tool_policy(tmp_path, command):
+    with pytest.raises(CommandRejected):
+        parse_and_check(command, tmp_path, frozenset({"kubectl", "helm"}))
+
+
+def test_run_cli_doc_lists_tools(tmp_path):
+    store = EvidenceStore(tmp_path, "r1")
+    t = make_api_tool(FakeRunner(None), store, tools=["kubectl"])
+    assert "`kubectl`" in t.tool_spec["description"]

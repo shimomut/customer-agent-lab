@@ -35,3 +35,6 @@ cdk.context.json
 
 # Personal Makefile settings
 local.mk
+
+# Test-account ARNs for the platform stack (ADR 0007)
+infra/platform/targets.json

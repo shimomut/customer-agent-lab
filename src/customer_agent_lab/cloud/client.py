@@ -101,6 +101,7 @@ def cloud_run(
     log: Callable[[str], None] = print,
     poll_seconds: int = 15,
     cleanup: bool = True,
+    janitor_target: dict[str, str] | None = None,
 ) -> Path:
     """Run a charter in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
@@ -136,7 +137,7 @@ def cloud_run(
         )
     local = fetch_run(session, platform, run_id, runs_root)
     if cleanup:
-        result = invoke_janitor(session, platform, {"run_id": run_id})
+        result = invoke_janitor(session, platform, {"run_id": run_id, **(janitor_target or {})})
         (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
         log(f"cleanup: {summarize_janitor(result)}")
     return local
@@ -155,11 +156,20 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
     return data
 
 
+def janitor_target(product: dict[str, Any]) -> dict[str, str]:
+    """Janitor event fields for a product: its region and, cross-account, its account."""
+    target = {"region": product["target"]["regions"][0]}
+    role_arn = product["target"].get("account_role_arn") or ""
+    if role_arn.startswith("arn:") and "<" not in role_arn:
+        target["account_id"] = role_arn.split(":")[4]
+    return target
+
+
 def summarize_janitor(result: dict[str, Any]) -> str:
     if "error" in result or isinstance(result.get("skipped"), str):
         return str(result.get("error") or result.get("skipped"))
-    done = [f"{r['bucket']} ({r['status']})" for r in result.get("resources", [])]
-    left = [f"{s['bucket']} ({s['reason']})" for s in result.get("skipped", [])]
+    done = [f"{r['type']} {r['name']} ({r['status']})" for r in result.get("resources", [])]
+    left = [f"{s['type']} {s['name']} ({s['reason']})" for s in result.get("skipped", [])]
     parts = [f"{len(done)} resource(s): " + (", ".join(done) or "none")]
     if left:
         parts.append(f"not deleted: {', '.join(left)}")

@@ -1,6 +1,7 @@
 """API/CLI execution tool.
 
-The Customer Agent runs AWS CLI commands the way a customer would. The local backend
+The Customer Agent runs AWS CLI commands (and, if the product lists them, kubectl/helm;
+ADR 0007) the way a customer would. The local backend
 uses a subprocess; the AgentCore backend (M3) will use Code Interpreter. Both sit
 behind :class:`CommandRunner`.
 
@@ -33,6 +34,18 @@ from strands import tool
 from customer_agent_lab.evidence import EvidenceStore
 
 ALLOWED_EXECUTABLES = frozenset({"aws"})
+OPTIONAL_EXECUTABLES = frozenset({"kubectl", "helm"})
+
+# kubectl/helm: subcommands that open listeners or proxies, copy arbitrary local files,
+# or install code into the tool itself; options that carry credentials or other configs.
+DENIED_SUBCOMMANDS = {
+    "kubectl": frozenset({"port-forward", "proxy", "cp", "plugin"}),
+    "helm": frozenset({"plugin"}),
+}
+DENIED_TOOL_OPTIONS = frozenset(
+    {"--kubeconfig", "--token", "--username", "--password", "--client-key", "--client-certificate"}
+)
+FILE_OPTIONS = frozenset({"-f", "--filename", "--values", "--set-file", "-k", "--kustomize"})
 
 # (service, operation) pairs whose output is credentials.
 DENIED_OPERATIONS = frozenset(
@@ -110,19 +123,47 @@ def _find_service_index(argv: list[str]) -> int | None:
     return None
 
 
-def parse_and_check(command: str, workspace: Path) -> list[str]:
-    """Split a command line and enforce the local command policy. Returns argv."""
+def _check_tool_command(argv: list[str], workspace: Path) -> None:
+    """Policy for kubectl and helm."""
+    sub = next((a for a in argv[1:] if not a.startswith("-")), "")
+    if sub in DENIED_SUBCOMMANDS[argv[0]]:
+        raise CommandRejected(f"'{argv[0]} {sub}' is not available")
+    for i, arg in enumerate(argv[1:], start=1):
+        name, _, inline = arg.partition("=")
+        if name in DENIED_TOOL_OPTIONS:
+            raise CommandRejected(f"option {name} is not available")
+        if name in FILE_OPTIONS:
+            value = inline or (argv[i + 1] if i + 1 < len(argv) else "")
+            if name == "--set-file":
+                value = value.partition("=")[2]
+            if value in ("", "-"):
+                raise CommandRejected(f"{name} needs a file in the working directory")
+            if not value.startswith("https://") and not _inside(value, workspace):
+                raise CommandRejected(f"{name} paths must be inside the working directory")
+
+
+def parse_and_check(
+    command: str, workspace: Path, tools: frozenset[str] = frozenset()
+) -> list[str]:
+    """Split a command line and enforce the command policy. Returns argv.
+
+    ``tools`` are the optional executables (kubectl, helm) this product's customer has.
+    """
     try:
         argv = shlex.split(command)
     except ValueError as e:
         raise CommandRejected(f"could not parse command: {e}") from e
     if not argv:
         raise CommandRejected("empty command")
-    if argv[0] not in ALLOWED_EXECUTABLES:
+    allowed = ALLOWED_EXECUTABLES | (tools & OPTIONAL_EXECUTABLES)
+    if argv[0] not in allowed:
         raise CommandRejected(
-            f"only these executables are available: {', '.join(sorted(ALLOWED_EXECUTABLES))}. "
+            f"only these executables are available: {', '.join(sorted(allowed))}. "
             "Shell features (pipes, redirection, &&) are not supported."
         )
+    if argv[0] != "aws":
+        _check_tool_command(argv, workspace)
+        return argv
 
     service_idx = _find_service_index(argv)
     service = argv[service_idx] if service_idx is not None else ""
@@ -209,25 +250,32 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_TO_MODEL) -> tuple[str, bool]:
     return f"{head}\n... [{len(text) - len(head) - len(tail)} characters omitted] ...\n{tail}", True
 
 
-def make_api_tool(runner: CommandRunner, store: EvidenceStore, timeout_seconds: int = 300) -> Any:
-    masker = store.masker
-
-    @tool
-    def run_aws_cli(command: str, purpose: str) -> dict[str, Any]:
-        """Run one AWS CLI command in the test account, as a customer would.
+RUN_CLI_DOC = """Run one command in the test account, as a customer would: {tools}.
 
         The command runs in your working directory with your customer credentials and
         default region already configured. Shell features (pipes, redirection, &&, $VAR)
-        are not supported: pass a single `aws ...` command. To pass JSON, write it inline
-        or use file:// with a file you created in the working directory via the CLI.
-        Placeholders such as <account-id> in your command are filled in automatically.
+        are not supported: pass a single command. To pass JSON or manifests, write them
+        with write_file and refer to the file (file://, -f). Placeholders such as
+        <account-id> in your command are filled in automatically.
 
         Args:
-            command: The full command line, starting with `aws`.
+            command: The full command line, starting with one of: {tools}.
             purpose: One sentence on what you expect this command to do and why.
         """
+
+
+def make_api_tool(
+    runner: CommandRunner,
+    store: EvidenceStore,
+    timeout_seconds: int = 300,
+    tools: list[str] | None = None,
+) -> Any:
+    masker = store.masker
+    extra = frozenset(tools or ())
+
+    def run_cli(command: str, purpose: str) -> dict[str, Any]:
         try:
-            argv = parse_and_check(masker.unmask(command), store.workspace_dir)
+            argv = parse_and_check(masker.unmask(command), store.workspace_dir, extra)
         except CommandRejected as e:
             store.record(
                 "command",
@@ -264,7 +312,9 @@ def make_api_tool(runner: CommandRunner, store: EvidenceStore, timeout_seconds: 
             "evidence": item.path,
         }
 
-    return run_aws_cli
+    names = ["aws", *sorted(extra & OPTIONAL_EXECUTABLES)]
+    run_cli.__doc__ = RUN_CLI_DOC.format(tools=", ".join(f"`{n}`" for n in names))
+    return tool(run_cli)
 
 
 MAX_WRITE_BYTES = 1_000_000
@@ -280,14 +330,14 @@ def _local_writer(store: EvidenceStore) -> Callable[[str, bytes], None]:
 
 
 def make_file_tool(store: EvidenceStore, writer: Callable[[str, bytes], None] | None = None) -> Any:
-    """``writer(path, data)`` stores the file where run_aws_cli runs (local or remote)."""
+    """``writer(path, data)`` stores the file where run_cli runs (local or remote)."""
     write_bytes = writer or _local_writer(store)
 
     @tool
     def write_file(path: str, content: str) -> dict[str, Any]:
         """Create or overwrite a text file in your working directory, e.g. a file to
         upload or a JSON document to pass with file://. Paths are relative to the
-        working directory that run_aws_cli uses.
+        working directory that run_cli uses.
 
         Args:
             path: Relative file path, e.g. "hello.txt" or "policies/bucket.json".

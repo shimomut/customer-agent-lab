@@ -17,8 +17,15 @@ class TimeLimit:
     """Cancels the next model call once the run's wall-clock budget is spent."""
 
     def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
         self.deadline = time.monotonic() + seconds
         self.hit = False
+
+    def restart(self) -> None:
+        self.deadline = time.monotonic() + self.seconds
+
+    def seconds_left(self) -> float:
+        return self.deadline - time.monotonic()
 
     def register_hooks(self, registry: HookRegistry, **_: Any) -> None:
         registry.add_callback(BeforeModelCallEvent, self._check)
@@ -38,6 +45,9 @@ def build_customer_agent(
     hooks: list[Any],
     callback_handler: Any = None,
     console: bool = False,
+    scripts: bool = False,
+    environment: list[dict[str, Any]] | None = None,
+    method: str | None = None,
 ) -> Agent:
     kwargs: dict[str, Any] = {}
     if callback_handler is not None:
@@ -45,7 +55,15 @@ def build_customer_agent(
     return Agent(
         model=model,
         tools=tools,
-        system_prompt=build_system_prompt(product, charter, run_id, console=console),
+        system_prompt=build_system_prompt(
+            product,
+            charter,
+            run_id,
+            console=console,
+            scripts=scripts,
+            environment=environment,
+            method=method,
+        ),
         hooks=hooks,
         name="customer-agent",
         # A customer acts one step at a time; concurrent tool calls also make the

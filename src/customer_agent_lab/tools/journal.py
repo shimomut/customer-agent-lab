@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -99,3 +101,40 @@ def make_journal_tools(
         return "Session ended."
 
     return [record_note, request_approval, finish]
+
+
+MAX_WAIT_MINUTES = 30
+
+
+def make_wait_tool(
+    store: EvidenceStore,
+    seconds_left: Callable[[], float],
+    sleep: Callable[[float], None] = time.sleep,
+) -> Any:
+    """Pause without model calls while something is being created (ADR 0007)."""
+
+    @tool
+    def wait(minutes: int, reason: str) -> dict[str, Any]:
+        """Wait before your next step, e.g. while a resource is being created or updated
+        and the guide says it takes a while. Check the status after waiting. Waiting
+        counts against your time budget.
+
+        Args:
+            minutes: How long to wait, 1 to 30.
+            reason: What you are waiting for.
+        """
+        # Leave a few minutes of budget for checking results and cleaning up.
+        requested = max(1, min(int(minutes), MAX_WAIT_MINUTES)) * 60
+        allowed = max(0.0, min(requested, seconds_left() - 300))
+        store.record(
+            "note",
+            f"wait {allowed / 60:.0f} min: {reason[:120]}",
+            data={"kind": "wait", "requested_minutes": minutes, "seconds": allowed},
+        )
+        sleep(allowed)
+        return {
+            "waited_minutes": round(allowed / 60, 1),
+            "budget_minutes_left": round(max(0.0, seconds_left()) / 60),
+        }
+
+    return wait

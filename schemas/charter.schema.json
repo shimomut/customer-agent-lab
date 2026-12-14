@@ -5,27 +5,83 @@
   "description": "An exploratory test instruction: persona, goal, value to verify, constraints, and exit criteria. Not a step-by-step script.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "purpose", "persona", "goal", "exit_criteria"],
+  "required": [
+    "id",
+    "purpose",
+    "persona",
+    "goal",
+    "exit_criteria"
+  ],
   "properties": {
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-    "purpose": { "enum": ["test", "doc-review", "reproduce", "demo", "workshop", "permission"] },
-    "persona": { "type": "string", "minLength": 1 },
-    "goal": { "type": "string", "minLength": 1 },
-    "value_to_verify": { "$ref": "#/$defs/strings" },
-    "focus": { "$ref": "#/$defs/strings" },
-    "rough_flow": { "$ref": "#/$defs/strings" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "purpose": {
+      "enum": [
+        "test",
+        "doc-review",
+        "reproduce",
+        "demo",
+        "workshop",
+        "permission"
+      ]
+    },
+    "persona": {
+      "type": "string",
+      "minLength": 1
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1
+    },
+    "value_to_verify": {
+      "$ref": "#/$defs/strings"
+    },
+    "focus": {
+      "$ref": "#/$defs/strings"
+    },
+    "rough_flow": {
+      "$ref": "#/$defs/strings"
+    },
     "constraints": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "forbidden_actions": { "$ref": "#/$defs/strings" },
-        "require_approval": { "$ref": "#/$defs/strings" }
+        "forbidden_actions": {
+          "$ref": "#/$defs/strings"
+        },
+        "require_approval": {
+          "$ref": "#/$defs/strings"
+        }
       }
     },
-    "exit_criteria": { "$ref": "#/$defs/strings", "minItems": 1 },
-    "repeat": { "type": "integer", "minimum": 1, "default": 1 }
+    "fixtures": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "description": "Names of product fixtures the harness prepares before the run (ADR 0007)."
+    },
+    "exit_criteria": {
+      "$ref": "#/$defs/strings",
+      "minItems": 1
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    }
   },
   "$defs": {
-    "strings": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
   }
 }

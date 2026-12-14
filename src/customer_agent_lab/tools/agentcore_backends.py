@@ -1,8 +1,10 @@
 """AgentCore backends for the Customer Agent's tools (M3).
 
-- :class:`CodeInterpreterRunner` runs policy-checked AWS CLI commands in an AgentCore
-  Code Interpreter session. Commands run with the custom code interpreter's execution role
-  (the customer-equivalent role); no credentials pass through this process or the model.
+- :class:`CodeInterpreterRunner` runs policy-checked CLI commands in an AgentCore Code
+  Interpreter session. By default they run with the custom code interpreter's execution
+  role (same-account customer role). With ``credentials`` (cross-account, ADR 0007) the
+  runner passes temporary credentials as environment variables of each command; they
+  never reach the model or evidence.
 - :class:`AgentCoreBrowser` drives an AgentCore Browser session with Playwright over CDP.
   The domain allowlist (route interception) and masking work exactly as in the local backend.
 """
@@ -11,20 +13,32 @@ from __future__ import annotations
 
 import shlex
 import time
+from collections.abc import Callable
 from typing import Any
 
 from customer_agent_lab.tools.api_exec import CommandResult
 from customer_agent_lab.tools.browser import ACTION_TIMEOUT_MS, PlaywrightBrowser
+from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, install_script
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
 
 
-def build_shell_command(argv: list[str], region: str, timeout_seconds: int) -> str:
+def build_shell_command(
+    argv: list[str],
+    region: str,
+    timeout_seconds: int,
+    extra_env: dict[str, str] | None = None,
+    path_prefix: str | None = None,
+) -> str:
     """Quote a validated argv into one shell command with region/pager settings.
 
     Every element is quoted, so the shell sees exactly argv: no expansion, no chaining.
+    The result may contain credentials (``extra_env``): never log or record it.
     """
     env = ["env", f"AWS_REGION={region}", f"AWS_DEFAULT_REGION={region}", "AWS_PAGER="]
+    if path_prefix:
+        env.append(f"PATH={path_prefix}:/usr/local/bin:/usr/bin:/bin")
+    env += [f"{k}={v}" for k, v in (extra_env or {}).items()]
     return shlex.join([*env, "timeout", str(timeout_seconds), *argv])
 
 
@@ -59,6 +73,8 @@ class CodeInterpreterRunner:
         command_region: str,
         session_timeout_seconds: int = 3600,
         client: Any = None,
+        credentials: Callable[[], dict[str, str]] | None = None,
+        cli_tools: list[str] | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -68,6 +84,8 @@ class CodeInterpreterRunner:
         self.identifier = identifier
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
+        self.credentials = credentials
+        self.cli_tools = list(cli_tools or [])
         self._started = False
 
     def _ensure(self) -> None:
@@ -78,10 +96,27 @@ class CodeInterpreterRunner:
                 session_timeout_seconds=self.session_timeout_seconds,
             )
             self._started = True
+            if self.cli_tools:
+                self._install_tools()
+
+    def _install_tools(self) -> None:
+        script = install_script(self.cli_tools)
+        response = self.client.invoke(
+            "executeCommand", {"command": shlex.join(["bash", "-c", script])}
+        )
+        _, stderr, exit_code = parse_command_result(response)
+        if exit_code != 0:
+            raise RuntimeError(f"installing {', '.join(self.cli_tools)} failed: {stderr[-300:]}")
 
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
         self._ensure()
-        command = build_shell_command(argv, self.command_region, timeout_seconds)
+        command = build_shell_command(
+            argv,
+            self.command_region,
+            timeout_seconds,
+            extra_env=self.credentials() if self.credentials else None,
+            path_prefix=TOOLS_DIR if self.cli_tools else None,
+        )
         start = time.monotonic()
         response = self.client.invoke("executeCommand", {"command": command})
         stdout, stderr, exit_code = parse_command_result(response)

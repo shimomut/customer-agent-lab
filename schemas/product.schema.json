@@ -5,40 +5,69 @@
   "description": "Describes a product under test: where its guide lives, which account/region to target, what the agent may reach, and per-run limits.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "name", "guide", "target", "allowed_domains", "budget", "tags", "model"],
+  "required": [
+    "id",
+    "name",
+    "guide",
+    "target",
+    "allowed_domains",
+    "budget",
+    "tags",
+    "model"
+  ],
   "properties": {
-    "id": { "$ref": "#/$defs/slug" },
-    "name": { "type": "string", "minLength": 1 },
+    "id": {
+      "$ref": "#/$defs/slug"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
     "guide": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["type", "value"],
+        "required": [
+          "type",
+          "value"
+        ],
         "properties": {
           "type": {
-            "enum": ["url", "s3", "file"],
+            "enum": [
+              "url",
+              "s3",
+              "file"
+            ],
             "description": "url: public web page. s3: object in the platform bucket. file: path relative to the product directory (local runs)."
           },
-          "value": { "type": "string", "minLength": 1 }
+          "value": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["regions"],
+      "required": [
+        "regions"
+      ],
       "properties": {
         "account_role_arn": {
           "type": "string",
           "pattern": "^arn:aws[a-zA-Z-]*:iam::[^:]+:role/.+$",
-          "description": "Customer-equivalent role in the test account. Optional for local runs; required once runs use AssumeRole."
+          "description": "Customer-equivalent role to assume (usually in a separate test account). Omit to use the platform's own customer role (same account, ADR 0006)."
         },
         "regions": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$" }
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$"
+          }
         },
         "stage": {
           "type": "string",
@@ -52,22 +81,53 @@
         },
         "endpoint_overrides": {
           "type": "object",
-          "additionalProperties": { "type": "string", "format": "uri" }
+          "additionalProperties": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "cli_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "kubectl",
+              "helm"
+            ]
+          },
+          "description": "Command-line tools besides the AWS CLI that the customer has installed. Installed into the sandbox at pinned versions (ADR 0007)."
+        },
+        "allow_scripts": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let the Customer Agent run its own bash/python scripts in the sandbox (AgentCore backend only; ADR 0007)."
         }
       }
     },
     "allowed_domains": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$" }
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
+      }
     },
     "budget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["max_usd_per_run", "max_minutes_per_run"],
+      "required": [
+        "max_usd_per_run",
+        "max_minutes_per_run"
+      ],
       "properties": {
-        "max_usd_per_run": { "type": "number", "exclusiveMinimum": 0 },
-        "max_minutes_per_run": { "type": "integer", "exclusiveMinimum": 0 },
+        "max_usd_per_run": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_minutes_per_run": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
         "max_total_tokens_per_run": {
           "type": "integer",
           "exclusiveMinimum": 0,
@@ -77,25 +137,92 @@
     },
     "tags": {
       "type": "object",
-      "required": ["product"],
-      "additionalProperties": { "type": "string" }
+      "required": [
+        "product"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
     },
     "model": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["customer_agent", "judge"],
+      "required": [
+        "customer_agent",
+        "judge"
+      ],
       "properties": {
-        "customer_agent": { "type": "string", "minLength": 1 },
-        "judge": { "type": "string", "minLength": 1 },
+        "customer_agent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "judge": {
+          "type": "string",
+          "minLength": 1
+        },
         "browser_operator": {
           "type": "string",
           "minLength": 1,
           "description": "Model used inside the browser tool. Defaults to customer_agent."
         }
       }
+    },
+    "fixtures": {
+      "type": "object",
+      "description": "Preconditions the harness creates before the Customer Agent starts (ADR 0007). Charters refer to them by name.",
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/fixture"
+      }
     }
   },
   "$defs": {
-    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "template_url"
+      ],
+      "properties": {
+        "type": {
+          "const": "cloudformation"
+        },
+        "description": {
+          "type": "string",
+          "description": "What the fixture provides, told to the Customer Agent as part of its existing environment."
+        },
+        "template_url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "parameters_file": {
+          "type": "string",
+          "description": "JSON file (relative to the product directory) in CloudFormation's [{ParameterKey, ParameterValue}] form. Values may use {run_id}, {run_id_short}, {region}."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "CAPABILITY_IAM",
+              "CAPABILITY_NAMED_IAM",
+              "CAPABILITY_AUTO_EXPAND"
+            ]
+          }
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 180,
+          "default": 60
+        }
+      }
+    }
   }
 }

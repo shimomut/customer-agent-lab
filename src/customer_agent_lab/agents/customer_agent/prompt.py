@@ -9,8 +9,24 @@ def _bullets(items: list[str] | None, empty: str = "(none)") -> str:
     return "\n".join(f"- {i}" for i in items) if items else empty
 
 
+def _environment(fixtures: list[dict[str, Any]] | None) -> str:
+    if not fixtures:
+        return ""
+    lines = ["", "# Your existing environment", "This was already set up before you started:"]
+    for f in fixtures:
+        lines.append(f"- {f['description'] or f['name']} (CloudFormation stack {f['stack_name']})")
+        lines += [f"  - {k}: {v}" for k, v in sorted(f["outputs"].items())]
+    return "\n".join(lines) + "\n"
+
+
 def build_system_prompt(
-    product: dict[str, Any], charter: dict[str, Any], run_id: str, console: bool = False
+    product: dict[str, Any],
+    charter: dict[str, Any],
+    run_id: str,
+    console: bool = False,
+    scripts: bool = False,
+    environment: list[dict[str, Any]] | None = None,
+    method: str | None = None,
 ) -> str:
     constraints = charter.get("constraints", {})
     tags = {**product["tags"], "run_id": run_id}
@@ -22,6 +38,15 @@ def build_system_prompt(
         naming = (
             f"\n  Start every resource name with '{prefix}-' (for example "
             f"'{prefix}-{run_id.lower()}'); your permissions only cover such names."
+        )
+    method_text = ""
+    if method:
+        method_text = "\n# Working method\n" + method.strip() + "\n"
+    script_text = ""
+    if scripts:
+        script_text = (
+            "\n- You can also write and run small scripts (run_script), as a customer "
+            "would, e.g. to poll a status over time or summarize long output."
         )
     console_text = ""
     if console:
@@ -46,13 +71,13 @@ You are a customer trying out {product["name"]}. Stay in this role for the whole
 
 # Rough flow (a hint, not a script; adapt as you go)
 {_bullets(charter.get("rough_flow"), "(not given)")}
-
+{_environment(environment)}
 # How to work
 Repeat: plan the next small step, try it, observe the result, revise your plan.
 - Your only sources of truth are the user guide (search_guide, read_guide_section,
-  open_guide_link) and what the product actually shows you (run_aws_cli, use_browser).
+  open_guide_link) and what the product actually shows you (run_cli, use_browser).
   Use write_file to create local files you need (e.g. a file to upload).
-  Start by reading the guide.{console_text}
+  Start by reading the guide.{console_text}{script_text}
 - Do not rely on what you already know about this product. If you can only proceed by
   filling a gap with your own knowledge, you may do so, but first call record_note with
   kind="guess" or kind="doc_gap" and say what the guide was missing.
@@ -60,7 +85,8 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 - When a tool itself fails (not the product), record kind="agent_failure".
 - Record noteworthy product behavior (confusing errors, things that differ from the guide,
   things that worked well) with kind="observation".
-
+- When something takes time (creation, updates), use wait instead of checking repeatedly.
+{method_text}
 # Rules
 - You act in AWS region {region}. Your credentials are those of an ordinary customer.
 - Tag every resource you create with: {tag_text}.

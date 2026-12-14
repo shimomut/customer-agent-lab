@@ -18,16 +18,19 @@ decisions). This page will track the as-built architecture as milestones land.
 - M1 (local prototype): done — see [ADR 0002](decisions/0002-local-prototype-tools.md)
 - M2 (Judge and report): done — see [ADR 0003](decisions/0003-judge-and-report.md)
 - M3 (AgentCore): done — see [ADR 0004](decisions/0004-agentcore-open-questions.md), [ADR 0005](decisions/0005-agentcore-deployment.md)
-- M4 (account model, console sign-in, tag enforcement, Janitor): implemented, same-account mode — see [ADR 0006](decisions/0006-test-account-isolation.md)
+- M4 (account model, console sign-in, tag enforcement, Janitor): done, same-account mode — see [ADR 0006](decisions/0006-test-account-isolation.md)
+- Real-product runs (separate test account, fixtures, CLI tools, scripts, wait): implemented — see [ADR 0007](decisions/0007-real-product-runs.md)
 
 ## Customer Agent tools (M1)
 
 | Tool | Module | Local backend | AgentCore backend (M3) |
 |---|---|---|---|
 | `search_guide`, `read_guide_section`, `list_guide_sections`, `open_guide_link` | `tools/guide.py` | httpx + BeautifulSoup | same |
-| `run_aws_cli` | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter |
+| `run_cli` (aws; kubectl/helm if configured) | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter (tools installed at start) |
 | `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser |
-| `sign_in_to_console` | `tools/console.py` | URL from the target credentials | URL from the sign-in Lambda |
+| `sign_in_to_console` | `tools/console.py` | URL from the target credentials | sign-in Lambda (same account) or the assumed test-account credentials |
+| `run_script` (if `allow_scripts`) | `tools/scripts.py` | disabled | bash/python in Code Interpreter |
+| `wait` | `tools/journal.py` | sleep within the time budget | same |
 | `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |
 
 ## Run output
@@ -65,4 +68,18 @@ Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: `make bundle`.
   and returns a console login URL to the `sign_in_to_console` tool only.
 - Janitor (`lambdas/janitor.py`): after each run (`janitor.json` in the run directory) and
   every 6 h (TTL sweep, 24 h). Deletes only `<prefix>-*` buckets of the run, or old ones with
-  a `run_id` tag; untagged ones are reported.
+  a `run_id` tag; untagged ones are reported. Also HyperPod clusters and CloudFormation
+  stacks by `run_id` tag, in test accounts listed in `infra/platform/targets.json`.
+
+## Test accounts (ADR 0007)
+
+```
+platform account                                  test account (infra/test_account)
+  Customer runtime ──AssumeRole──▶ customer-agent-lab-customer ──creds per command──▶ sandbox
+  Janitor Lambda  ──AssumeRole──▶ customer-agent-lab-janitor
+```
+
+Fixtures (`product.fixtures`, `charter.fixtures`) are CloudFormation stacks the runner
+creates in the test account before the agent starts; their outputs go into the prompt.
+A product directory may add `rubrics/<purpose>.md` (Judge) and `agent_method.md`
+(working method only, no product knowledge).
