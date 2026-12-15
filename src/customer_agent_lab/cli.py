@@ -14,14 +14,35 @@ def _validate_product_dir(product_dir: Path) -> list[str]:
     problems: list[str] = []
     targets = [("product", product_dir / "product.yaml")]
     targets += [("charter", p) for p in sorted((product_dir / "charters").glob("*.yaml"))]
+    product = None
     for kind, path in targets:
         try:
-            config.load(kind, path)
+            data = config.load(kind, path)
+            if kind == "product":
+                product = data
+            elif product is not None:
+                _check_charter_refs(product_dir, product, data)
             print(f"ok      {path}")
-        except (OSError, config.ValidationError) as e:
-            problems.append(str(e))
+        except (OSError, config.ValidationError, ValueError) as e:
+            problems.append(f"{path}: {e}" if isinstance(e, ValueError) else str(e))
             print(f"FAILED  {path}", file=sys.stderr)
     return problems
+
+
+def _check_charter_refs(product_dir: Path, product: dict, charter: dict) -> None:
+    """Files and fixtures a charter refers to must exist (schemas cannot check this)."""
+    from customer_agent_lab import fixtures
+
+    if (name := charter.get("rubric")) and not (product_dir / "rubrics" / f"{name}.md").is_file():
+        raise ValueError(f"rubric file rubrics/{name}.md not found")
+    used = charter.get("fixtures", [])
+    defined = product.get("fixtures", {})
+    if missing := [n for n in used if n not in defined]:
+        raise ValueError(f"fixtures not defined by the product: {missing}")
+    deps = fixtures.dependencies(product_dir, {n: defined[n] for n in used})
+    for n, d in deps.items():
+        if extra := sorted(d - set(used)):
+            raise ValueError(f"fixture {n} depends on {extra}, which the charter does not use")
 
 
 def _confirm_target(assume_yes: bool):
@@ -115,6 +136,37 @@ def _cleanup(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fixtures(args: argparse.Namespace) -> int:
+    """Create product fixtures without a run, e.g. to look at a finding by hand. They are
+    tagged with a fresh run id; remove them with `cleanup <product_dir> --run-id <id>`."""
+    import json
+
+    from customer_agent_lab import fixtures
+    from customer_agent_lab.evidence import new_run_id, utcnow
+    from customer_agent_lab.runner import RunError, local_customer, target_role_arn
+
+    product = config.load_product(args.product_dir / "product.yaml")
+    region = product["target"]["regions"][0]
+    run_id = new_run_id()
+    print(f"run id: {run_id} (clean up with: cleanup {args.product_dir} --run-id {run_id})")
+    try:
+        customer = local_customer(args.target_profile, target_role_arn(product), region)
+        env = fixtures.prepare(
+            customer.session(),
+            product,
+            {"fixtures": args.fixture},
+            args.product_dir,
+            run_id,
+            region,
+            log=lambda m: print(f"{utcnow()} {m}", flush=True),
+        )
+    except (fixtures.FixtureError, RunError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps({"run_id": run_id, "fixtures": env}, indent=2))
+    return 0
+
+
 def _judge(args: argparse.Namespace) -> int:
     import boto3
     from strands.models import BedrockModel
@@ -168,9 +220,18 @@ def _cloud(args: argparse.Namespace) -> int:
             n = client.sync_products(session, platform, args.product_dirs)
             print(f"uploaded {n} files to s3://{platform.bucket}/products/")
         elif args.cloud_command == "run":
+            from customer_agent_lab import fixtures
+            from customer_agent_lab.runner import effective_product
+
             product = config.load_product(args.product_dir / "product.yaml")
+            charter = config.load_charter(args.product_dir / "charters" / f"{args.charter}.yaml")
             client.sync_products(session, platform, [args.product_dir])
-            timeout = args.timeout_minutes or product["budget"]["max_minutes_per_run"] + 15
+            # The agent's budget starts after the fixtures are ready.
+            timeout = args.timeout_minutes or (
+                effective_product(product, charter)["budget"]["max_minutes_per_run"]
+                + fixtures.setup_minutes(product, charter, args.product_dir)
+                + 15
+            )
             run_dir = client.cloud_run(
                 session,
                 platform,
@@ -242,6 +303,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-console", action="store_true", help="no console sign-in tool")
     p_run.add_argument("--no-cleanup", action="store_true", help="skip the Janitor after runs")
 
+    p_fix = sub.add_parser(
+        "fixtures", help="create product fixtures without a run (e.g. to inspect by hand)"
+    )
+    p_fix.add_argument("product_dir", type=Path)
+    p_fix.add_argument("--fixture", action="append", required=True, help="fixture name")
+    p_fix.add_argument("--target-profile", help="AWS profile for the test account")
     p_clean = sub.add_parser("cleanup", help="delete resources a run created (Janitor, local)")
     p_clean.add_argument("product_dir", type=Path)
     which = p_clean.add_mutually_exclusive_group(required=True)
@@ -301,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "fixtures":
+        return _fixtures(args)
     if args.command == "cleanup":
         return _cleanup(args)
     if args.command == "cloud":

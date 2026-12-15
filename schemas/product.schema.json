@@ -215,7 +215,7 @@
         },
         "parameters_file": {
           "type": "string",
-          "description": "JSON file (relative to the product directory) in CloudFormation's [{ParameterKey, ParameterValue}] form. Values may use {run_id}, {run_id_short}, {region}."
+          "description": "JSON file (relative to the product directory) in CloudFormation's [{ParameterKey, ParameterValue}] form. Values may use {run_id}, {run_id_short}, {region}, and {fixture:<name>.<OutputKey>} (an output of another fixture of the same charter, which is then created first)."
         },
         "capabilities": {
           "type": "array",
@@ -232,6 +232,14 @@
           "minimum": 1,
           "maximum": 180,
           "default": 60
+        },
+        "depends_on": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/slug"
+          },
+          "description": "Fixtures that must be ready before this one starts (in addition to those its parameters refer to). Independent fixtures are created in parallel."
         }
       }
     }

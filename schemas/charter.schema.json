@@ -65,6 +65,32 @@
       },
       "description": "Names of product fixtures the harness prepares before the run (ADR 0007)."
     },
+    "rubric": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Judge-only rubric for this charter: rubrics/<name>.md in the product directory. Replaces the product's rubrics/<purpose>.md. Use it for expected outcomes the Customer Agent must not see (ADR 0008)."
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Overrides of the product's per-run limits for this charter (ADR 0008).",
+      "properties": {
+        "max_minutes_per_run": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 450
+        },
+        "max_total_tokens_per_run": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "max_turns": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "Cap on Customer Agent model calls (default 150)."
+        }
+      }
+    },
     "exit_criteria": {
       "$ref": "#/$defs/strings",
       "minItems": 1

@@ -11,6 +11,15 @@ unreleased features or endpoints, non-public stages, or real test results.
 Use placeholders such as `<test-account-id>`. Non-public configuration must be
 loadable from outside the repo (see HANDOFF.md D13).
 
+## Backlog and discussions
+
+- Track the backlog and bugs as GitHub Issues (labels such as `bug`, `enhancement`,
+  `documentation`). One issue per change; reference it from commits and PRs (`#N`).
+- Hold larger, open-ended discussions (direction, design options, new decisions) in
+  GitHub Discussions. Record the outcome as an ADR, and file issues for the work.
+- Write issues and discussions in English. They become public with the repository, so the
+  rules above apply to them too.
+
 ## Decisions
 
 Follow HANDOFF.md §3 (D1–D14) as-is. To change one, propose it with reasoning;

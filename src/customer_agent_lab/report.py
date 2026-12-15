@@ -20,6 +20,7 @@ NOTE_LABELS = {
     "doc_gap": "Documentation gap (claimed by the agent)",
     "agent_failure": "Agent-side failure",
     "observation": "Observation",
+    "progress": "Progress",
 }
 
 

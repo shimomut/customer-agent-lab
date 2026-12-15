@@ -1,7 +1,8 @@
 """Janitor (D5): delete resources a test run created. Deterministic; no model involved.
 
 Safety rules (ADR 0006, 0007): a resource is deleted only if it belongs to the run
-(``run_id`` tag; for buckets also the run id in a ``<prefix>-`` name), or, in a TTL sweep,
+(``run_id`` tag; for buckets also the run id in a ``<prefix>-`` name; for stacks also the
+run's short id in a name with a ``<prefix>`` token, ADR 0008), or, in a TTL sweep,
 it carries a ``run_id`` tag and is older than the TTL. Buckets must also start with
 ``<prefix>-``. Untagged resources are reported, never deleted.
 
@@ -115,9 +116,25 @@ def _decide(
     return "untagged"
 
 
-def plan_stacks(cfn: Any, run_id=None, ttl_hours=None, now=None) -> tuple[list, list]:
+def named_for_run(name: str, prefix: str | None, run_id: str) -> bool:
+    """True if a stack name carries the run: ``<prefix>-`` and the run's short id as a
+    dash-separated token (e.g. ``console-cal-hp-a-2026ce-addon``, a stack a product
+    console created for a fixture cluster named ``cal-hp-a-2026ce``; ADR 0008)."""
+    if not prefix:
+        return False
+    tokens = name.lower().split("-")
+    short = run_id.rsplit("-", 1)[-1]
+    return prefix in tokens[:-1] and short in tokens
+
+
+def plan_stacks(
+    cfn: Any, run_id=None, ttl_hours=None, now=None, prefix: str | None = None
+) -> tuple[list, list]:
+    """Root stacks to delete. In run mode, untagged stacks named for the run come first:
+    they were created on top of the run's tagged stacks (e.g. add-ons of a fixture
+    cluster) and must go before what they depend on."""
     now = now or datetime.now(UTC)
-    delete, skipped = [], []
+    delete, skipped, derived = [], [], []
     for page in cfn.get_paginator("describe_stacks").paginate():
         for st in page.get("Stacks", []):
             if st.get("ParentId") or st["StackStatus"] == "DELETE_IN_PROGRESS":
@@ -127,11 +144,18 @@ def plan_stacks(cfn: Any, run_id=None, ttl_hours=None, now=None) -> tuple[list, 
                 continue  # the test-account stack itself
             reason = _decide(tags, st["CreationTime"], run_id, ttl_hours, now)
             item = {"name": st["StackName"], "id": st["StackId"]}
-            if reason == "untagged":
+            if (
+                reason is None
+                and run_id is not None
+                and "run_id" not in tags
+                and named_for_run(st["StackName"], prefix, run_id)
+            ):
+                derived.append({**item, "reason": "run id in name (untagged)"})
+            elif reason == "untagged":
                 skipped.append({**item, "reason": "untagged: not deleted, check manually"})
             elif reason:
                 delete.append({**item, "reason": reason})
-    return delete, skipped
+    return derived + delete, skipped
 
 
 def plan_clusters(sm: Any, run_id=None, ttl_hours=None, now=None) -> tuple[list, list]:
@@ -206,7 +230,7 @@ def run(
 
     if "cloudformation-stack" in types:
         cfn = session.client("cloudformation", **kw)
-        d, sk = plan_stacks(cfn, run_id, ttl_hours)
+        d, sk = plan_stacks(cfn, run_id, ttl_hours, prefix=prefix)
         results += _execute(
             d,
             "cloudformation-stack",

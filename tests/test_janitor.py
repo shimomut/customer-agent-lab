@@ -232,3 +232,24 @@ def test_janitor_results_are_masked_before_saving():
         {"resources": [{"id": "arn:aws:cloudformation:us-west-2:111122223333:stack/x/1"}]}
     )
     assert out["resources"][0]["id"] == "arn:aws:cloudformation:us-west-2:<account-id>:stack/x/1"
+
+
+def test_untagged_stacks_named_for_the_run_are_deleted_first():
+    short = RUN.rsplit("-", 1)[-1]
+    cfn = FakeCfn(
+        [
+            _stack(f"cal-hp-a-{short}", {"run_id": RUN}, 1),
+            _stack(f"console-cal-hp-a-{short}-addon", {}, 1),
+            _stack("console-other-addon", {}, 1),
+            _stack(f"console-x-{short}-addon", {}, 1),  # no prefix token
+            _stack(f"{short}-cal", {}, 1),  # prefix must not be the last token
+        ]
+    )
+    janitor.run(FakeSession(FakeS3({}), cfn, FakeSageMaker([])), "cal", run_id=RUN)
+    assert cfn.deleted == [
+        f"arn:stack/console-cal-hp-a-{short}-addon",
+        f"arn:stack/cal-hp-a-{short}",
+    ]
+    assert janitor.named_for_run(f"cal-{short}-x", "cal", RUN)
+    assert not janitor.named_for_run(f"console-cal-hp-a-{short}0-addon", "cal", RUN)
+    assert not janitor.named_for_run(f"console-cal-hp-a-{short}", None, RUN)

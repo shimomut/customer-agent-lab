@@ -164,6 +164,10 @@ class EvidenceStore:
         path.write_text(self.masker.mask(raw) + "\n", encoding="utf-8")
         return path
 
+    def items_as_objects(self) -> list[EvidenceItem]:
+        with self._lock:
+            return list(self.items)
+
     def items_as_dicts(self) -> list[dict[str, Any]]:
         with self._lock:
             return [asdict(i) for i in self.items]

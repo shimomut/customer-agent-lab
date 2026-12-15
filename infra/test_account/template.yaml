@@ -1,7 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   customer-agent-lab test-account roles (ADR 0007). Deploy into a DEDICATED test account
-  only: the customer role is close to an administrator. Deploy with the stack tag
+  only (shared-account mode, ADR 0008, is the exception): the customer role is close to
+  an administrator. Deploy with the stack tag
   customer-agent-lab=test-account so the Janitor never touches this stack.
 
 Parameters:
@@ -26,12 +27,41 @@ Parameters:
     Type: String
     Default: ""
     Description: Optional address for budget alerts (80% actual, 100% forecasted).
+  # Shared-account mode (ADR 0008): only when the test must run in an account that also
+  # holds other workloads. Leave all three empty/false in a dedicated test account.
+  MutableStackNamePatterns:
+    Type: String
+    Default: ""
+    Description: >-
+      Comma-separated stack-name patterns (e.g. "cal-*,console-cal-*"). If set, the
+      customer may change or delete only stacks matching them.
+  UntaggedStackNamePatterns:
+    Type: String
+    Default: ""
+    Description: >-
+      Comma-separated stack-name patterns that may be created without run tags, for stacks
+      a product console creates on the customer's behalf (e.g. "console-cal-*").
+  ProtectedResourceArns:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      ARNs (wildcards allowed) the customer may only read: other workloads and the
+      platform's own resources.
+  RequireRunTagForClusterChanges:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: Deny changes to SageMaker HyperPod clusters that have no run_id tag.
 
 Conditions:
   HasCustomerPrincipal: !Not [!Equals [!Ref PlatformCustomerRuntimeRoleArn, ""]]
   HasJanitorPrincipal: !Not [!Equals [!Ref PlatformJanitorRoleArn, ""]]
   TrustSelf: !Equals [!Ref TrustThisAccount, "true"]
   HasEmail: !Not [!Equals [!Ref BudgetEmail, ""]]
+  HasMutableStacks: !Not [!Equals [!Ref MutableStackNamePatterns, ""]]
+  HasUntaggedStacks: !Not [!Equals [!Ref UntaggedStackNamePatterns, ""]]
+  HasProtected: !Not [!Equals [!Join ["", !Ref ProtectedResourceArns], ""]]
+  ClusterTagRule: !Equals [!Ref RequireRunTagForClusterChanges, "true"]
 
 Resources:
   # Explicit denies shared by both roles: no account, billing, audit, or long-lived
@@ -126,16 +156,116 @@ Resources:
             Version: "2012-10-17"
             Statement:
               # D12: stacks (the usual entry point for cluster products) carry run tags.
-              - Sid: DenyStackWithoutRunId
-                Effect: Deny
-                Action: cloudformation:CreateStack
-                Resource: "*"
-                Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
-              - Sid: DenyStackWithoutProduct
-                Effect: Deny
-                Action: cloudformation:CreateStack
-                Resource: "*"
-                Condition: {"Null": {"aws:RequestTag/product": "true"}}
+              - !If
+                - HasUntaggedStacks
+                - Sid: DenyStackWithoutRunId
+                  Effect: Deny
+                  Action: cloudformation:CreateStack
+                  NotResource: !Split [",", !Sub ["arn:aws:cloudformation:*:*:stack/${P}/*", {P: !Join ["/*,arn:aws:cloudformation:*:*:stack/", !Split [",", !Ref UntaggedStackNamePatterns]]}]]
+                  Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
+                - Sid: DenyStackWithoutRunId
+                  Effect: Deny
+                  Action: cloudformation:CreateStack
+                  Resource: "*"
+                  Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
+              - !If
+                - HasUntaggedStacks
+                - Sid: DenyStackWithoutProduct
+                  Effect: Deny
+                  Action: cloudformation:CreateStack
+                  NotResource: !Split [",", !Sub ["arn:aws:cloudformation:*:*:stack/${P}/*", {P: !Join ["/*,arn:aws:cloudformation:*:*:stack/", !Split [",", !Ref UntaggedStackNamePatterns]]}]]
+                  Condition: {"Null": {"aws:RequestTag/product": "true"}}
+                - Sid: DenyStackWithoutProduct
+                  Effect: Deny
+                  Action: cloudformation:CreateStack
+                  Resource: "*"
+                  Condition: {"Null": {"aws:RequestTag/product": "true"}}
+        - !If
+          - HasMutableStacks
+          - PolicyName: shared-account-stacks
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: DenyChangesToOtherStacks
+                  Effect: Deny
+                  Action:
+                    - cloudformation:UpdateStack
+                    - cloudformation:DeleteStack
+                    - cloudformation:CreateChangeSet
+                    - cloudformation:ExecuteChangeSet
+                    - cloudformation:CancelUpdateStack
+                    - cloudformation:ContinueUpdateRollback
+                    - cloudformation:RollbackStack
+                    - cloudformation:SetStackPolicy
+                    - cloudformation:UpdateTerminationProtection
+                    - cloudformation:TagResource
+                    - cloudformation:UntagResource
+                  # AWS-owned transforms (e.g. AWS::LanguageExtensions) are checked as
+                  # resources of CreateChangeSet too; they are not stacks.
+                  NotResource: !Split [",", !Sub ["arn:aws:cloudformation:*:aws:transform/*,arn:aws:cloudformation:*:*:stack/${P}/*", {P: !Join ["/*,arn:aws:cloudformation:*:*:stack/", !Split [",", !Ref MutableStackNamePatterns]]}]]
+          - !Ref AWS::NoValue
+        - !If
+          - HasProtected
+          - PolicyName: shared-account-protected
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: ReadOnlyOnProtectedResources
+                  Effect: Deny
+                  # Read-only access stays (consoles list these resources).
+                  NotAction:
+                    - sagemaker:Describe*
+                    - sagemaker:List*
+                    - sagemaker:Get*
+                    - eks:Describe*
+                    - eks:List*
+                    - fsx:Describe*
+                    - fsx:List*
+                    - fsx:Get*
+                    - iam:List*
+                    - iam:Get*
+                    - s3:Describe*
+                    - s3:List*
+                    - s3:Get*
+                    - lambda:List*
+                    - lambda:Get*
+                    - cloudformation:Describe*
+                    - cloudformation:List*
+                    - cloudformation:Get*
+                    - bedrock-agentcore:List*
+                    - bedrock-agentcore:Get*
+                    - events:Describe*
+                    - events:List*
+                    - events:Get*
+                    - logs:Describe*
+                    - logs:List*
+                    - logs:Get*
+                    - ec2:Describe*
+                    - ec2:List*
+                    - ec2:Get*
+                    - eks:AccessKubernetesApi
+                  Resource: !Ref ProtectedResourceArns
+          - !Ref AWS::NoValue
+        - !If
+          - ClusterTagRule
+          - PolicyName: shared-account-clusters
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Sid: DenyChangesToUntaggedClusters
+                  Effect: Deny
+                  Action:
+                    - sagemaker:DeleteCluster
+                    - sagemaker:UpdateCluster
+                    - sagemaker:UpdateClusterSoftware
+                    - sagemaker:BatchDeleteClusterNodes
+                    - sagemaker:BatchRebootClusterNodes
+                    - sagemaker:BatchReplaceClusterNodes
+                    - sagemaker:AddTags
+                    - sagemaker:DeleteTags
+                  Resource: !Sub arn:${AWS::Partition}:sagemaker:*:${AWS::AccountId}:cluster/*
+                  Condition: {"Null": {"aws:ResourceTag/run_id": "true"}}
+          - !Ref AWS::NoValue
       Tags:
         - {Key: customer-agent-lab, Value: test-account}
 

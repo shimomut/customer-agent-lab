@@ -80,6 +80,8 @@ class BrowserBackend(Protocol):
     def press_key(self, key: str) -> dict[str, Any]: ...
     def scroll(self, direction: str) -> dict[str, Any]: ...
     def go_back(self) -> dict[str, Any]: ...
+    def new_tab(self, url: str) -> dict[str, Any]: ...
+    def switch_tab(self, index: int) -> dict[str, Any]: ...
     def read_page(self, filter_text: str, text_offset: int) -> dict[str, Any]: ...
     def screenshot(self) -> bytes: ...
     def close(self) -> None: ...
@@ -148,7 +150,18 @@ class PlaywrightBrowser:
         state: dict[str, Any] = {"url": page.url, "title": page.title()}
         if note:
             state["note"] = note
+        pages = self._pages()
+        if len(pages) > 1:  # only mention tabs once there is more than one
+            state["tabs"] = [
+                {"index": i, "url": p.url, "active": p is page} for i, p in enumerate(pages)
+            ]
         return state
+
+    def _pages(self) -> list[Any]:
+        if self._context is None:
+            return [self._page] if self._page is not None else []
+        pages = [p for p in self._context.pages if not p.is_closed()]
+        return pages or ([self._page] if self._page is not None else [])
 
     def _guarded(self, action: Callable[[Any], str | None]) -> dict[str, Any]:
         def run() -> dict[str, Any]:
@@ -195,6 +208,30 @@ class PlaywrightBrowser:
 
     def go_back(self) -> dict[str, Any]:
         return self._guarded(lambda p: p.go_back() and None)
+
+    def new_tab(self, url: str) -> dict[str, Any]:
+        """Open a second tab (same cookies and sign-in) and make it the active one."""
+        if not url_allowed(url, self.allowed_domains):
+            return {"error": f"navigation to {url} is not allowed"}
+
+        def act(p: Any) -> str:
+            page = p.context.new_page()
+            self._page = page
+            page.goto(url, wait_until="domcontentloaded")
+            return f"opened tab {self._pages().index(page)}"
+
+        return self._guarded(act)
+
+    def switch_tab(self, index: int) -> dict[str, Any]:
+        def act(p: Any) -> str:
+            pages = self._pages()
+            if not 0 <= index < len(pages):
+                raise ValueError(f"no tab {index}; there are {len(pages)} tabs")
+            self._page = pages[index]
+            self._page.bring_to_front()
+            return f"switched to tab {index}"
+
+        return self._guarded(act)
 
     def read_page(self, filter_text: str = "", text_offset: int = 0) -> dict[str, Any]:
         def run() -> dict[str, Any]:
@@ -309,6 +346,17 @@ def make_browser_tool(
             return after("go_back", backend.go_back())
 
         @tool
+        def new_tab(url: str) -> dict[str, Any]:
+            """Open a URL in a new browser tab (same sign-in) and switch to it."""
+            return after(f"new_tab {url}", backend.new_tab(url))
+
+        @tool
+        def switch_tab(index: int) -> dict[str, Any]:
+            """Switch to another open tab by index (see "tabs" in the page state). Links
+            that open a new tab show up there too."""
+            return after(f"switch_tab {index}", backend.switch_tab(index))
+
+        @tool
         def read_page(filter_text: str = "", text_offset: int = 0) -> dict[str, Any]:
             """Read the current page: URL, title, visible text, and interactive elements with ids.
 
@@ -318,7 +366,7 @@ def make_browser_tool(
             """
             return json_safe(backend.read_page(filter_text, text_offset))
 
-        return [go_to, click, type_text, press_key, scroll, go_back, read_page]
+        return [go_to, click, type_text, press_key, scroll, go_back, new_tab, switch_tab, read_page]
 
     @tool
     def use_browser(instruction: str, start_url: str = "") -> dict[str, Any]:
@@ -326,8 +374,10 @@ def make_browser_tool(
 
         Describe the goal in plain language (e.g. "open the getting-started page and find
         the prerequisites", "check which buckets are listed in the S3 console"). The
-        browser keeps its state (open page, cookies) between calls. You get back a report
-        of what was done and seen, and paths to screenshots saved as evidence.
+        browser keeps its state (open tabs, cookies) between calls; it can open and
+        switch between several tabs, e.g. to submit the same form from two tabs. You get
+        back a report of what was done and seen, and paths to screenshots saved as
+        evidence.
 
         Args:
             instruction: What to accomplish in the browser.

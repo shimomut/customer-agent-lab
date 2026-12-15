@@ -31,6 +31,14 @@ from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import new_run_id, utcnow
 
 log = logging.getLogger("customer_agent_lab.cloud")
+
+# Native libraries shipped in the bundle (scripts/build_runtime_bundle.py), for child
+# processes such as Playwright's Node.js driver.
+_NATIVE_LIB = Path(__file__).resolve().parents[2] / "native" / "lib"
+if _NATIVE_LIB.is_dir():
+    os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(
+        p for p in (str(_NATIVE_LIB), os.environ.get("LD_LIBRARY_PATH", "")) if p
+    )
 app = BedrockAgentCoreApp()
 
 WORK = Path(os.environ.get("CAL_WORK_DIR", "/tmp/cal"))

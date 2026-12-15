@@ -230,3 +230,208 @@ def test_platform_targets_file(tmp_path):
     f.write_text(json.dumps({"test_accounts": [{"account_id": "1"}]}))
     with pytest.raises(ValueError):
         load_targets(f)
+
+
+class MultiCfn:
+    """Fake CloudFormation with one status script per stack name."""
+
+    def __init__(self, scripts):
+        self.scripts = {k: list(v) for k, v in scripts.items()}
+        self.created, self.polls = [], []
+
+    def create_stack(self, **kw):
+        self.created.append(kw)
+        return {"StackId": kw["StackName"]}
+
+    def describe_stacks(self, StackName):
+        self.polls.append(StackName)
+        script = self.scripts[StackName]
+        status = script.pop(0) if len(script) > 1 else script[0]
+        return {
+            "Stacks": [
+                {"StackStatus": status, "Outputs": [{"OutputKey": "VpcId", "OutputValue": "vpc-1"}]}
+            ]
+        }
+
+
+def test_fixtures_run_in_parallel_and_wait_for_dependencies(tmp_path):
+    (tmp_path / "b.json").write_text(json.dumps([{"ParameterKey": "P", "ParameterValue": "x"}]))
+    (tmp_path / "c.json").write_text(
+        json.dumps([{"ParameterKey": "VpcId", "ParameterValue": "{fixture:b.VpcId}"}])
+    )
+    spec = {"type": "cloudformation", "template_url": "https://example.com/t.yaml"}
+    product = {
+        "tags": {"product": "hp"},
+        "fixtures": {
+            "a": spec,
+            "b": {**spec, "parameters_file": "b.json"},
+            "c": {**spec, "parameters_file": "c.json"},
+        },
+    }
+    cfn = MultiCfn(
+        {
+            "cal-a-abc123": ["CREATE_IN_PROGRESS", "CREATE_COMPLETE"],
+            "cal-b-abc123": ["CREATE_IN_PROGRESS", "CREATE_IN_PROGRESS", "CREATE_COMPLETE"],
+            "cal-c-abc123": ["CREATE_COMPLETE"],
+        }
+    )
+    sleeps = []
+    env = fixtures.prepare(
+        FakeSession(cfn),
+        product,
+        {"fixtures": ["c", "a", "b"]},
+        tmp_path,
+        RUN,
+        "us-west-2",
+        sleep=sleeps.append,
+    )
+    names = [c["StackName"] for c in cfn.created]
+    assert names == ["cal-a-abc123", "cal-b-abc123", "cal-c-abc123"]  # c waited for b
+    assert cfn.created[2]["Parameters"] == [{"ParameterKey": "VpcId", "ParameterValue": "vpc-1"}]
+    assert [e["name"] for e in env] == ["c", "a", "b"]  # the charter's order
+    assert len(sleeps) == 2  # a and b polled together, not one after the other
+
+
+def test_fixture_dependency_outside_the_charter_is_an_error(tmp_path):
+    (tmp_path / "c.json").write_text(
+        json.dumps([{"ParameterKey": "VpcId", "ParameterValue": "{fixture:b.VpcId}"}])
+    )
+    spec = {"type": "cloudformation", "template_url": "https://e/t", "parameters_file": "c.json"}
+    with pytest.raises(fixtures.FixtureError, match="does not use"):
+        fixtures.prepare(
+            FakeSession(MultiCfn({})),
+            {"tags": {}, "fixtures": {"c": spec, "b": spec}},
+            {"fixtures": ["c"]},
+            tmp_path,
+            RUN,
+            "us-west-2",
+        )
+
+
+def test_charter_budget_and_rubric_override(tmp_path):
+    from customer_agent_lab.runner import (
+        RunError,
+        RunOptions,
+        effective_product,
+        max_turns,
+        rubric_file,
+    )
+
+    product = {"budget": {"max_minutes_per_run": 60, "max_usd_per_run": 5}}
+    charter = {"purpose": "test", "budget": {"max_minutes_per_run": 300, "max_turns": 400}}
+    eff = effective_product(product, charter)
+    assert eff["budget"] == {"max_minutes_per_run": 300, "max_usd_per_run": 5}
+    assert product["budget"]["max_minutes_per_run"] == 60
+    assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), charter) == 400
+    assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), {}) == 150
+
+    (tmp_path / "rubrics").mkdir()
+    (tmp_path / "rubrics" / "test.md").write_text("product")
+    assert rubric_file(tmp_path, {"purpose": "test"}).read_text() == "product"
+    (tmp_path / "rubrics" / "plan.md").write_text("charter")
+    assert rubric_file(tmp_path, {"purpose": "test", "rubric": "plan"}).read_text() == "charter"
+    with pytest.raises(RunError, match="not found"):
+        rubric_file(tmp_path, {"purpose": "test", "rubric": "missing"})
+
+
+def test_review_my_notes_returns_own_notes(tmp_path):
+    from customer_agent_lab.tools.journal import DenyAll, SessionState, make_journal_tools
+
+    store = EvidenceStore(tmp_path, RUN, Masker())
+    record, review = make_journal_tools(store, SessionState(), DenyAll())[:2]
+    record(kind="progress", detail="case 1 done")
+    record(kind="observation", detail="banner text")
+    store.record("note", "fixture: x", data={"kind": "fixture"})  # harness notes are hidden
+    out = review(kind="", last=10)
+    assert [n["kind"] for n in out["notes"]] == ["progress", "observation"]
+    assert review(kind="progress", last=10)["notes"][0]["detail"] == "case 1 done"
+
+
+class _FakePage:
+    def __init__(self, ctx, url="about:blank"):
+        self.context, self.url, self.closed, self.front = ctx, url, False, False
+
+    def is_closed(self):
+        return self.closed
+
+    def wait_for_load_state(self, *a, **k):
+        pass
+
+    def title(self):
+        return self.url
+
+    def goto(self, url, **k):
+        self.url = url
+
+    def bring_to_front(self):
+        self.front = True
+
+
+class _FakeContext:
+    def __init__(self):
+        self.pages = []
+
+    def new_page(self):
+        p = _FakePage(self)
+        self.pages.append(p)
+        return p
+
+
+def test_browser_tabs(tmp_path):
+    from customer_agent_lab.tools.browser import PlaywrightBrowser
+
+    b = PlaywrightBrowser(["console.aws.amazon.com"])
+    ctx = _FakeContext()
+    b._context, b._page = ctx, ctx.new_page()
+    b._page.url = "https://console.aws.amazon.com/a"
+    try:
+        assert "tabs" not in b.switch_tab(0)  # one tab: no tab list
+        state = b.new_tab("https://console.aws.amazon.com/b")
+        assert state["url"].endswith("/b") and state["note"] == "opened tab 1"
+        assert [t["active"] for t in state["tabs"]] == [False, True]
+        state = b.switch_tab(0)
+        assert state["url"].endswith("/a") and ctx.pages[0].front
+        assert "no tab 5" in b.switch_tab(5)["error"]
+        assert "not allowed" in b.new_tab("https://example.com/")["error"]
+    finally:
+        b._executor.shutdown()
+
+
+def test_setup_minutes_follows_the_longest_dependency_chain(tmp_path):
+    (tmp_path / "c.json").write_text(
+        json.dumps([{"ParameterKey": "V", "ParameterValue": "{fixture:b.VpcId}"}])
+    )
+    spec = {"type": "cloudformation", "template_url": "https://e/t", "timeout_minutes": 40}
+    product = {
+        "fixtures": {
+            "a": {**spec, "timeout_minutes": 70},
+            "b": spec,
+            "c": {**spec, "parameters_file": "c.json"},
+        }
+    }
+    assert fixtures.setup_minutes(product, {"fixtures": ["a", "b", "c"]}, tmp_path) == 80
+    assert fixtures.setup_minutes(product, {}, tmp_path) == 0
+
+
+def test_fixture_failure_reports_the_root_rollback_reason(tmp_path):
+    events = {
+        "arn:root": [
+            {
+                "ResourceStatus": "ROLLBACK_IN_PROGRESS",
+                "LogicalResourceId": "cal-rig-abc123",
+                "ResourceStatusReason": "not authorized to perform: CreateChangeSet",
+                "ResourceType": "AWS::CloudFormation::Stack",
+                "PhysicalResourceId": "arn:root",
+            }
+        ]
+    }
+    with pytest.raises(fixtures.FixtureError, match="CreateChangeSet"):
+        fixtures.prepare(
+            FakeSession(FakeCfn(["ROLLBACK_COMPLETE"], events)),
+            _product(tmp_path),
+            {"fixtures": ["rig"]},
+            tmp_path,
+            RUN,
+            "us-west-2",
+            sleep=lambda s: None,
+        )

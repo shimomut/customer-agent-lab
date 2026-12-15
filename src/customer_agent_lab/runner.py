@@ -144,6 +144,29 @@ def target_role_arn(product: dict[str, Any]) -> str | None:
     return role_arn or None
 
 
+def effective_product(product: dict[str, Any], charter: dict[str, Any]) -> dict[str, Any]:
+    """The product with the charter's budget overrides applied (ADR 0008)."""
+    overrides = {k: v for k, v in charter.get("budget", {}).items() if k != "max_turns"}
+    if not overrides:
+        return product
+    return {**product, "budget": {**product["budget"], **overrides}}
+
+
+def max_turns(opts: RunOptions, charter: dict[str, Any]) -> int:
+    return charter.get("budget", {}).get("max_turns", opts.max_turns)
+
+
+def rubric_file(product_dir: Path, charter: dict[str, Any]) -> Path | None:
+    """The Judge rubric to snapshot: the charter's own, else the product's for the purpose."""
+    if name := charter.get("rubric"):
+        path = product_dir / "rubrics" / f"{name}.md"
+        if not path.is_file():
+            raise RunError(f"charter rubric not found: rubrics/{name}.md")
+        return path
+    path = product_dir / "rubrics" / f"{charter['purpose']}.md"
+    return path if path.is_file() else None
+
+
 def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, str]:
     models = dict(product["model"])
     models.setdefault("browser_operator", models["customer_agent"])
@@ -180,6 +203,7 @@ def run_charter(opts: RunOptions) -> list[Path]:
     charter_path = opts.product_dir / "charters" / f"{opts.charter_id}.yaml"
     product = config.load_product(product_path)
     charter = config.load_charter(charter_path)
+    product = effective_product(product, charter)
     models = resolve_models(product, opts.model_override)
     region = product["target"]["regions"][0]
 
@@ -353,9 +377,9 @@ def _run_once(
     snapshot = store.run_dir / "inputs" / "charter.yaml"
     snapshot.parent.mkdir(exist_ok=True)
     snapshot.write_bytes(charter_path.read_bytes())
-    # A product may bring its own Judge rubric (ADR 0007); the Judge reads only the run dir.
-    rubric = opts.product_dir / "rubrics" / f"{charter['purpose']}.md"
-    if rubric.is_file():
+    # A product or charter may bring its own Judge rubric (ADR 0007, 0008); the Judge
+    # reads only the run dir, and the Customer Agent never sees it.
+    if rubric := rubric_file(opts.product_dir, charter):
         (store.run_dir / "inputs" / "rubric.md").write_bytes(rubric.read_bytes())
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
@@ -375,7 +399,9 @@ def _run_once(
             allowed,
             customer,
             product["target"].get("cli_tools", []),
-            product["budget"]["max_minutes_per_run"] * 60,
+            # Sessions start before the fixtures; the agent's budget starts after them.
+            (product["budget"]["max_minutes_per_run"] + _setup_minutes(opts, product, charter))
+            * 60,
         )
         if identity is None:
             identity = _identity_via(backend.command_runner)
@@ -431,7 +457,7 @@ def _run_once(
             environment=environment,
             method=_read_optional(opts.product_dir / "agent_method.md"),
         )
-        limits: dict[str, int] = {"turns": opts.max_turns}
+        limits: dict[str, int] = {"turns": max_turns(opts, charter)}
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
             limits["total_tokens"] = token_cap
         try:
@@ -478,6 +504,12 @@ def _run_once(
     config.validate("manifest", manifest, source=f"{run_id}/manifest.json")
     store.write_json("manifest.json", manifest)
     return store.run_dir
+
+
+def _setup_minutes(opts: RunOptions, product: dict[str, Any], charter: dict[str, Any]) -> int:
+    from customer_agent_lab import fixtures
+
+    return fixtures.setup_minutes(product, charter, opts.product_dir)
 
 
 def _read_optional(path: Path) -> str | None:

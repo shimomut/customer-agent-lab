@@ -12,8 +12,9 @@ from strands import ToolContext, tool
 
 from customer_agent_lab.evidence import EvidenceStore
 
-NoteKind = Literal["stuck", "guess", "doc_gap", "observation", "agent_failure"]
+NoteKind = Literal["stuck", "guess", "doc_gap", "observation", "agent_failure", "progress"]
 Outcome = Literal["achieved", "not_achieved", "stuck"]
+NOTE_KINDS = set(NoteKind.__args__)
 
 
 class ApprovalProvider(Protocol):
@@ -54,9 +55,11 @@ def make_journal_tools(
         - doc_gap: the guide is missing, wrong, or unclear about something you needed
         - observation: the product behaved in a way worth noting (good or bad)
         - agent_failure: a tool failed for reasons unrelated to the product
+        - progress: a milestone of your own plan (what is done, what is next), so you
+          can pick up where you were in a long session
 
         Args:
-            kind: One of stuck, guess, doc_gap, observation, agent_failure.
+            kind: One of stuck, guess, doc_gap, observation, agent_failure, progress.
             detail: What happened, concretely, with references to the guide where relevant.
         """
         item = store.record(
@@ -64,6 +67,31 @@ def make_journal_tools(
         )
         state.notes[kind] = state.notes.get(kind, 0) + 1
         return {"recorded": item.seq}
+
+    @tool
+    def review_my_notes(kind: str = "", last: int = 40) -> dict[str, Any]:
+        """List the notes you recorded so far with record_note, oldest first. In a long
+        session, older messages drop out of your memory; use this to see what you have
+        already done and found.
+
+        Args:
+            kind: Only notes of this kind (e.g. "progress"); empty for all.
+            last: How many of the most recent matching notes to return (max 100).
+        """
+        notes = [
+            {
+                "seq": i.seq,
+                "at": i.recorded_at,
+                "kind": i.data.get("kind"),
+                "detail": str(i.data.get("detail", ""))[:600],
+            }
+            for i in store.items_as_objects()
+            if i.kind == "note"
+            and i.data.get("kind") in NOTE_KINDS
+            and (not kind or i.data.get("kind") == kind)
+        ]
+        n = max(1, min(last, 100))
+        return {"total": len(notes), "notes": notes[-n:]}
 
     @tool
     def request_approval(action: str, reason: str) -> dict[str, Any]:
@@ -100,7 +128,7 @@ def make_journal_tools(
         tool_context.agent.cancel(message=summary, after_current_tools=True)
         return "Session ended."
 
-    return [record_note, request_approval, finish]
+    return [record_note, review_my_notes, request_approval, finish]
 
 
 MAX_WAIT_MINUTES = 30
