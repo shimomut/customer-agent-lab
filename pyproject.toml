@@ -41,6 +41,7 @@ packages = ["src/customer_agent_lab"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "schemas" = "customer_agent_lab/schemas"
+"infra/test_account/template.yaml" = "customer_agent_lab/infra/test_account.yaml"
 
 [tool.ruff]
 line-length = 100

@@ -61,3 +61,20 @@ def test_judge_does_not_assume_a_repository_checkout(tmp_path, monkeypatch):
 
     assert "repo_root" not in inspect.signature(judge.judge_run).parameters
     assert "repo_root" not in inspect.signature(judge.load_charter_for_run).parameters
+
+
+def test_test_account_template_is_available_without_a_clone(tmp_path, capsys):
+    """#7: test-account owners get the template from the installed CLI."""
+    import yaml
+
+    assert main(["test-account", "template"]) == 0
+    out = capsys.readouterr().out
+    assert out == (REPO_ROOT / "infra" / "test_account" / "template.yaml").read_text()
+    dest = tmp_path / "t.yaml"
+    assert main(["test-account", "template", "--output", str(dest)]) == 0
+
+    class CfnLoader(yaml.SafeLoader):  # accept !Ref, !Sub, ... without touching SafeLoader
+        pass
+
+    CfnLoader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    assert "Resources" in yaml.load(dest.read_text(), Loader=CfnLoader)

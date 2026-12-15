@@ -92,6 +92,16 @@ def _add_charter_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+def test_account_template() -> Path:
+    """The test-account CloudFormation template: packaged, or infra/ in a source checkout."""
+    from importlib import resources
+
+    packaged = resources.files("customer_agent_lab") / "infra" / "test_account.yaml"
+    if packaged.is_file():
+        return Path(str(packaged))
+    return Path(__file__).resolve().parents[2] / "infra" / "test_account" / "template.yaml"
+
+
 def _skill(args: argparse.Namespace) -> int:
     from importlib import resources
 
@@ -479,6 +489,12 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="point $schema at the installed schema file instead of the published URL",
         )
+    p_ta = sub.add_parser("test-account", help="the CloudFormation stack for a test account")
+    ta_sub = p_ta.add_subparsers(dest="test_account_command", required=True)
+    p_tat = ta_sub.add_parser(
+        "template", help="print (or write) the test-account template (ADR 0007)"
+    )
+    p_tat.add_argument("--output", type=Path, help="write to this file instead of stdout")
     p_skill = sub.add_parser(
         "skill", help="print the agent skill for writing and running tests, or install it"
     )
@@ -516,6 +532,14 @@ def main(argv: list[str] | None = None) -> int:
         return _cloud(args)
     if args.command == "new":
         return _new(args)
+    if args.command == "test-account":
+        text = test_account_template().read_text(encoding="utf-8")
+        if args.output:
+            args.output.write_text(text, encoding="utf-8")
+            print(f"wrote {args.output}")
+        else:
+            print(text, end="")
+        return 0
     if args.command == "skill":
         return _skill(args)
     if args.command == "install-browser":

@@ -60,7 +60,8 @@ Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud f
 and re-judge or re-render with `judge` and `report`. The commands are the same as below;
 `make` targets need a clone. `uv tool upgrade customer-agent-lab` updates the CLI. See the
 [user guide](docs/user-guide.md) for writing tests. Deploying the platform itself still
-needs a clone (`infra/`).
+needs a clone (`infra/`). Test-account owners can get the CloudFormation template from the
+CLI: `customer-agent-lab test-account template --output test-account.yaml`.
 
 ### Work on the repository
 
