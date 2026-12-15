@@ -44,7 +44,7 @@ To write and run tests against an already deployed platform, install the CLI and
 your product directories anywhere:
 
 ```bash
-uv tool install git+https://github.com/shimomut/customer-agent-lab
+uv tool install git+https://github.com/shimomut/customer-agent-lab@<version>   # the platform's version
 customer-agent-lab install-browser           # Chromium for local runs, once per machine
 customer-agent-lab new product my-product    # commented product.yaml + charters/
 customer-agent-lab new charter my-product first-run
@@ -58,7 +58,9 @@ running, and reading the report, and it keeps insider knowledge away from the Cu
 
 Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`),
 and re-judge or re-render with `judge` and `report`. The commands are the same as below;
-`make` targets need a clone. `uv tool upgrade customer-agent-lab` updates the CLI. See the
+`make` targets need a clone. Install the CLI at the version of the deployed platform
+(ask its operator): the CLI and the runtimes exchange payloads, and newer options need a
+matching runtime. Local runs do not use the platform. See the
 [user guide](docs/user-guide.md) for writing tests. Deploying the platform itself still
 needs a clone (`infra/`). Test-account owners can get the CloudFormation template from the
 CLI: `customer-agent-lab test-account template --output test-account.yaml`.
