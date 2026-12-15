@@ -218,9 +218,8 @@ def _start_customer(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _judge(payload: dict[str, Any]) -> dict[str, Any]:
-    from strands.models import BedrockModel
-
     from customer_agent_lab import config
+    from customer_agent_lab.models import bedrock_model
     from customer_agent_lab.runner import judge_and_report
 
     run_id = _require(payload, "run_id", RUN_ID_RE)
@@ -233,7 +232,7 @@ def _judge(payload: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(f"run '{run_id}' not found")
         manifest = config.load("manifest", run_dir / "manifest.json")
         model_id = payload.get("model") or manifest["conditions"]["models"]["judge"]
-        model = BedrockModel(model_id=model_id, region_name=os.environ.get("AWS_REGION"))
+        model = bedrock_model(model_id, region_name=os.environ.get("AWS_REGION"))
         judge_and_report(run_dir, model, model_id)
         for name in ("report.json", "report.md"):
             s3.upload_file(str(run_dir / name), bucket, f"runs/{run_id}/{name}")

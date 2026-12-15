@@ -228,6 +228,8 @@ def run_test(opts: RunOptions) -> list[Path]:
 def _run_prepared(opts: RunOptions, prepared: Prepared) -> list[Path]:
     from strands.models import BedrockModel
 
+    from customer_agent_lab.models import bedrock_model
+
     product, charter = prepared.product, prepared.charter
     models = resolve_models(product, opts.model_override)
     region = product["target"]["regions"][0]
@@ -252,7 +254,7 @@ def _run_prepared(opts: RunOptions, prepared: Prepared) -> list[Path]:
     platform = boto3.Session(profile_name=opts.platform_profile, region_name=opts.bedrock_region)
 
     def bedrock(model_id: str) -> BedrockModel:
-        return BedrockModel(model_id=model_id, boto_session=platform)
+        return bedrock_model(model_id, boto_session=platform)
 
     versions = {
         "test": {

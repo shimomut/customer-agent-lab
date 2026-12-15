@@ -336,9 +336,9 @@ def _fixtures(args: argparse.Namespace) -> int:
 
 def _judge(args: argparse.Namespace) -> int:
     import boto3
-    from strands.models import BedrockModel
 
     from customer_agent_lab.agents.judge.judge import JudgeError
+    from customer_agent_lab.models import bedrock_model
     from customer_agent_lab.runner import judge_and_report
 
     session = boto3.Session(profile_name=args.platform_profile, region_name=args.bedrock_region)
@@ -350,7 +350,7 @@ def _judge(args: argparse.Namespace) -> int:
             if not model_id:
                 raise JudgeError("no judge model recorded; pass --model")
             path = judge_and_report(
-                run_dir, BedrockModel(model_id=model_id, boto_session=session), model_id
+                run_dir, bedrock_model(model_id, boto_session=session), model_id
             )
             print(f"report: {path}")
         except (JudgeError, config.ValidationError, OSError) as e:
