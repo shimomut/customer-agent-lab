@@ -9,8 +9,8 @@ import pytest
 from customer_agent_lab import config, runner
 
 PRODUCT = """\
-id: demo
-name: Demo
+root: true
+product: Demo
 guide:
   - type: file
     value: guide.md
@@ -22,11 +22,11 @@ tags: {product: demo}
 model: {customer_agent: cust-model, judge: judge-model}
 """
 CHARTER = """\
-id: smoke
-purpose: test
-persona: tester
-goal: do the thing
-exit_criteria: [done]
+charter:
+  purpose: test
+  persona: tester
+  goal: do the thing
+  exit_criteria: [done]
 repeat: 2
 """
 
@@ -62,10 +62,9 @@ class FakeAgent:
 
 @pytest.fixture
 def product_dir(tmp_path, monkeypatch):
-    d = tmp_path / "products" / "demo"
-    (d / "charters").mkdir(parents=True)
-    (d / "product.yaml").write_text(PRODUCT)
-    (d / "charters" / "smoke.yaml").write_text(CHARTER)
+    d = tmp_path / "tests" / "smoke"
+    d.mkdir(parents=True)
+    (d / "lab.yaml").write_text(PRODUCT + CHARTER)
     (d / "guide.md").write_text("# Guide\nDo the thing.\n")
     monkeypatch.setattr(runner.boto3, "Session", FakeSession)
     import strands.models
@@ -82,12 +81,10 @@ def test_run_charter_end_to_end(product_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(
         runner,
         "judge_and_report",
-        lambda run_dir, model, model_id, *fallbacks: judged.append(model_id),
+        lambda run_dir, model, model_id: judged.append(model_id),
     )
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs"
-    )
-    run_dirs = runner.run_charter(opts)
+    opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs")
+    run_dirs = runner.run_test(opts)
 
     assert len(run_dirs) == 2  # charter repeat
     assert judged == ["judge-model", "judge-model"]
@@ -97,8 +94,10 @@ def test_run_charter_end_to_end(product_dir, tmp_path, monkeypatch):
         assert manifest["outcome"]["status"] == "not_achieved"
         assert manifest["usage"]["total_tokens"] == 5
         assert [it["kind"] for it in manifest["items"]] == ["guide", "note"]
-        snapshot = (d / "inputs" / "charter.yaml").read_bytes()
-        assert hashlib.sha256(snapshot).hexdigest() == manifest["charter"]["sha256"]
+        snapshot = (d / "inputs" / "lab.yaml").read_bytes()
+        assert hashlib.sha256(snapshot).hexdigest() == manifest["test"]["sha256"]
+        assert manifest["test"]["name"] == "smoke" and manifest["test"]["product"] == "demo"
+        assert (d / "inputs" / "guide" / "guide.md").is_file()
         for name in ("manifest.json", "journal.jsonl", "agent_transcript.json"):
             assert "123456789012" not in (d / name).read_text()
         assert "<account-id>" in json.dumps(json.loads((d / "agent_transcript.json").read_text()))
@@ -111,31 +110,29 @@ def test_judge_failure_keeps_evidence(product_dir, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "judge_and_report", boom)
     errors = []
     opts = runner.RunOptions(
-        product_dir=product_dir,
-        charter_id="smoke",
+        test_dir=product_dir,
         repeat=1,
         runs_root=tmp_path / "runs",
         on_judge_error=lambda d, e: errors.append(str(e)),
     )
-    [d] = runner.run_charter(opts)
+    [d] = runner.run_test(opts)
     assert (d / "manifest.json").exists()
     assert errors == ["judge down"]
 
 
 def test_confirmation_can_abort(product_dir, tmp_path):
     opts = runner.RunOptions(
-        product_dir=product_dir,
-        charter_id="smoke",
+        test_dir=product_dir,
         runs_root=tmp_path / "runs",
         confirm_target=lambda ident: False,
     )
     with pytest.raises(runner.RunError, match="aborted"):
-        runner.run_charter(opts)
+        runner.run_test(opts)
     assert not (tmp_path / "runs").exists()
 
 
 def _with_target(product_dir, extra):
-    p = product_dir / "product.yaml"
+    p = product_dir / "lab.yaml"
     p.write_text(
         p.read_text().replace("  regions: [us-west-2]\n", f"  regions: [us-west-2]\n{extra}")
     )
@@ -190,10 +187,8 @@ def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monk
         "run",
         lambda s, prefix, run_id, dry_run, **kw: cleaned.append((prefix, run_id)) or {},
     )
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_id="smoke", repeat=1, runs_root=tmp_path / "runs"
-    )
-    [d] = runner.run_charter(opts)
+    opts = runner.RunOptions(test_dir=product_dir, repeat=1, runs_root=tmp_path / "runs")
+    [d] = runner.run_test(opts)
     assert assumed == ["arn:aws:iam::111122223333:role/customer"]
     assert cleaned == [("cal", d.name)]
     assert (d / "janitor.json").exists()
@@ -202,10 +197,11 @@ def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monk
 def test_prompt_mentions_console_only_when_available():
     import yaml
 
+    from customer_agent_lab import lab
     from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
 
-    product = yaml.safe_load(PRODUCT)
-    charter = yaml.safe_load(CHARTER)
+    settings = {**yaml.safe_load(PRODUCT), **yaml.safe_load(CHARTER), "name": "smoke"}
+    product, charter = lab.product_view(settings), lab.charter_view(settings)
     assert "sign_in_to_console" not in build_system_prompt(product, charter, "r")
     assert "sign_in_to_console" in build_system_prompt(product, charter, "r", console=True)
     assert "in the request that creates the resource" in build_system_prompt(product, charter, "r")
@@ -213,47 +209,31 @@ def test_prompt_mentions_console_only_when_available():
 
 def test_placeholder_account_role_arn_is_an_error(product_dir, tmp_path):
     _with_target(product_dir, "  account_role_arn: arn:aws:iam::<test-account-id>:role/x\n")
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs"
-    )
+    opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs")
     with pytest.raises(runner.RunError, match="placeholder"):
-        runner.run_charter(opts)
+        runner.run_test(opts)
 
 
 def test_account_ids_kept_when_product_disables_masking(product_dir, tmp_path, monkeypatch):
-    p = product_dir / "product.yaml"
+    p = product_dir / "lab.yaml"
     p.write_text(p.read_text() + "evidence: {mask_account_ids: false}\n")
     monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_id="smoke", repeat=1, runs_root=tmp_path / "runs"
-    )
-    [d] = runner.run_charter(opts)
+    opts = runner.RunOptions(test_dir=product_dir, repeat=1, runs_root=tmp_path / "runs")
+    [d] = runner.run_test(opts)
     assert "123456789012" in (d / "journal.jsonl").read_text()
 
 
-def test_run_charter_from_file_outside_product(product_dir, tmp_path, monkeypatch):
-    """--charter-file (#12): a one-off charter runs without copying it into charters/."""
+def test_settings_cascade_from_parent_directories(product_dir, tmp_path, monkeypatch):
+    """ADR 0013: shared settings in a parent, the charter in the test directory."""
     monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
-    other = tmp_path / "elsewhere" / "one-off.yaml"
-    other.parent.mkdir()
-    other.write_text(CHARTER.replace("id: smoke", "id: one-off").replace("repeat: 2", "repeat: 1"))
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_file=other, runs_root=tmp_path / "runs"
-    )
-    [d] = runner.run_charter(opts)
-    manifest = config.load("manifest", d / "manifest.json")
-    assert manifest["charter"]["id"] == "one-off"
-    assert (d / "inputs" / "charter.yaml").read_bytes() == other.read_bytes()
-    assert not (product_dir / "charters" / "one-off.yaml").exists()
-
-
-def test_charter_source():
-    from pathlib import Path
-
-    assert runner.charter_source(Path("p"), "c", None) == Path("p/charters/c.yaml")
-    assert runner.charter_source(Path("p"), "c", Path("x.yaml")) == Path("x.yaml")
-    with pytest.raises(runner.RunError):
-        runner.charter_source(Path("p"), "", None)
+    (product_dir.parent / "lab.yaml").write_text(PRODUCT.replace("guide.md", "smoke/guide.md"))
+    (product_dir / "lab.yaml").write_text(CHARTER.replace("repeat: 2", "repeat: 1"))
+    [d] = runner.run_test(runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs"))
+    sources = json.loads((d / "inputs" / "sources.json").read_text())
+    assert [m["file"] for m in sources["merged"]] == ["lab.yaml", "smoke/lab.yaml"]
+    assert sources["files"][0]["path"] == "guide/guide.md"
+    assert sources["files"][0]["source"] == "smoke/guide.md"
+    assert str(tmp_path) not in (d / "inputs" / "lab.yaml").read_text()  # no local paths
 
 
 def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
@@ -263,9 +243,9 @@ def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
     from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
 
     monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
-    (product_dir / "references").mkdir()
-    (product_dir / "references" / "secret.md").write_text("EXPECTED-VALUE-42\n")
-    (product_dir / "product.yaml").write_text(PRODUCT + "judge_references: [secret.md]\n")
+    (product_dir / "judge").mkdir()
+    (product_dir / "judge" / "secret.md").write_text("EXPECTED-VALUE-42\n")
+    (product_dir / "lab.yaml").write_text(PRODUCT + CHARTER + "references: [judge/secret.md]\n")
     prompts = []
 
     def fake_agent(model, tools, product, charter, run_id, *a, **kw):
@@ -273,10 +253,8 @@ def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
         return FakeAgent(tools)
 
     monkeypatch.setattr(runner, "build_customer_agent", fake_agent)
-    opts = runner.RunOptions(
-        product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs", repeat=1
-    )
-    [d] = runner.run_charter(opts)
+    opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs", repeat=1)
+    [d] = runner.run_test(opts)
     assert (d / "inputs" / "references" / "secret.md").read_text() == "EXPECTED-VALUE-42\n"
     assert prompts and "EXPECTED-VALUE-42" not in prompts[0]
     for name in ("manifest.json", "journal.jsonl", "agent_transcript.json"):
@@ -284,10 +262,10 @@ def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
 
 
 def test_missing_reference_fails_before_the_run(product_dir, tmp_path):
-    (product_dir / "product.yaml").write_text(PRODUCT + "judge_references: [nope.md]\n")
-    opts = runner.RunOptions(product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "r")
+    (product_dir / "lab.yaml").write_text(PRODUCT + CHARTER + "references: [nope.md]\n")
+    opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "r")
     with pytest.raises(runner.RunError, match="not found"):
-        runner.run_charter(opts)
+        runner.run_test(opts)
     assert not (tmp_path / "r").exists()
 
 
@@ -298,12 +276,10 @@ def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
     _with_target(product_dir, "  account_role_arn: arn:aws:iam::111122223333:role/customer\n")
     (product_dir / "faults").mkdir()
     (product_dir / "faults" / "flap.py").write_text("print('SECRET-FAULT-DETAIL')\n")
-    (product_dir / "product.yaml").write_text(
-        (product_dir / "product.yaml").read_text()
+    (product_dir / "lab.yaml").write_text(
+        (product_dir / "lab.yaml").read_text()
         + "faults:\n  flap:\n    script: faults/flap.py\n    description: Flaps the health check.\n"
-    )
-    (product_dir / "charters" / "smoke.yaml").write_text(
-        CHARTER + "faults:\n  - {name: flap, agent_can_trigger: true}\n"
+        + "    agent_can_trigger: true\n"
     )
     monkeypatch.setattr(
         runner,
@@ -322,13 +298,12 @@ def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
         runner, "build_customer_agent", lambda model, tools, *a, **kw: TriggeringAgent(tools)
     )
     opts = runner.RunOptions(
-        product_dir=product_dir,
-        charter_id="smoke",
+        test_dir=product_dir,
         repeat=1,
         runs_root=tmp_path / "runs",
         cleanup=False,
     )
-    [d] = runner.run_charter(opts)
+    [d] = runner.run_test(opts)
     assert seen == [{"status": "accepted"}]
     manifest = config.load("manifest", d / "manifest.json")
     [fault] = [i for i in manifest["items"] if i["kind"] == "fault"]
@@ -339,12 +314,10 @@ def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
 def test_faults_need_a_test_account(product_dir, tmp_path):
     (product_dir / "faults").mkdir()
     (product_dir / "faults" / "f.py").write_text("")
-    (product_dir / "product.yaml").write_text(
-        PRODUCT + "faults:\n  f:\n    script: faults/f.py\n    description: d\n"
+    (product_dir / "lab.yaml").write_text(
+        PRODUCT + CHARTER + "faults:\n  f:\n    script: faults/f.py\n    description: d\n"
+        "    after_minutes: 1\n"
     )
-    (product_dir / "charters" / "smoke.yaml").write_text(
-        CHARTER + "faults:\n  - {name: f, after_minutes: 1}\n"
-    )
-    opts = runner.RunOptions(product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "r")
+    opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "r")
     with pytest.raises(runner.RunError, match="faults need"):
-        runner.run_charter(opts)
+        runner.run_test(opts)

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from fakes import FAKE_ACCESS_KEY_ID
@@ -151,16 +152,14 @@ def test_python_faults_use_the_harness_interpreter(tmp_path):
     assert faults._command(tmp_path / "a.sh")[0] == "bash"
 
 
-def test_schemas_accept_faults():
-    from pathlib import Path
+def test_schema_accepts_faults():
+    from customer_agent_lab import lab
 
     example = Path(__file__).resolve().parents[1] / "products" / "example"
-    product = config.load_product(example / "product.yaml")
-    product["faults"] = PRODUCT["faults"]
-    config.validate("product", product)
-    charter = config.load_charter(example / "charters" / "first-time-setup.yaml")
-    charter["faults"] = [{"name": "node-failure", "after_minutes": 5}]
-    config.validate("charter", charter)
-    charter["faults"] = [{"name": "node-failure"}]  # needs a trigger
+    settings = lab.test_settings(lab.load(example / "first-time-setup"))
+    spec = {**PRODUCT["faults"]["node-failure"], "after_minutes": 5}
+    settings["faults"] = {"node-failure": spec}
+    config.validate("lab", settings)
+    del spec["after_minutes"]  # needs a trigger
     with pytest.raises(config.ValidationError):
-        config.validate("charter", charter)
+        config.validate("lab", settings)

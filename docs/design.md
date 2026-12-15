@@ -99,7 +99,7 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 ## Report structure
 
 1. Summary: whether the goal was achieved, counts by severity, elapsed time and cost, number of runs
-2. Run conditions: product, charter and guide versions, models, region, stage
+2. Run conditions: test, settings and guide versions, models, region, stage
 3. Findings, ordered by severity
 4. Details of each finding
 5. Exploration log: where the agent got stuck, where it guessed, agent-side failures
@@ -109,7 +109,12 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 
 | Term | Meaning |
 |---|---|
-| Charter | A test instruction that combines a persona, goal, value, constraints, and exit criteria |
+| `lab.yaml` | A settings file at any directory level; files are merged from the top down and the child wins (ADR 0013) |
+| Test (test directory) | A directory whose merged `lab.yaml` settings are complete; the unit of `run` |
+| Charter | The `charter:` section of a test: an instruction that combines a persona, goal, value, constraints, and exit criteria |
+| Guide | The public documentation the Customer Agent may read; its only sanctioned source of product knowledge |
+| Working method, Workspace | How the persona works, and the persona's own files: also given to the Customer Agent |
+| Rubric, Reference | What counts as a bug and expected results, and product facts: given only to the Judge |
 | Customer Agent | The agent that uses the product from the customer's point of view |
 | Judge | An independent agent that determines findings and severities from the evidence |
 | Janitor | A Lambda function that deletes resources created during tests |
@@ -118,3 +123,7 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 | run_id | The ID of one run, used in tags and evidence folders |
 | Stage | The target environment. This repository covers only public endpoints (D13) |
 | Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |
+| Fault | A condition the harness injects during a run, hidden from the Customer Agent (ADR 0011) |
+| Run inputs | The merged settings and every file they name, copied into `runs/<run_id>/inputs/` |
+| Platform, Deployment | The deployed AgentCore stack; a named copy of it (ADR 0005, 0012) |
+| Platform account, Test account | Where the platform runs; where the customer acts (ADR 0006, 0007) |

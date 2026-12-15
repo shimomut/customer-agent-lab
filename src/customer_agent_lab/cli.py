@@ -11,49 +11,94 @@ from pathlib import Path
 from customer_agent_lab import config
 
 
-def _validate_product_dir(product_dir: Path) -> list[str]:
-    """Validate product.yaml and every charter in a product directory. Returns error messages."""
-    problems: list[str] = []
-    targets = [("product", product_dir / "product.yaml")]
-    targets += [("charter", p) for p in sorted((product_dir / "charters").glob("*.yaml"))]
-    product = None
-    for kind, path in targets:
-        try:
-            data = config.load(kind, path)
-            if kind == "product":
-                from customer_agent_lab import references
+def _validate(roots: list[Path]) -> list[str]:
+    """Check every lab.yaml under the given directories, and fully check each directory
+    whose merged settings make a complete test. Returns error messages."""
+    import tempfile
 
-                references.check_agent_inputs(data)
-                product = data
-            elif product is not None:
-                _check_charter_refs(product_dir, product, data)
-            print(f"ok      {path}")
-        except (OSError, config.ValidationError, ValueError) as e:
-            problems.append(f"{path}: {e}" if isinstance(e, ValueError) else str(e))
-            print(f"FAILED  {path}", file=sys.stderr)
+    from customer_agent_lab import lab
+
+    problems: list[str] = []
+    for root in roots:
+        dirs = lab.find_dirs(root)
+        if not dirs:
+            problems.append(f"{root}: not a directory")
+            continue
+        for d in dirs:
+            try:
+                found = lab.load(d)
+                if not found.files:
+                    raise lab.LabError(f"no {lab.FILE_NAME} here or in parent directories")
+                if found.is_test:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        bundle = Path(tmp) / "inputs"
+                        lab.bundle(found, bundle)
+                        lab.check_bundle(bundle, lab.read_bundle(bundle))
+                    print(f"ok      {d} (test {found.name})")
+                elif (d / lab.FILE_NAME).is_file():
+                    print(f"ok      {d / lab.FILE_NAME} (shared settings)")
+                else:
+                    raise lab.LabError(f"not a test; missing: {found.missing()}")
+            except (OSError, config.ValidationError, ValueError) as e:
+                problems.append(str(e) if isinstance(e, config.ValidationError) else f"{d}: {e}")
+                print(f"FAILED  {d}", file=sys.stderr)
     return problems
 
 
-def _check_charter_refs(product_dir: Path, product: dict, charter: dict) -> None:
-    """Files and fixtures a charter refers to must exist (schemas cannot check this)."""
-    from customer_agent_lab import fixtures
+# CLI defaults from lab.yaml (ADR 0013): (section, key) per option attribute.
+_RUN_DEFAULTS = {
+    "target_profile": ("run", "target_profile"),
+    "platform_profile": ("run", "platform_profile"),
+    "bedrock_region": ("run", "bedrock_region"),
+    "model": ("run", "model"),
+}
+_DEFAULTS: dict[str, dict[str, tuple[str, str]]] = {
+    "run": _RUN_DEFAULTS,
+    "fixtures": {"target_profile": ("run", "target_profile")},
+    "cleanup": {"target_profile": ("run", "target_profile")},
+    "judge": {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")},
+    "cloud": {
+        "profile": ("cloud", "profile"),
+        "region": ("cloud", "region"),
+        "stack": ("cloud", "stack"),
+        "model": ("cloud", "model"),
+    },
+}
+DEFAULT_STACK = "CustomerAgentLabPlatform"
 
-    if (name := charter.get("rubric")) and not (product_dir / "rubrics" / f"{name}.md").is_file():
-        raise ValueError(f"rubric file rubrics/{name}.md not found")
-    from customer_agent_lab import references
 
-    references.resolve(product_dir, product, charter)
-    from customer_agent_lab import faults
+def _settings_dir(args: argparse.Namespace) -> Path:
+    """Where to look for lab.yaml defaults: the command's directory, else the cwd."""
+    for attr in ("test_dir", "lab_dir"):
+        if isinstance(getattr(args, attr, None), Path):
+            return getattr(args, attr)
+    return Path.cwd()
 
-    faults.check(product_dir, product, charter)
-    used = charter.get("fixtures", [])
-    defined = product.get("fixtures", {})
-    if missing := [n for n in used if n not in defined]:
-        raise ValueError(f"fixtures not defined by the product: {missing}")
-    deps = fixtures.dependencies(product_dir, {n: defined[n] for n in used})
-    for n, d in deps.items():
-        if extra := sorted(d - set(used)):
-            raise ValueError(f"fixture {n} depends on {extra}, which the charter does not use")
+
+def _apply_defaults(args: argparse.Namespace) -> None:
+    """Fill options the user did not give from the merged lab.yaml (run:, cloud:,
+    runs_dir). Command-line options win."""
+    from customer_agent_lab import lab
+
+    d = _settings_dir(args)
+    settings = lab.load(d).settings if d.is_dir() else {}
+    for attr, (section, key) in _DEFAULTS.get(args.command, {}).items():
+        if getattr(args, attr, None) is None and key in (settings.get(section) or {}):
+            setattr(args, attr, settings[section][key])
+    if hasattr(args, "runs_dir") and args.runs_dir is None:
+        args.runs_dir = Path(settings["runs_dir"]) if "runs_dir" in settings else Path("runs")
+    if args.command == "cloud" and args.stack is None:
+        args.stack = DEFAULT_STACK
+
+
+def _target_settings(directory: Path) -> dict:
+    """Merged settings with at least target and tags (fixtures, cleanup)."""
+    from customer_agent_lab import lab
+
+    settings = lab.load(directory).settings
+    if "target" not in settings:
+        raise lab.LabError(f"no target settings for {directory} (lab.yaml)")
+    return settings
 
 
 def _confirm_target(assume_yes: bool):
@@ -72,24 +117,6 @@ def _confirm_target(assume_yes: bool):
         return input("Continue? [y/N] ").strip().lower() in ("y", "yes")
 
     return confirm
-
-
-def _check_charter_file(product_dir: Path, path: Path) -> dict:
-    """Validate a charter given by path, including what it refers to in the product."""
-    product = config.load_product(product_dir / "product.yaml")
-    charter = config.load_charter(path)
-    _check_charter_refs(product_dir, product, charter)
-    return charter
-
-
-def _add_charter_args(p: argparse.ArgumentParser) -> None:
-    group = p.add_mutually_exclusive_group(required=True)
-    group.add_argument("--charter", help="charter id (charters/<id>.yaml in the product directory)")
-    group.add_argument(
-        "--charter-file",
-        type=Path,
-        help="run a charter file from anywhere (snapshotted into the run as usual)",
-    )
 
 
 def test_account_template() -> Path:
@@ -125,28 +152,70 @@ def _new(args: argparse.Namespace) -> int:
     from customer_agent_lab import scaffold
 
     try:
-        if args.new_command == "product":
-            written = scaffold.new_product(args.product_dir, args.id, args.name, args.local_schema)
-            print(f"wrote {written[0]} and {args.product_dir / 'charters'}/")
-            print(f"next: customer-agent-lab new charter {args.product_dir} <charter-id>")
-        else:
-            path = scaffold.new_charter(args.product_dir, args.charter_id, args.local_schema)
-            print(f"wrote {path}")
-            print(f"next: customer-agent-lab validate {args.product_dir}")
-    except scaffold.ScaffoldError as e:
+        path, kind = scaffold.new_lab(args.dir, shared=args.shared, local=args.local_schema)
+    except (scaffold.ScaffoldError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    what = {
+        "test": "a complete test",
+        "charter": "the charter of a test (the rest comes from parent lab.yaml files)",
+        "shared": "settings shared by the tests below it",
+    }[kind]
+    print(f"wrote {path}: {what}")
+    if kind == "shared":
+        print(f"next: customer-agent-lab new {args.dir}/<test-name>")
+    else:
+        print(f"next: customer-agent-lab validate {args.dir}")
+    return 0
+
+
+def _migrate(args: argparse.Namespace) -> int:
+    from customer_agent_lab import migrate, scaffold
+
+    try:
+        written = migrate.migrate(
+            args.product_dir, scaffold.schema_ref("lab", args.local_schema), args.dry_run
+        )
+    except migrate.MigrateError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    for path in written:
+        print(f"{'would write' if args.dry_run else 'wrote'} {path}")
+    if not args.dry_run:
+        print(
+            f"next: customer-agent-lab validate {args.product_dir}; then remove product.yaml "
+            "and charters/ (comments were not carried over)"
+        )
+    return 0
+
+
+def _show(args: argparse.Namespace) -> int:
+    from customer_agent_lab import lab
+
+    try:
+        print(lab.show(lab.load(args.dir)), end="")
+    except (config.ValidationError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
 
 
+def _print_merged(test_dir: Path) -> None:
+    from customer_agent_lab import lab
+
+    for f in lab.chain(test_dir):
+        print(f"settings: {f}", file=sys.stderr)
+
+
 def _run(args: argparse.Namespace) -> int:
-    from customer_agent_lab.runner import RunError, RunOptions, run_charter
+    from customer_agent_lab.runner import RunError, RunOptions, run_test
     from customer_agent_lab.tools.journal import ConsoleApproval, DenyAll
 
+    if not args.target_profile:
+        print("error: give --target-profile, or run.target_profile in lab.yaml", file=sys.stderr)
+        return 1
     opts = RunOptions(
-        product_dir=args.product_dir,
-        charter_id=args.charter or "",
-        charter_file=args.charter_file,
+        test_dir=args.test_dir,
         runs_root=args.runs_dir,
         target_profile=args.target_profile,
         platform_profile=args.platform_profile,
@@ -164,9 +233,8 @@ def _run(args: argparse.Namespace) -> int:
         cleanup=not args.no_cleanup,
     )
     try:
-        if args.charter_file:
-            _check_charter_file(args.product_dir, args.charter_file)
-        run_dirs = run_charter(opts)
+        _print_merged(args.test_dir)
+        run_dirs = run_test(opts)
     except (RunError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -195,10 +263,14 @@ def _cleanup(args: argparse.Namespace) -> int:
     from customer_agent_lab.lambdas import janitor
     from customer_agent_lab.runner import RunError, local_customer, target_role_arn
 
-    product = config.load_product(args.product_dir / "product.yaml")
+    try:
+        product = _target_settings(args.test_dir)
+    except (config.ValidationError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     prefix = product["target"].get("resource_name_prefix")
     if not prefix:
-        print("error: the product has no target.resource_name_prefix", file=sys.stderr)
+        print("error: no target.resource_name_prefix in lab.yaml", file=sys.stderr)
         return 1
     region = product["target"]["regions"][0]
     dep = os.environ.get("CAL_DEPLOYMENT") or None  # same scope as that deployment's Janitor
@@ -221,25 +293,36 @@ def _cleanup(args: argparse.Namespace) -> int:
 
 
 def _fixtures(args: argparse.Namespace) -> int:
-    """Create product fixtures without a run, e.g. to look at a finding by hand. They are
-    tagged with a fresh run id; remove them with `cleanup <product_dir> --run-id <id>`."""
+    """Create a test's fixtures without a run, e.g. to look at a finding by hand. They are
+    tagged with a fresh run id; remove them with `cleanup <dir> --run-id <id>`."""
     import json
 
     from customer_agent_lab import fixtures
     from customer_agent_lab.evidence import new_run_id, utcnow
     from customer_agent_lab.runner import RunError, local_customer, target_role_arn
 
-    product = config.load_product(args.product_dir / "product.yaml")
+    try:
+        product = _target_settings(args.test_dir)
+    except (config.ValidationError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if "tags" not in product:
+        print("error: no tags in lab.yaml", file=sys.stderr)
+        return 1
+    names = args.fixture or list(product.get("fixtures") or {})
+    if not names:
+        print("error: no fixtures defined in lab.yaml", file=sys.stderr)
+        return 1
     region = product["target"]["regions"][0]
     run_id = new_run_id()
-    print(f"run id: {run_id} (clean up with: cleanup {args.product_dir} --run-id {run_id})")
+    print(f"run id: {run_id} (clean up with: cleanup {args.test_dir} --run-id {run_id})")
     try:
         customer = local_customer(args.target_profile, target_role_arn(product), region)
         env = fixtures.prepare(
             customer.session(),
             product,
-            {"fixtures": args.fixture},
-            args.product_dir,
+            {"fixtures": names},
+            args.test_dir,
             run_id,
             region,
             log=lambda m: print(f"{utcnow()} {m}", flush=True),
@@ -266,16 +349,8 @@ def _judge(args: argparse.Namespace) -> int:
             model_id = args.model or manifest["conditions"]["models"].get("judge")
             if not model_id:
                 raise JudgeError("no judge model recorded; pass --model")
-            fallbacks = []
-            if args.product:  # only for runs recorded without a charter snapshot
-                fallbacks = sorted(
-                    (args.product / "charters").glob(f"{manifest['charter']['id']}.yaml")
-                )
             path = judge_and_report(
-                run_dir,
-                BedrockModel(model_id=model_id, boto_session=session),
-                model_id,
-                fallbacks,
+                run_dir, BedrockModel(model_id=model_id, boto_session=session), model_id
             )
             print(f"report: {path}")
         except (JudgeError, config.ValidationError, OSError) as e:
@@ -305,54 +380,46 @@ def _cloud(args: argparse.Namespace) -> int:
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     try:
         platform = client.load_platform(session, args.stack)
-        if args.cloud_command == "sync-products":
-            n = client.sync_products(session, platform, args.product_dirs)
-            print(f"uploaded {n} files to s3://{platform.bucket}/products/")
-        elif args.cloud_command == "run":
+        if args.cloud_command == "run":
             from customer_agent_lab import fixtures
-            from customer_agent_lab.runner import effective_product
+            from customer_agent_lab.runner import RunError, prepare
 
-            product = config.load_product(args.product_dir / "product.yaml")
-            charter_yaml = None
-            if args.charter_file:
-                charter = _check_charter_file(args.product_dir, args.charter_file)
-                charter_yaml = args.charter_file.read_text(encoding="utf-8")
-            else:
-                charter = config.load_charter(
-                    args.product_dir / "charters" / f"{args.charter}.yaml"
+            _print_merged(args.test_dir)
+            try:
+                prepared = prepare(args.test_dir)
+            except RunError as e:
+                raise ValueError(str(e)) from e
+            try:
+                product, charter = prepared.product, prepared.charter
+                # The agent's budget starts after the fixtures are ready.
+                timeout = args.timeout_minutes or (
+                    product["budget"]["max_minutes_per_run"]
+                    + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
+                    + 15
                 )
-            client.sync_products(session, platform, [args.product_dir])
-            # The agent's budget starts after the fixtures are ready.
-            timeout = args.timeout_minutes or (
-                effective_product(product, charter)["budget"]["max_minutes_per_run"]
-                + fixtures.setup_minutes(product, charter, args.product_dir)
-                + 15
-            )
-            run_dir = client.cloud_run(
-                session,
-                platform,
-                product["id"],
-                charter["id"],
-                args.model,
-                timeout,
-                args.runs_dir,
-                judge=not args.no_judge,
-                log=lambda m: print(m, file=sys.stderr),
-                cleanup=not args.no_cleanup,
-                janitor_target=client.janitor_target(product),
-                mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
-                approval=args.approve,
-                charter_yaml=charter_yaml,
-            )
+                run_dir = client.cloud_run(
+                    session,
+                    platform,
+                    prepared.bundle_dir,
+                    args.model,
+                    timeout,
+                    args.runs_dir,
+                    judge=not args.no_judge,
+                    log=lambda m: print(m, file=sys.stderr),
+                    cleanup=not args.no_cleanup,
+                    janitor_target=client.janitor_target(product),
+                    mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
+                    approval=args.approve,
+                )
+            finally:
+                prepared.close()
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
                 print(f"report:         {run_dir}/report.md")
         elif args.cloud_command in ("cleanup", "sweep"):
             event: dict = {"dry_run": args.dry_run}
-            if args.product:
-                event.update(
-                    client.janitor_target(config.load_product(args.product / "product.yaml"))
-                )
+            if args.lab_dir:
+                event.update(client.janitor_target(_target_settings(args.lab_dir)))
             if args.cloud_command == "sweep":
                 event.update(sweep=True, ttl_hours=args.ttl_hours)
             else:
@@ -382,16 +449,24 @@ def _cloud(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="customer-agent-lab")
     sub = parser.add_subparsers(dest="command", required=True)
-    p_validate = sub.add_parser("validate", help="validate product directories")
-    p_validate.add_argument("product_dirs", nargs="+", type=Path)
+    p_validate = sub.add_parser(
+        "validate", help="check lab.yaml files and every complete test under the directories"
+    )
+    p_validate.add_argument("dirs", nargs="+", type=Path)
 
-    p_run = sub.add_parser("run", help="run a charter locally and collect evidence")
-    p_run.add_argument("product_dir", type=Path)
-    _add_charter_args(p_run)
+    p_show = sub.add_parser(
+        "show", help="print the merged settings for a directory and where each key came from"
+    )
+    p_show.add_argument("dir", type=Path)
+
+    p_run = sub.add_parser("run", help="run a test locally and collect evidence")
+    p_run.add_argument(
+        "test_dir", type=Path, help="a directory whose lab.yaml settings are complete"
+    )
     p_run.add_argument(
         "--target-profile",
-        required=True,
-        help="AWS profile with customer-equivalent permissions in a dedicated test account",
+        help="AWS profile with customer-equivalent permissions in a dedicated test account "
+        "(default: run.target_profile in lab.yaml)",
     )
     p_run.add_argument(
         "--platform-profile",
@@ -399,9 +474,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_run.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
     p_run.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
-    p_run.add_argument("--repeat", type=int, help="override the charter's repeat count")
+    p_run.add_argument("--repeat", type=int, help="override the test's repeat count")
     p_run.add_argument("--max-turns", type=int, default=150)
-    p_run.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    p_run.add_argument("--runs-dir", type=Path, help="default: runs_dir in lab.yaml, else ./runs")
     p_run.add_argument("--headed", action="store_true", help="show the browser window")
     p_run.add_argument("--record-video", action="store_true", help="record browser video")
     p_run.add_argument("--no-approvals", action="store_true", help="deny all approval requests")
@@ -411,13 +486,13 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-cleanup", action="store_true", help="skip the Janitor after runs")
 
     p_fix = sub.add_parser(
-        "fixtures", help="create product fixtures without a run (e.g. to inspect by hand)"
+        "fixtures", help="create a test's fixtures without a run (e.g. to inspect by hand)"
     )
-    p_fix.add_argument("product_dir", type=Path)
-    p_fix.add_argument("--fixture", action="append", required=True, help="fixture name")
+    p_fix.add_argument("test_dir", type=Path)
+    p_fix.add_argument("--fixture", action="append", help="fixture name (default: all defined)")
     p_fix.add_argument("--target-profile", help="AWS profile for the test account")
     p_clean = sub.add_parser("cleanup", help="delete resources a run created (Janitor, local)")
-    p_clean.add_argument("product_dir", type=Path)
+    p_clean.add_argument("test_dir", type=Path, help="a directory whose lab.yaml gives target")
     which = p_clean.add_mutually_exclusive_group(required=True)
     which.add_argument("--run-id", help="clean up one run")
     which.add_argument("--sweep", action="store_true", help="TTL sweep of tagged resources")
@@ -431,11 +506,6 @@ def main(argv: list[str] | None = None) -> int:
     p_judge.add_argument("--model", help="judge model (default: the one recorded in the run)")
     p_judge.add_argument("--platform-profile", help="AWS profile used to call Amazon Bedrock")
     p_judge.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
-    p_judge.add_argument(
-        "--product",
-        type=Path,
-        help="product dir to find the charter in, for runs recorded without a charter snapshot",
-    )
 
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
@@ -443,14 +513,11 @@ def main(argv: list[str] | None = None) -> int:
     p_cloud = sub.add_parser("cloud", help="run on Amazon Bedrock AgentCore (deployed platform)")
     p_cloud.add_argument("--profile", help="AWS profile for the platform account")
     p_cloud.add_argument("--region", help="platform region")
-    p_cloud.add_argument("--stack", default="CustomerAgentLabPlatform", help="platform stack name")
-    p_cloud.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    p_cloud.add_argument("--stack", help=f"platform stack name (default: {DEFAULT_STACK})")
+    p_cloud.add_argument("--runs-dir", type=Path)
     cloud_sub = p_cloud.add_subparsers(dest="cloud_command", required=True)
-    p_sync = cloud_sub.add_parser("sync-products", help="upload product directories to S3")
-    p_sync.add_argument("product_dirs", nargs="+", type=Path)
-    p_crun = cloud_sub.add_parser("run", help="run a charter in the cloud and download results")
-    p_crun.add_argument("product_dir", type=Path)
-    _add_charter_args(p_crun)
+    p_crun = cloud_sub.add_parser("run", help="run a test in the cloud and download results")
+    p_crun.add_argument("test_dir", type=Path)
     p_crun.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
     p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
     p_crun.add_argument("--no-judge", action="store_true")
@@ -467,23 +534,33 @@ def main(argv: list[str] | None = None) -> int:
     p_sweep.add_argument("--ttl-hours", type=float, default=24)
     for p in (p_cclean, p_sweep):
         p.add_argument("--dry-run", action="store_true")
-        p.add_argument("--product", type=Path, help="product dir: clean its test account/region")
+        p.add_argument(
+            "--lab",
+            dest="lab_dir",
+            type=Path,
+            help="directory whose lab.yaml target gives the test account and region",
+        )
     p_tail = cloud_sub.add_parser("tail", help="follow a running cloud run's journal")
     p_tail.add_argument("run_id")
     p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
     p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
     p_fetch.add_argument("run_id")
 
-    p_new = sub.add_parser("new", help="write a commented starting point for a product or charter")
-    new_sub = p_new.add_subparsers(dest="new_command", required=True)
-    p_np = new_sub.add_parser("product", help="product.yaml and a charters/ folder")
-    p_np.add_argument("product_dir", type=Path)
-    p_np.add_argument("--id", help="product id (default: the directory name)")
-    p_np.add_argument("--name", help="product name (default: from the id)")
-    p_nc = new_sub.add_parser("charter", help="charters/<id>.yaml in a product directory")
-    p_nc.add_argument("product_dir", type=Path)
-    p_nc.add_argument("charter_id")
-    for p in (p_np, p_nc):
+    p_new = sub.add_parser(
+        "new",
+        help="write a commented lab.yaml: a test, its charter only (when parent lab.yaml "
+        "files give the rest), or --shared settings",
+    )
+    p_new.add_argument("dir", type=Path)
+    p_new.add_argument(
+        "--shared", action="store_true", help="settings for the tests below (no charter)"
+    )
+    p_mig = sub.add_parser(
+        "migrate", help="convert an old product directory (product.yaml, charters/) to lab.yaml"
+    )
+    p_mig.add_argument("product_dir", type=Path)
+    p_mig.add_argument("--dry-run", action="store_true", help="only list the files")
+    for p in (p_new, p_mig):
         p.add_argument(
             "--local-schema",
             action="store_true",
@@ -509,12 +586,18 @@ def main(argv: list[str] | None = None) -> int:
         "install-browser",
         help="install the Chromium build Playwright needs for local runs (once per machine)",
     )
-    p_schema = sub.add_parser("schema", help="print a JSON Schema (product, charter, ...)")
+    p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     args = parser.parse_args(argv)
+    if args.command in ("run", "fixtures", "cleanup", "judge", "cloud"):
+        try:
+            _apply_defaults(args)
+        except (config.ValidationError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
 
     if args.command == "validate":
-        problems = [msg for d in args.product_dirs for msg in _validate_product_dir(d)]
+        problems = _validate(args.dirs)
         for msg in problems:
             print(msg, file=sys.stderr)
         return 1 if problems else 0
@@ -532,6 +615,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cloud(args)
     if args.command == "new":
         return _new(args)
+    if args.command == "migrate":
+        return _migrate(args)
+    if args.command == "show":
+        return _show(args)
     if args.command == "test-account":
         text = test_account_template().read_text(encoding="utf-8")
         if args.output:

@@ -1,10 +1,8 @@
-"""Judge-only reference material (ADR 0009).
+"""Judge-only reference material (ADR 0009, ADR 0013).
 
-A product directory may hold files under ``references/`` (internal behavior notes,
-expected values) that only the Judge sees. The product's ``judge_references`` apply to
-every charter. A charter's ``references`` adds more for that charter. The runner
-snapshots them into ``inputs/references/`` of the run, like the rubric. The Judge reads
-only the snapshot, and the Customer Agent never sees them.
+A test's ``references`` name files (internal behavior notes, expected values) that only
+the Judge sees. The run's inputs bundle holds them under ``inputs/references/``, like the
+rubric. The Judge reads only that copy, and the Customer Agent never sees them.
 """
 
 from __future__ import annotations
@@ -32,26 +30,13 @@ class Reference:
     sha256: str
 
 
-# Folders for the Judge (rubrics, references) or the harness (faults, ADR 0011).
-JUDGE_ONLY_DIRS = ("rubrics", REFERENCES_DIR, "faults")
-
-
-def check_agent_inputs(product: dict[str, Any]) -> None:
-    """Guide files and the workspace go to the Customer Agent: never Judge-only folders."""
-    for src in product["guide"]:
-        parts = Path(src["value"]).parts
-        if src["type"] == "file" and parts and parts[0] in JUDGE_ONLY_DIRS:
-            raise ReferenceError(
-                f"guide file {src['value']} is in a folder the Customer Agent must not see"
-            )
-    if product.get("workspace") in JUDGE_ONLY_DIRS:
-        raise ReferenceError(
-            f"workspace {product['workspace']} is a folder the Customer Agent must not see"
-        )
+# Folders of a run's inputs bundle for the Judge (rubric, references) or the harness
+# (faults, ADR 0011).
+JUDGE_ONLY_DIRS = ("rubric.md", REFERENCES_DIR, "faults")
 
 
 def names(product: dict[str, Any], charter: dict[str, Any]) -> list[str]:
-    """Product-wide references first, then the charter's, without duplicates."""
+    """Reference paths (relative to the bundle), without duplicates."""
     out: list[str] = []
     for name in [*product.get("judge_references", []), *charter.get("references", [])]:
         if name not in out:
@@ -59,37 +44,26 @@ def names(product: dict[str, Any], charter: dict[str, Any]) -> list[str]:
     return out
 
 
-def resolve(product_dir: Path, product: dict[str, Any], charter: dict[str, Any]) -> list[Path]:
-    """The reference files for a charter. Raises ReferenceError if one is unusable."""
+def resolve(bundle_dir: Path, product: dict[str, Any], charter: dict[str, Any]) -> list[Path]:
+    """The reference files of a bundled test. Raises ReferenceError if one is unusable."""
     paths, total = [], 0
+    folder = (bundle_dir / REFERENCES_DIR).resolve()
     for name in names(product, charter):
-        if not NAME_RE.match(name):
-            raise ReferenceError(f"invalid reference name: {name}")
-        path = product_dir / REFERENCES_DIR / name
+        path = (bundle_dir / name).resolve()
+        if folder not in path.parents or not NAME_RE.match(path.name):
+            raise ReferenceError(f"invalid reference path: {name}")
         if not path.is_file():
-            raise ReferenceError(f"reference file {REFERENCES_DIR}/{name} not found")
+            raise ReferenceError(f"reference file {name} not found")
         data = path.read_bytes()
         try:
             data.decode("utf-8")
         except UnicodeDecodeError as e:
-            raise ReferenceError(f"reference {name} is not UTF-8 text") from e
+            raise ReferenceError(f"reference {path.name} is not UTF-8 text") from e
         total += len(data)
         paths.append(path)
     if total > MAX_TOTAL_BYTES:
         raise ReferenceError(f"references total {total} bytes; the limit is {MAX_TOTAL_BYTES}")
     return paths
-
-
-def snapshot(
-    product_dir: Path, product: dict[str, Any], charter: dict[str, Any], run_dir: Path
-) -> list[str]:
-    """Copy the charter's references into the run. Returns their names."""
-    paths = resolve(product_dir, product, charter)
-    if paths:
-        (run_dir / SNAPSHOT_DIR).mkdir(parents=True, exist_ok=True)
-    for path in paths:
-        (run_dir / SNAPSHOT_DIR / path.name).write_bytes(path.read_bytes())
-    return [p.name for p in paths]
 
 
 def load(run_dir: Path) -> list[Reference]:

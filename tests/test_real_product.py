@@ -308,34 +308,22 @@ def test_fixture_dependency_outside_the_charter_is_an_error(tmp_path):
         )
 
 
-def test_charter_budget_and_rubric_override(tmp_path):
-    from customer_agent_lab.runner import (
-        RunError,
-        RunOptions,
-        effective_product,
-        max_turns,
-        rubric_file,
-    )
+def test_turn_cap_comes_from_the_test_budget(tmp_path):
+    from customer_agent_lab import lab
+    from customer_agent_lab.runner import RunOptions, max_turns
 
-    product = {"budget": {"max_minutes_per_run": 60, "max_usd_per_run": 5}}
-    charter = {"purpose": "test", "budget": {"max_minutes_per_run": 300, "max_turns": 400}}
-    eff = effective_product(product, charter)
-    assert eff["budget"] == {"max_minutes_per_run": 300, "max_usd_per_run": 5}
-    assert product["budget"]["max_minutes_per_run"] == 60
-    assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), charter) == 400
-    assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), {}) == 150
-    opts = RunOptions(product_dir=tmp_path, charter_id="x")
-    fallback = {"budget": {"max_turns_per_run": 250}}
-    assert max_turns(opts, {}, fallback) == 250
-    assert max_turns(opts, charter, fallback) == 400
-
-    (tmp_path / "rubrics").mkdir()
-    (tmp_path / "rubrics" / "test.md").write_text("product")
-    assert rubric_file(tmp_path, {"purpose": "test"}).read_text() == "product"
-    (tmp_path / "rubrics" / "plan.md").write_text("charter")
-    assert rubric_file(tmp_path, {"purpose": "test", "rubric": "plan"}).read_text() == "charter"
-    with pytest.raises(RunError, match="not found"):
-        rubric_file(tmp_path, {"purpose": "test", "rubric": "missing"})
+    settings = {
+        "name": "t",
+        "product": "P",
+        "budget": {"max_minutes_per_run": 60, "max_usd_per_run": 5, "max_turns": 400},
+        "tags": {"product": "p"},
+        "charter": {"persona": "p", "goal": "g", "exit_criteria": ["x"]},
+    }
+    product, charter = lab.product_view(settings), lab.charter_view(settings)
+    opts = RunOptions(test_dir=tmp_path)
+    assert max_turns(opts, charter, product) == 400
+    del settings["budget"]["max_turns"]
+    assert max_turns(opts, lab.charter_view(settings), lab.product_view(settings)) == 150
 
 
 def test_review_my_notes_returns_own_notes(tmp_path):
@@ -505,23 +493,22 @@ def test_standing_approval_records_the_statement():
     assert ok and "g7e up to 3 instances" in detail
 
 
+def _example_settings():
+    from customer_agent_lab import lab
+
+    example = Path(__file__).resolve().parents[1] / "products" / "example"
+    return lab.test_settings(lab.load(example / "first-time-setup"))
+
+
 def test_budget_accepts_a_turn_cap():
     from customer_agent_lab import config
 
-    product = {
-        "id": "p",
-        "name": "P",
-        "guide": [{"type": "url", "value": "https://docs.aws.amazon.com/x"}],
-        "target": {"regions": ["us-west-2"]},
-        "allowed_domains": ["docs.aws.amazon.com"],
-        "budget": {"max_usd_per_run": 1, "max_minutes_per_run": 10, "max_turns_per_run": 400},
-        "tags": {"product": "p"},
-        "model": {"customer_agent": "m", "judge": "m"},
-    }
-    config.validate("product", product)
-    product["budget"]["max_turns_per_run"] = 0
+    settings = _example_settings()
+    settings["budget"]["max_turns"] = 400
+    config.validate("lab", settings)
+    settings["budget"]["max_turns"] = 0
     with pytest.raises(config.ValidationError):
-        config.validate("product", product)
+        config.validate("lab", settings)
 
 
 def test_install_script_for_product_defined_tools():
@@ -556,13 +543,12 @@ def test_install_script_for_product_defined_tools():
 
 
 def test_schema_accepts_product_defined_tools():
-    example = Path(__file__).resolve().parents[1] / "products" / "example"
-    product = config.load_product(example / "product.yaml")
+    product = _example_settings()
     product["target"]["cli_tools"] = [
         "kubectl",
         {"name": "examplectl", "url": "https://x.example.com/e", "sha256": "c" * 64},
     ]
-    config.validate("product", product)
+    config.validate("lab", product)
     for bad in (
         {"name": "aws", "url": "https://x.example.com/e", "sha256": "c" * 64},
         {"name": "e", "url": "http://x.example.com/e", "sha256": "c" * 64},
@@ -576,4 +562,4 @@ def test_schema_accepts_product_defined_tools():
     ):
         product["target"]["cli_tools"] = [bad]
         with pytest.raises(config.ValidationError):
-            config.validate("product", product)
+            config.validate("lab", product)

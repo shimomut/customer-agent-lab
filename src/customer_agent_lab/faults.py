@@ -1,10 +1,10 @@
 """Fault injection by the harness (ADR 0011).
 
-A product defines named faults (a script under ``faults/`` plus a description only the
-Judge sees). A charter triggers them after a number of minutes, or lets the Customer
-Agent trigger them by name. The harness runs the script with the test account's customer
-credentials and records each injection as ``fault`` evidence. The agent never sees the
-script, its description, or its output.
+A test defines named faults (a script plus a description only the Judge sees) and when
+they happen: after a number of minutes, or when the Customer Agent triggers one by name.
+In the run's inputs bundle the scripts are under ``faults/`` (ADR 0013). The harness
+runs the script with the test account's customer credentials and records each injection
+as ``fault`` evidence. The agent never sees the script, its description, or its output.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def charter_faults(charter: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def check(product_dir: Path, product: dict[str, Any], charter: dict[str, Any]) -> None:
-    """The faults a charter uses must be defined, with a script inside faults/."""
+    """The faults a test uses must be defined, with a script inside the bundle's faults/."""
     defined = product.get("faults", {})
     seen = set()
     for use in charter_faults(charter):
@@ -46,7 +46,7 @@ def check(product_dir: Path, product: dict[str, Any], charter: dict[str, Any]) -
             raise FaultError(f"fault {name} is listed twice")
         seen.add(name)
         if name not in defined:
-            raise FaultError(f"fault not defined by the product: {name}")
+            raise FaultError(f"fault not defined: {name}")
         script_path(product_dir, defined[name])
 
 

@@ -1,6 +1,6 @@
 # 0007: Running real products in a separate test account
 
-- Status: accepted
+- Status: accepted; where fixtures, the rubric, and the working method are defined is superseded by [ADR 0013](0013-cascading-lab-yaml.md) (explicit paths in `lab.yaml`; defined fixtures are used)
 - Date: 2026-12-14
 
 ## Context

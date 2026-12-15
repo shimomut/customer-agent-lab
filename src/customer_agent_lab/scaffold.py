@@ -1,8 +1,10 @@
-"""Scaffolding: commented starting points for a product directory and a charter (#3).
+"""Scaffolding: a commented ``lab.yaml`` to start from (#3, ADR 0013).
 
-The generated files pass ``validate`` as they are. Placeholders in angle brackets mark
-what to fill in. Each file starts with a ``yaml-language-server`` line, so editors offer
-completion and the field descriptions from the schema.
+``new <dir>`` writes a complete test, or only the ``charter`` part when a parent
+``lab.yaml`` already gives the rest. ``new <dir> --shared`` writes settings to share with
+the tests below (everything except the charter). The generated files pass ``validate``
+as they are. Placeholders in angle brackets mark what to fill in. Each file starts with a
+``yaml-language-server`` line, so editors offer completion and the field descriptions.
 """
 
 from __future__ import annotations
@@ -10,9 +12,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from customer_agent_lab import lab
+
 REPO_URL = "https://github.com/shimomut/customer-agent-lab"
 SCHEMA_BASE_URL = "https://raw.githubusercontent.com/shimomut/customer-agent-lab/main/schemas"
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
 class ScaffoldError(ValueError):
@@ -28,18 +31,23 @@ def schema_ref(kind: str, local: bool) -> str:
     return f"{SCHEMA_BASE_URL}/{kind}.schema.json"
 
 
-PRODUCT_TEMPLATE = """\
+HEADER = """\
 # yaml-language-server: $schema={schema}
-# Product definition for customer-agent-lab. Fill in the <placeholders>, then run:
+# customer-agent-lab settings (ADR 0013). lab.yaml files in parent directories are merged
+# first; this file wins. Fill in the <placeholders>, then run:
 #   customer-agent-lab validate {dir_hint}
 # Field descriptions: the schema above (editors show them), and the user guide:
 #   {repo}/blob/main/docs/user-guide.md
-# Keep account IDs and other non-public values out of public repositories.
-id: {id}
-name: {name}
+# Keep account IDs and other non-public values out of public repositories: put them in
+# a lab.yaml outside the repository, in a parent directory.
+"""
+
+SHARED = """
+# The system under test, as the agents and the report name it.
+product: {product}
 
 # The public user guide a customer would read. It is the agent's only source of product
-# knowledge. Use type: file for a page in this directory (local runs).
+# knowledge. Use type: file for a local page (path relative to this file).
 guide:
   - type: url
     value: https://docs.aws.amazon.com/<path-to-the-getting-started-page>
@@ -64,56 +72,55 @@ allowed_domains:
 budget:
   max_usd_per_run: 5        # told to the agent; your test account's Budget is the hard limit
   max_minutes_per_run: 30   # enforced
+  # max_turns: 150
 
 tags:
-  product: {id}
+  product: {product_tag}
 
 # Bedrock model or inference profile IDs (`--model` overrides them for one run).
 model:
   customer_agent: <bedrock-model-or-inference-profile-id>
   judge: <bedrock-model-or-inference-profile-id>
 
-# Optional; each one is shown in {repo}/tree/main/products/example:
-# evidence.mask_account_ids, workspace, judge_references, fixtures, faults.
+# Defaults for the CLI (command-line options win). Names only, never credentials.
+# run:
+#   target_profile: <test-account-profile>
+#   platform_profile: <bedrock-profile>
+#   bedrock_region: us-west-2
+# cloud:
+#   profile: <platform-profile>
+#   region: us-west-2
 """
 
-CHARTER_TEMPLATE = """\
-# yaml-language-server: $schema={schema}
-# A charter is an exploratory test instruction, not a script: describe the customer and
-# what they want, and let the agent find its way with the guide. Run it with:
-#   customer-agent-lab run <product_dir> --charter {id} ...
-id: {id}
-purpose: test
+CHARTER = """
+# The exploratory instruction (not a script): describe the customer and what they want,
+# and let the agent find its way with the guide.
+charter:
+  purpose: test
+  # Who the customer is and what they already know.
+  persona: <A role and experience level, e.g. a backend developer new to this service>
+  # What they want to achieve, in their own terms. Achieving it is the pass criterion.
+  goal: <An outcome, e.g. serve predictions from my model behind an HTTPS endpoint>
+  # Promises the product makes; the Judge reports whether each one was experienced.
+  value_to_verify:
+    - <e.g. Setup takes minutes, not hours>
+  # Optional areas to pay attention to.
+  focus:
+    - <e.g. Whether error messages help find the cause>
+  constraints:
+    # What the customer must not do in your test account. Do not forbid ways a real
+    # customer could reach a state (fixtures are shortcuts, not boundaries).
+    forbidden_actions:
+      - Modifying resources not created in this run
+    # High-impact actions the agent must ask about first.
+    require_approval: []
+  exit_criteria:
+    - Goal achieved
+    - Failed at the same point three times in a row
+    - Budget or time limit reached
 
-# Who the customer is and what they already know.
-persona: <A role and experience level, e.g. a backend developer new to this service>
-
-# What they want to achieve, in their own terms. Achieving it is the pass criterion.
-goal: <An outcome, e.g. serve predictions from my model behind an HTTPS endpoint>
-
-# Promises the product makes; the Judge reports whether each one was experienced.
-value_to_verify:
-  - <e.g. Setup takes minutes, not hours>
-
-# Optional areas to pay attention to.
-focus:
-  - <e.g. Whether error messages help find the cause>
-
-constraints:
-  # What the customer must not do in your test account. Do not forbid ways a real
-  # customer could reach a state (fixtures are shortcuts, not boundaries).
-  forbidden_actions:
-    - Modifying resources not created in this run
-  # High-impact actions the agent must ask about first.
-  require_approval: []
-
-exit_criteria:
-  - Goal achieved
-  - Failed at the same point three times in a row
-  - Budget or time limit reached
-
-# Optional: fixtures: [...], faults: [...], rubric: <name>, references: [...],
-# budget: {{max_minutes_per_run: ..., max_turns: ...}}, repeat: 1.
+# Optional, each shown in {repo}/tree/main/products/example:
+# rubric, references (Judge only), working_method, workspace, fixtures, faults, repeat.
 """
 
 
@@ -125,32 +132,31 @@ def _write_new(path: Path, text: str) -> Path:
     return path
 
 
-def new_product(
-    product_dir: Path, product_id: str | None = None, name: str | None = None, local: bool = False
-) -> list[Path]:
-    """Write product.yaml and an empty charters/ folder. Returns the files written."""
-    product_id = product_id or product_dir.resolve().name
-    if not SLUG_RE.match(product_id):
-        raise ScaffoldError(
-            f"product id '{product_id}' must be lowercase letters, digits, and hyphens (pass --id)"
-        )
-    text = PRODUCT_TEMPLATE.format(
-        schema=schema_ref("product", local),
-        repo=REPO_URL,
-        id=product_id,
-        name=name or product_id.replace("-", " ").title(),
-        dir_hint=product_dir,
-    )
-    written = [_write_new(product_dir / "product.yaml", text)]
-    (product_dir / "charters").mkdir(exist_ok=True)
-    return written
+def inherited(directory: Path) -> bool:
+    """True if parent lab.yaml files already give everything but the charter."""
+    parent = directory.resolve().parent
+    if not parent.is_dir():
+        return False
+    found = lab.load(parent)
+    return [k for k in found.missing() if not k.startswith("charter")] == []
 
 
-def new_charter(product_dir: Path, charter_id: str, local: bool = False) -> Path:
-    """Write charters/<id>.yaml in an existing product directory."""
-    if not SLUG_RE.match(charter_id):
-        raise ScaffoldError(f"charter id '{charter_id}' must be lowercase letters, digits, hyphens")
-    if not (product_dir / "product.yaml").is_file():
-        raise ScaffoldError(f"{product_dir} has no product.yaml (run `new product` first)")
-    text = CHARTER_TEMPLATE.format(schema=schema_ref("charter", local), id=charter_id)
-    return _write_new(product_dir / "charters" / f"{charter_id}.yaml", text)
+def new_lab(directory: Path, shared: bool = False, local: bool = False) -> tuple[Path, str]:
+    """Write ``directory/lab.yaml``. Returns the path and what was written: "test",
+    "charter" (the rest comes from parent files), or "shared"."""
+    product = directory.resolve().name
+    fmt = {
+        "schema": schema_ref("lab", local),
+        "repo": REPO_URL,
+        "dir_hint": directory,
+        "product": product.replace("-", " ").title(),
+        "product_tag": re.sub(r"[^a-z0-9]+", "-", product.lower()).strip("-") or "product",
+    }
+    if shared:
+        kind, body = "shared", SHARED
+    elif inherited(directory):
+        kind, body = "charter", CHARTER
+    else:
+        kind, body = "test", SHARED + CHARTER
+    text = (HEADER + body).format(**fmt)
+    return _write_new(directory / lab.FILE_NAME, text), kind

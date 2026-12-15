@@ -26,6 +26,7 @@ these cases. Settings that cascade like `CLAUDE.md` do.
 ```yaml
 root: true                 # optional: stop looking further up
 name: share-with-teammate  # test name in reports (default: the directory name)
+product: Amazon S3         # name of the system under test, shown to the agents
 guide: [...]
 allowed_domains: [...]
 target: {...}              # regions, account_role_arn, cli_tools, ...
@@ -56,13 +57,16 @@ runs_dir: runs
 
 ### Cascade
 - For a test directory, the CLI reads `lab.yaml` there and in each parent directory. It
-  stops at a file with `root: true`, at the home directory, or at the filesystem root.
+  stops at a file with `root: true`, at the home directory (included), at a directory
+  listed in `CAL_LAB_CEILING_DIRECTORIES` (like Git's ceiling directories; tests use it),
+  or at the filesystem root.
   Files are merged from the top down, so the child wins.
   - Mappings merge key by key.
   - Scalars and lists are replaced by the child's value.
   - `null` removes an inherited key, for example `fixtures: {base-cluster: null}`.
 - Any directory whose merged settings are complete (`charter` with persona, goal, and
-  exit criteria, plus guide, target, budget, tags, and model) is a test. It runs with
+  exit criteria, plus product, guide, target, allowed_domains, budget, tags, and model)
+  is a test. `charter.purpose` defaults to `test`. It runs with
   `customer-agent-lab run <dir>` or `cloud run <dir>`. The `--charter` option goes away.
 - The CLI prints the files it merged. `customer-agent-lab show <dir>` prints the merged
   settings and where each top-level key came from.
@@ -83,18 +87,29 @@ runs_dir: runs
 - The trigger of a fault (`after_minutes`, `agent_can_trigger`) moves into its
   definition.
 
+### CLI defaults
+`run:` (target_profile, platform_profile, bedrock_region, model), `cloud:` (profile,
+region, stack, model), and `runs_dir` give defaults for options. Command-line options win.
+Commands that take a directory read the settings for it; the others read those for the
+current directory. These keys are not part of a test and are not copied into the bundle.
+
 ### Purpose selects the rubric and the output format
 - `charter.purpose` selects the built-in rubric (unless `rubric` is set) and the report
   format. Only the `test` format exists now. Other purposes (#22) add a rubric and,
   where needed, a format, without changing the structure.
 
 ### Recording and isolation
-- Each run saves, in `inputs/`:
-  - the merged settings (`lab.yaml`),
-  - the source files with their sha256 (`sources.json`),
-  - a copy of every referenced file.
+- Each run saves, in `inputs/`, a self-contained bundle:
+  - the merged settings (`lab.yaml`, with `root: true` and paths relative to `inputs/`),
+  - the lab.yaml files merged and where each copied file came from, with sha256
+    (`sources.json`; paths relative to the top of the cascade, so no home paths),
+  - a copy of every referenced file, in fixed places: `guide/`, `method.md`,
+    `workspace/<name>/` for the agent; `rubric.md`, `references/`, `faults/` for the
+    Judge and the harness; `fixtures/` for parameter files.
 
-  Re-judging uses only the run directory.
+  The run, the Judge, and cloud runs read only the bundle. Re-judging uses only the run
+  directory. The manifest records the test name, the product tag, and the sha256 of
+  `inputs/lab.yaml`.
 - What the Customer Agent and the Judge see is still decided by key (D3, ADR 0009,
   ADR 0011):
   - The Customer Agent gets `charter` (without rubric or references), the guide,

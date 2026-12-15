@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from customer_agent_lab import config
+from customer_agent_lab import config, lab
 from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt, build_task
 from customer_agent_lab.evidence import EvidenceStore
 from customer_agent_lab.runner import RunError, _outcome, resolve_models
@@ -12,13 +12,18 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "products" / "example"
 
 
 @pytest.fixture
-def product():
-    return config.load_product(EXAMPLE / "product.yaml")
+def settings():
+    return lab.test_settings(lab.load(EXAMPLE / "first-time-setup"))
 
 
 @pytest.fixture
-def charter():
-    return config.load_charter(EXAMPLE / "charters" / "first-time-setup.yaml")
+def product(settings):
+    return lab.product_view(settings)
+
+
+@pytest.fixture
+def charter(settings):
+    return lab.charter_view(settings)
 
 
 def test_system_prompt_contains_charter_and_rules(product, charter):
@@ -69,8 +74,7 @@ def test_journal_tools_record_notes_and_approvals(tmp_path):
 def test_manifest_schema_accepts_minimal_manifest():
     manifest = {
         "run_id": "20261209T000000Z-abcdef",
-        "product": {"id": "example", "sha256": "0" * 64},
-        "charter": {"id": "first-time-setup", "sha256": "0" * 64},
+        "test": {"name": "first-time-setup", "product": "example", "sha256": "0" * 64},
         "guide": [],
         "conditions": {
             "models": {"customer_agent": "m"},

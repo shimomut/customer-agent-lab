@@ -1,6 +1,6 @@
 ---
 name: customer-agent-lab
-description: Write, run, and review customer-agent-lab tests, where an AI agent uses a product as a customer and an independent Judge reports findings. Use when the user wants to test a product or feature from the customer's point of view, write a product file or charter, run a charter locally or on AgentCore, follow a cloud run, or summarize a report.md.
+description: Write, run, and review customer-agent-lab tests, where an AI agent uses a product as a customer and an independent Judge reports findings. Use when the user wants to test a product or feature from the customer's point of view, write lab.yaml settings or a charter, run a test locally or on AgentCore, follow a cloud run, or summarize a report.md.
 ---
 
 # Writing and running customer-agent-lab tests
@@ -12,15 +12,19 @@ part in the test yourself.
 
 The user guide covers each topic in depth:
 https://github.com/shimomut/customer-agent-lab/blob/main/docs/user-guide.md
-Run `customer-agent-lab schema product` or `customer-agent-lab schema charter` for the
-description of every field.
+Run `customer-agent-lab schema lab` for the description of every field.
+
+All settings are in files named `lab.yaml`. For a test directory, the CLI merges the
+`lab.yaml` files from its parent directories down to it, and the child wins (mappings merge
+by key, lists are replaced, `null` removes). `customer-agent-lab show <dir>` prints the
+merged result and which file set each key. Paths are relative to the file that sets them.
 
 ## The rule that matters most
 
 The Customer Agent must stay a customer. **Never put product insider knowledge into
 anything the Customer Agent sees.** That covers the guide sources, the charter's persona,
-goal, focus, rough flow, and constraints, `agent_method.md`, the workspace, and fixture
-descriptions. Insider knowledge includes internal behavior, known bugs, workarounds,
+goal, focus, rough flow, and constraints, the `working_method` file, the workspace, and
+fixture descriptions. Insider knowledge includes internal behavior, known bugs, workarounds,
 expected values, internal tools, and non-public URLs. Giving it to the agent hides the
 documentation gaps the test exists to find.
 
@@ -29,11 +33,10 @@ it:
 
 | Knowledge | Where it goes |
 |---|---|
-| How to build a test rig or precondition | `fixtures` in product.yaml (a CloudFormation stack) |
-| A condition a customer would not cause, such as a node failure | `faults` (a script under `faults/`) |
-| What counts as a bug, and how severe | `rubrics/<purpose>.md` |
-| Expected results of a test plan | a charter rubric, `rubric: <name>` |
-| Product facts, behavior notes, expected values | `references/` with `judge_references` or the charter's `references` |
+| How to build a test rig or precondition | `fixtures` (a CloudFormation stack) |
+| A condition a customer would not cause, such as a node failure | `faults` (a script) |
+| What counts as a bug, how severe, expected results of a test plan | a `rubric` file |
+| Product facts, behavior notes, expected values | `references` files |
 
 If you are unsure, ask the user, or leave it out.
 
@@ -46,17 +49,21 @@ If you are unsure, ask the user, or leave it out.
   console.
 - Do not summarize or rewrite the guide for the agent. Use the pages as they are.
 
-## 2. Write the product file and a charter
+## 2. Write the settings and a charter
+
+Ask the user how they organize tests. One directory per test works, and so do shared
+settings in a parent directory with one subdirectory per test.
 
 ```bash
-customer-agent-lab new product <dir>               # commented product.yaml + charters/
-customer-agent-lab new charter <dir> <charter-id>
+customer-agent-lab new <dir> --shared        # settings shared by the tests below <dir>
+customer-agent-lab new <dir>/<test-name>     # a test; only the charter if parents give the rest
 customer-agent-lab validate <dir>
 ```
 
-- Product: guide, region, `account_role_arn` (a customer-equivalent role in a **dedicated
+- Shared settings: `product`, guide, region, `account_role_arn` (a customer-equivalent role in a **dedicated
   test account**), budget, tags, and model IDs. Leave account IDs and role ARNs for the
-  user to fill in. Do not invent them.
+  user to fill in. Do not invent them. Non-public values belong in a `lab.yaml` outside
+  any public repository, for example in the user's campaign directory above the tests.
 - Charter: an exploratory instruction, **not a script**.
   - `persona`: who the customer is and what they already know.
   - `goal`: an outcome in the customer's terms.
@@ -77,15 +84,16 @@ Confirm with the user before every run. A run creates real resources and costs m
 - Locally, with the user's test-account profile and a Bedrock model:
 
   ```bash
-  customer-agent-lab run <dir> --charter <id> --target-profile <test-account-profile> \
+  customer-agent-lab run <test-dir> --target-profile <test-account-profile> \
     --platform-profile <bedrock-profile> --bedrock-region <region> --model <model-id>
   ```
 
+  The same values can be defaults in `lab.yaml` (`run: {target_profile: ...}`).
+
   The CLI asks the user to confirm the target account. Do not pass `--yes` for the user.
-- On the deployed platform: `customer-agent-lab cloud run <dir> --charter <id> --model <model-id>`.
+- On the deployed platform: `customer-agent-lab cloud run <test-dir> --model <model-id>`.
   Follow it with `customer-agent-lab cloud tail <run_id>`. Fetch partial evidence with
   `cloud fetch <run_id>`.
-- `--charter-file <path>` runs a charter that is not in `charters/`.
 - High-impact actions listed in `require_approval` need the user's decision: in the
   terminal locally, or `--approve "<statement>"` for cloud runs. Ask the user. Never
   approve on their behalf.
@@ -103,7 +111,8 @@ details, an exploration log, and an appendix with the evidence and the cleanup r
   improve the charter or the working method, not the product verdict.
 - A single run gives at most medium confidence. Suggest a re-run (`--repeat N`) when a
   finding needs confirmation, or after the user changes the charter.
-- Re-judge after changing a rubric or references: `customer-agent-lab judge runs/<run_id>`.
+- Re-judge a run with `customer-agent-lab judge runs/<run_id>`. It uses the inputs the run
+  recorded in `runs/<run_id>/inputs/`.
 - Check the *Cleanup* section. Leftovers need the user to check the test account.
 - Evidence may contain names the user considers private. Remind them to review it before
   sharing.

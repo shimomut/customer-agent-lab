@@ -1,10 +1,10 @@
 # User guide for test authors
 
-This guide covers how to write good tests with customer-agent-lab: a product file, charters,
-and the optional files around them, and how to read the results. The
+This guide covers how to write good tests with customer-agent-lab: `lab.yaml` settings,
+the charter, and the optional files around them, and how to read the results. The
 [README](../README.md) covers installing and running. The ADRs in [decisions/](decisions/)
-record *why* things work this way. The schemas in [`schemas/`](../schemas/) describe every
-field. With the `# yaml-language-server: $schema=...` line at the top of a file, editors
+record *why* things work this way. The schema [`schemas/lab.schema.json`](../schemas/lab.schema.json)
+describes every field. With the `# yaml-language-server: $schema=...` line at the top of a file, editors
 show those descriptions as you type.
 
 Working with a coding agent? `customer-agent-lab skill --install .claude/skills` installs a
@@ -12,53 +12,101 @@ skill that follows this guide.
 
 ## How a run works
 
-1. You give a **product directory** (what the product is and where its guide lives) and a
-   **charter** (who the customer is and what they want).
-2. The harness creates any **fixtures** the charter needs, then starts the **Customer
+1. You give a **test directory**. Its `lab.yaml` settings, merged with those of its
+   parent directories, say what the product is, where its guide lives, and the
+   **charter**: who the customer is and what they want.
+2. The harness copies the merged settings and every file they name into the run
+   (`runs/<run_id>/inputs/`). It creates any **fixtures** the test defines, then starts the **Customer
    Agent**. The agent reads the guide and uses the product through the AWS CLI and the
    browser, with a customer's permissions in a test account. It records notes and evidence.
 3. The **Judge** reads only the charter, the guide, the evidence, and the rubric. It never
    sees the agent's reasoning. It writes `report.json` and `report.md`.
 4. The **Janitor** deletes what the run created.
 
-Everything for one run is in `runs/<run_id>/`.
+Everything for one run is in `runs/<run_id>/`, including its inputs, so a run can be
+re-judged from its own directory.
 
-## Product directory
+## Settings: lab.yaml
 
-Start from a commented template:
+All settings live in files named `lab.yaml`, at any directory level (ADR 0013). For a
+test directory, the CLI reads the `lab.yaml` there and in each parent directory, and
+merges them from the top down. The child wins:
+
+- mappings (such as `target` or `budget`) merge key by key;
+- scalars and lists (such as `guide` or `references`) are replaced;
+- `null` removes an inherited key, for example `fixtures: {base-cluster: null}`.
+
+The search stops at a file with `root: true`, at your home directory (included), or at
+the filesystem root. A directory whose merged settings are complete is a **test**: it has
+`product`, `guide`, `target`, `allowed_domains`, `budget`, `tags`, `model`, and a
+`charter` with `persona`, `goal`, and `exit_criteria`.
+
+How you arrange the directories is up to you. One directory per test with everything in
+it works. So does a tree:
+
+```
+my-campaign/
+├── lab.yaml               # run: profiles, model; private values such as account_role_arn
+└── my-product/
+    ├── lab.yaml           # product, guide, target, budget, tags, shared fixtures
+    ├── first-run/
+    │   └── lab.yaml       # charter
+    └── share-a-file/
+        ├── lab.yaml       # charter, rubric: judge/rubric.md, references: [...]
+        └── judge/
+            └── rubric.md  # Judge only
+```
+
+Start from a commented template, check, and see what a directory gets:
 
 ```bash
-customer-agent-lab new product my-product          # product.yaml and charters/
-customer-agent-lab new charter my-product first-run
-customer-agent-lab validate my-product
-customer-agent-lab schema product                  # print a schema
+customer-agent-lab new my-product --shared     # settings for the tests below
+customer-agent-lab new my-product/first-run    # a test (only the charter, if parents give the rest)
+customer-agent-lab validate my-campaign        # every lab.yaml, and every complete test
+customer-agent-lab show my-product/first-run   # merged settings, and which file set each key
+customer-agent-lab schema lab                  # print the schema
 ```
 
+[`products/example/`](../products/example/) shows every option, with the optional ones
+commented out. Old product directories (`product.yaml` and `charters/`) convert with
+`customer-agent-lab migrate <dir>`.
+
+**Paths** (guide files, `working_method`, `workspace`, `rubric`, `references`, fixture
+`parameters_file`, fault `script`) are relative to the `lab.yaml` that sets them. Nothing
+is found by file name convention.
+
+Keep settings for non-public work **outside this repository**. A `lab.yaml` in a parent
+directory of your own (for example your campaign directory) can hold the account role,
+stage, and profiles, while the tests stay shareable. Settings are configuration data, so
+adding a test needs no redeployment.
+
+### CLI defaults: run, cloud, runs_dir
+
+Options you would otherwise type every time can go into `lab.yaml`. Command-line options
+win. Names and IDs only, never credentials:
+
+```yaml
+run:                      # run, fixtures, cleanup, judge
+  target_profile: <test-account-profile>
+  platform_profile: <bedrock-profile>
+  bedrock_region: us-west-2
+  model: <model-id>       # overrides model for all agents
+cloud:                    # cloud ...
+  profile: <platform-profile>
+  region: us-west-2
+  stack: CustomerAgentLabPlatform
+  model: <model-id>
+runs_dir: runs            # relative to this file; default ./runs in the current directory
 ```
-my-product/
-├── product.yaml          # required
-├── charters/
-│   └── <id>.yaml         # one file per charter; the id must match the file name
-├── rubrics/              # optional, Judge only
-│   ├── test.md           # replaces the built-in rubric for purpose "test"
-│   └── <name>.md         # selected by a charter's `rubric: <name>`
-├── references/           # optional, Judge only: product facts (ADR 0009)
-├── faults/               # optional, harness only: fault scripts (ADR 0011)
-├── agent_method.md       # optional, working method for the Customer Agent
-├── fixtures/             # optional, parameter files for fixtures (any path works)
-└── <workspace>/          # optional, files copied into the agent's working directory
-```
 
-[`products/example/`](../products/example/) shows every file and option, with the
-optional ones commented out.
+Commands that take a directory read these from its settings. The others (`judge`,
+`report`, `cloud tail`, `cloud fetch`) read them from the current directory.
 
-Keep product directories for non-public work **outside this repository**, and pass their
-path to the CLI. Products are configuration data, so adding one needs no redeployment.
-
-### product.yaml
+### What the product is
 
 The essentials:
 
+- `product`: the name of the system under test, as the agents and the report name it.
 - `guide`: the public pages a customer would read. The guide is the agent's only
   sanctioned source of product knowledge. Every page loaded is saved as evidence, so the
   Judge can tell "the guide says X" from "the agent guessed X".
@@ -67,11 +115,13 @@ The essentials:
   and recorded.
 - `target`: region, an optional `account_role_arn` (a customer-equivalent role in a
   dedicated test account), and what the customer has installed (`cli_tools`).
-- `budget`: `max_minutes_per_run` is enforced. `max_usd_per_run` is only told to the
-  agent, so the test account's cost Budget is the real limit.
+- `budget`: `max_minutes_per_run` is enforced, and so is `max_turns` (default 150).
+  `max_usd_per_run` is only told to the agent, so the test account's cost Budget is the
+  real limit.
 - `tags`: `product` is required. The harness adds `run_id` and tells the agent to tag
   everything it creates. The Janitor finds resources by these tags.
 - `model`: Bedrock model or inference profile IDs. `--model` overrides them for one run.
+- `name` (optional): the test name in reports. Default: the test directory's name.
 
 Other options:
 
@@ -100,6 +150,8 @@ Other options:
   This is never enabled on the local backend, which is your machine.
 - `workspace`: a directory whose files are copied into the agent's working directory, for
   the persona's own tools (for example a load generator).
+- `working_method`: a Markdown file with how the persona works, added to the agent's
+  instructions (see below).
 - `evidence.mask_account_ids` (default `true`): replaces account IDs with `<account-id>`
   in evidence, screenshots, and what the model sees. Turn it off only for internal
   testing, where the feature team needs real ARNs to investigate. Credentials are always
@@ -112,25 +164,25 @@ what they want, then let the agent find its way with the guide. Detailed steps w
 the agent from showing where the guide falls short.
 
 ```yaml
-id: first-time-setup
-purpose: test
-persona: >
-  A backend engineer who has used AWS for a year but never this service.
-goal: >
-  Store a file in the service and give a teammate read access to it.
-value_to_verify:
-  - Setup takes minutes, not hours.
-focus:
-  - Whether the permission steps in the guide are complete.
-constraints:
-  forbidden_actions:
-    - Make any data public.
-  require_approval:
-    - Create anything that costs more than a few dollars an hour.
-exit_criteria:
-  - The teammate can read the file.
-  - You are stuck and the guide does not help.
-  - The time budget is used up.
+charter:
+  purpose: test
+  persona: >
+    A backend engineer who has used AWS for a year but never this service.
+  goal: >
+    Store a file in the service and give a teammate read access to it.
+  value_to_verify:
+    - Setup takes minutes, not hours.
+  focus:
+    - Whether the permission steps in the guide are complete.
+  constraints:
+    forbidden_actions:
+      - Make any data public.
+    require_approval:
+      - Create anything that costs more than a few dollars an hour.
+  exit_criteria:
+    - The teammate can read the file.
+    - You are stuck and the guide does not help.
+    - The time budget is used up.
 ```
 
 Guidelines:
@@ -148,13 +200,13 @@ Guidelines:
   and records the statement.
 - **Exit criteria**: include success, being stuck, and limits, so the agent knows when to
   stop.
-- `rough_flow` is optional and only a hint. `repeat` runs the charter several times.
-  Recurring findings are more trustworthy.
+- `rough_flow` is optional and only a hint. `repeat` (next to `charter`, not inside it)
+  runs the test several times. Recurring findings are more trustworthy.
+- `purpose` (default `test`) selects the built-in Judge rubric and the report format.
+  Only `test` has a built-in rubric so far. Other purposes need a `rubric` file.
 
-A one-off or generated charter does not have to live in `charters/`.
-`run <product_dir> --charter-file <path>` (and `cloud run`, or `make run CHARTER_FILE=...`)
-runs it against the product. Its rubric and fixtures must still exist in the product
-directory, and the file is snapshotted into the run as usual.
+A one-off or generated test is just another directory with a `lab.yaml` that holds the
+charter. Put it under the directory whose settings it should inherit.
 
 ### Fixtures are shortcuts, not boundaries
 
@@ -169,21 +221,22 @@ needs: create another cluster, pick another version, change settings. Charters s
 state the state to reach and leave that room. If the agent cannot reach it from public
 information, that is a finding about the product.
 
-Define fixtures in `product.yaml` and list them in the charter:
+Every fixture defined in the merged settings is created. Define shared ones in a parent
+`lab.yaml`, and drop one in a test with `null`:
 
 ```yaml
-# product.yaml
+# my-product/lab.yaml
 fixtures:
   base-cluster:
     type: cloudformation
     description: A cluster with two nodes, already running.
     template_url: https://<public-template-url>
-    parameters_file: fixtures/base-cluster.json
+    parameters_file: fixtures/base-cluster.json   # relative to this file
     capabilities: [CAPABILITY_NAMED_IAM]
     timeout_minutes: 60
 
-# charters/<id>.yaml
-fixtures: [base-cluster]
+# my-product/cluster-setup/lab.yaml (this test sets the cluster up itself)
+fixtures: {base-cluster: null}
 ```
 
 Parameter values may use `{run_id}`, `{run_id_short}`, `{region}`, and
@@ -198,19 +251,16 @@ hardware error or a failing health check. The harness injects these. Telling the
 how, or that it is coming, would spoil the test (ADR 0011).
 
 ```yaml
-# product.yaml
 faults:
   node-failure:
-    script: faults/node-failure.py   # .py (boto3 available) or .sh
+    script: faults/node-failure.py   # .py (boto3 available) or .sh; relative to this file
     description: Marks one worker node unhealthy.   # the Judge sees this, the agent does not
     timeout_minutes: 10
     high_impact: true                # ask the operator before each injection
-
-# charters/<id>.yaml
-faults:
-  - name: node-failure
     after_minutes: 20                # from the start of the agent's session
 ```
+
+Every fault defined is used. Give it `after_minutes`, `agent_can_trigger`, or both.
 
 - The script runs with the test account's customer credentials, so it needs
   `target.account_role_arn`. It gets `CAL_RUN_ID`, `CAL_REGION`, `CAL_TAGS` (put these on
@@ -230,21 +280,26 @@ have hides exactly the documentation gaps the agent exists to find.
 
 | Goes to the Customer Agent | Goes only to the Judge |
 |---|---|
-| The charter (except `rubric`) | Rubrics: severity conventions, expected outcomes, known behavior |
+| The `charter` | `rubric`: severity conventions, expected outcomes, known behavior |
 | The guide pages | The evidence and the guide |
-| `agent_method.md`: how to explore, record, and keep evidence | |
-| Fixture descriptions and outputs | Reference files in `references/` |
+| `working_method`: how to explore, record, and keep evidence | |
+| The `workspace` files | `references`: product facts |
+| Fixture descriptions and outputs | |
 | Names of faults it may trigger (`agent_can_trigger`) | Fault scripts, descriptions, and results |
 
-- `agent_method.md` is for working method only, for example "take a screenshot after
+What goes where is decided by the key, not the folder. A file named by `rubric`,
+`references`, or a fault `script` may not also be given to the agent (as a guide file, the
+working method, or inside the workspace); `validate` and `run` reject that.
+
+- `working_method` is for working method only, for example "take a screenshot after
   each console page you change". It must not contain product knowledge beyond the guide.
 - Insider know-how belongs elsewhere. How to build a test rig goes into fixtures. What
-  counts as a bug, and how severe, goes into `rubrics/<purpose>.md`. Expected results for
-  a specific test plan go into a charter rubric (`rubric: <name>`).
+  counts as a bug, and how severe, and the expected results for a test plan go into a
+  `rubric` file. Set it in a parent `lab.yaml` to share it.
 - Product facts the Judge should know, such as internal behavior notes, expected values,
-  and known limits, go into `references/`. List them in the product's `judge_references`
-  (every charter) or a charter's `references`. They are snapshotted into the run and
-  listed in the report. Documentation findings still compare the evidence with the guide,
+  and known limits, go into `references` files. They are copied into the run and listed
+  in the report. A child `lab.yaml` replaces the whole list, so repeat the shared ones
+  when you add more. Documentation findings still compare the evidence with the guide,
   not with these notes.
 
 ## Reading the report
@@ -254,8 +309,9 @@ have hides exactly the documentation gaps the agent exists to find.
 1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
    findings by severity, elapsed time, and model usage. Critical and high findings are
    listed under *needs human confirmation*. Confirm them before acting on them.
-2. **Run conditions**: product, charter, and guide versions (sha256), models, rubric and
-   its source, Judge references, region, stage, backend.
+2. **Run conditions**: the test, its merged settings and guide versions (sha256), models,
+   rubric and its source, Judge references, region, stage, backend. The settings
+   themselves are in `inputs/lab.yaml`, and `inputs/sources.json` lists the files merged.
 3. **Findings**, ordered by severity.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,
    and a recommendation.
@@ -269,8 +325,9 @@ Notes:
   as limits of this run, not as product bugs.
 - A single run gives at most `medium` confidence. Re-run (`repeat`, `--repeat`) to see
   whether a finding recurs.
-- `customer-agent-lab judge runs/<run_id>` re-judges a run, for example after you change
-  a rubric. `report` re-renders `report.md` without a model.
+- `customer-agent-lab judge runs/<run_id>` re-judges a run with the inputs it ran with.
+  To try a changed rubric, edit `runs/<run_id>/inputs/rubric.md` there, or run again.
+  `report` re-renders `report.md` without a model.
 - Model usage is in the summary. AWS cost of what the agent created shows up in the test
   account's billing, under the run's tags.
 - Review evidence before sharing it. Account IDs are masked by default and credentials
@@ -278,7 +335,8 @@ Notes:
 
 ## Following a cloud run
 
-`cloud run` prints the run id. `customer-agent-lab cloud tail <run_id>` follows the
+`cloud run <test_dir>` uploads the run's inputs (the merged settings and the files they
+name) and prints the run id. `customer-agent-lab cloud tail <run_id>` follows the
 journal while the run is in progress and prints the S3 path of each new screenshot.
 Evidence files reach S3 within about a minute of capture. `cloud fetch <run_id>` downloads
 the run: when it has finished, everything; while it is in progress, what has been uploaded
@@ -301,5 +359,5 @@ fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CL
 
 The result is also shown in `report.md`, under *Appendix → Cleanup*.
 - `--no-cleanup` keeps everything for inspection. Clean up later with
-  `customer-agent-lab cleanup <product_dir> --run-id <run_id>` (or `cloud cleanup`). A
+  `customer-agent-lab cleanup <test_dir> --run-id <run_id>` (or `cloud cleanup`). A
   periodic sweep removes leftovers past their TTL.

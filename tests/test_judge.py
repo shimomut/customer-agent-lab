@@ -1,16 +1,15 @@
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from customer_agent_lab import config
+from customer_agent_lab import config, lab
 from customer_agent_lab.agents.judge.judge import (
-    CHARTER_SNAPSHOT,
     JudgeError,
     build_judge_prompt,
     load_charter_for_run,
     load_rubric,
+    rubric_label,
     to_findings,
 )
 from customer_agent_lab.agents.judge.models import JudgedFinding, JudgeVerdict
@@ -18,7 +17,7 @@ from customer_agent_lab.agents.judge.tools import RunEvidence, make_judge_tools
 from customer_agent_lab.report import render, write_report
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CHARTER_SRC = REPO_ROOT / "products/example/charters/first-time-setup.yaml"
+EXAMPLE = REPO_ROOT / "products/example"
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
@@ -26,18 +25,19 @@ PNG = b"\x89PNG\r\n\x1a\nfake"
 def run_dir(tmp_path):
     d = tmp_path / "20261209T000000Z-abcdef"
     (d / "evidence").mkdir(parents=True)
-    (d / "inputs").mkdir()
-    (d / CHARTER_SNAPSHOT).write_bytes(CHARTER_SRC.read_bytes())
+    lab.bundle(lab.load(EXAMPLE / "first-time-setup"), d / "inputs")
     (d / "evidence/0001-guide.md").write_text(
         "# Getting started\nIntro\n## Step 1: Create a bucket\nUse create-bucket.\n"
     )
     (d / "evidence/0002-command.json").write_text(json.dumps({"stdout": "ok", "exit_code": 0}))
     (d / "evidence/0003-screenshot.png").write_bytes(PNG)
-    sha = hashlib.sha256(CHARTER_SRC.read_bytes()).hexdigest()
     manifest = {
         "run_id": d.name,
-        "product": {"id": "example", "sha256": "1" * 64},
-        "charter": {"id": "first-time-setup", "sha256": sha},
+        "test": {
+            "name": "first-time-setup",
+            "product": "example",
+            "sha256": lab.bundle_sha256(d / "inputs"),
+        },
         "guide": [
             {
                 "type": "url",
@@ -116,20 +116,28 @@ def test_rubric_loading():
         load_rubric("demo")
 
 
-def test_charter_snapshot_and_fallback(run_dir):
+def test_charter_comes_from_the_runs_own_inputs(run_dir):
     manifest = json.loads((run_dir / "manifest.json").read_text())
-    assert load_charter_for_run(run_dir, manifest)["id"] == "first-time-setup"
-    (run_dir / CHARTER_SNAPSHOT).unlink()
-    with pytest.raises(JudgeError, match="no charter file matching"):
+    charter = load_charter_for_run(run_dir, manifest)
+    assert charter["id"] == "first-time-setup" and charter["purpose"] == "test"
+    manifest["test"]["sha256"] = "f" * 64
+    with pytest.raises(JudgeError, match="does not match"):
+        load_charter_for_run(run_dir, manifest)
+    (run_dir / "inputs" / "lab.yaml").unlink()
+    with pytest.raises(JudgeError, match=r"no inputs/lab\.yaml"):
         load_charter_for_run(run_dir, manifest)  # no repository checkout is assumed
-    assert load_charter_for_run(run_dir, manifest, [CHARTER_SRC])["id"] == "first-time-setup"
-    manifest["charter"]["sha256"] = "f" * 64
-    with pytest.raises(JudgeError, match="no charter file matching"):
-        load_charter_for_run(run_dir, manifest, [CHARTER_SRC])
+
+
+def test_rubric_label_names_the_tests_own_file(tmp_path):
+    d = tmp_path / "run"
+    lab.bundle(lab.load(EXAMPLE / "share-with-teammate"), d / "inputs")
+    assert rubric_label({"purpose": "test"}, d) == "share-with-teammate/judge/rubric.md (test)"
+    assert rubric_label({"purpose": "test"}, tmp_path) == "test (built-in)"
 
 
 def test_prompt_treats_agent_claims_as_claims(run_dir):
-    charter = config.load_charter(CHARTER_SRC)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    charter = load_charter_for_run(run_dir, manifest)
     prompt = build_judge_prompt(charter, load_rubric("test"))
     assert charter["goal"] in prompt
     assert "claims to check" in prompt

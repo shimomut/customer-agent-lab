@@ -1,0 +1,27 @@
+# Decision records
+
+Each ADR records one decision and why it was made, as it stood on its date. ADRs are not
+rewritten later. When a later ADR changes a decision, the earlier one gets a status note
+that points to it. For how things work now, read [design.md](../design.md),
+[architecture.md](../architecture.md), and the [user guide](../user-guide.md). They are
+kept up to date and link to the ADRs for the reasons.
+
+To propose a change, open a GitHub Discussion. Once it is accepted, add `NNNN-title.md`
+here (the next number), list it below, and update the current-state docs.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0000](0000-founding-decisions.md) | Founding decisions (D1–D14) | accepted |
+| [0001](0001-repository-layout.md) | Repository layout | accepted, partly superseded by 0013 |
+| [0002](0002-local-prototype-tools.md) | Local prototype tools (M1) | accepted |
+| [0003](0003-judge-and-report.md) | Judge and report (M2) | accepted |
+| [0004](0004-agentcore-open-questions.md) | AgentCore open questions (former HANDOFF.md §10), verified 2026-12-09 | accepted (facts as of 2026-12-09; re-check before relying on them) |
+| [0005](0005-agentcore-deployment.md) | Running on AgentCore (M3) | accepted |
+| [0006](0006-test-account-isolation.md) | Test account model, console sign-in, tag enforcement, cleanup (M4) | accepted |
+| [0007](0007-real-product-runs.md) | Running real products in a separate test account | accepted, partly superseded by 0013 |
+| [0008](0008-console-test-sessions.md) | Scripted console test sessions and shared accounts | accepted, partly superseded by 0013 |
+| [0009](0009-judge-references.md) | Judge-only reference material | accepted, partly superseded by 0013 |
+| [0010](0010-product-cli-tools.md) | Product-defined CLI tools | accepted |
+| [0011](0011-fault-injection.md) | Fault injection by the harness | accepted, partly superseded by 0013 |
+| [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted |
+| [0013](0013-cascading-lab-yaml.md) | One cascading settings file (`lab.yaml`) instead of products and charters | accepted |

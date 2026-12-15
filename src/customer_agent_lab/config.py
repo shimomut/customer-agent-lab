@@ -1,4 +1,4 @@
-"""Load and validate product definitions, charters, and findings against JSON Schema."""
+"""Load and validate settings (lab.yaml), manifests, and reports against JSON Schema."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from typing import Any, Literal
 import yaml
 from jsonschema import Draft202012Validator, FormatChecker
 
-SchemaKind = Literal["product", "charter", "finding", "manifest", "report"]
-SCHEMA_KINDS: tuple[SchemaKind, ...] = ("product", "charter", "finding", "manifest", "report")
+SchemaKind = Literal["lab", "finding", "manifest", "report"]
+SCHEMA_KINDS: tuple[SchemaKind, ...] = ("lab", "finding", "manifest", "report")
 
 
 class ValidationError(ValueError):
@@ -68,14 +68,6 @@ def load(kind: SchemaKind, path: str | Path) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     validate(kind, data, source=str(path))
     return data
-
-
-def load_product(path: str | Path) -> dict[str, Any]:
-    return load("product", path)
-
-
-def load_charter(path: str | Path) -> dict[str, Any]:
-    return load("charter", path)
 
 
 def run_tags(product: dict[str, Any], run_id: str) -> dict[str, str]:

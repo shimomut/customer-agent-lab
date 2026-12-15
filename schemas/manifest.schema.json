@@ -5,11 +5,20 @@
   "description": "Everything collected in one run, handed to the Judge. Contains no executor reasoning (D3).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["run_id", "product", "charter", "guide", "conditions", "started_at", "ended_at", "outcome", "items"],
+  "required": ["run_id", "test", "guide", "conditions", "started_at", "ended_at", "outcome", "items"],
   "properties": {
     "run_id": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$" },
-    "product": { "$ref": "#/$defs/versioned" },
-    "charter": { "$ref": "#/$defs/versioned" },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "product", "sha256"],
+      "description": "The test that ran (ADR 0013): its name, the product tag, and the sha256 of inputs/lab.yaml (the merged settings).",
+      "properties": {
+        "name": { "type": "string" },
+        "product": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
     "guide": {
       "type": "array",
       "items": {
@@ -75,17 +84,6 @@
           "path": { "type": ["string", "null"] },
           "data": { "type": "object" }
         }
-      }
-    }
-  },
-  "$defs": {
-    "versioned": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "sha256"],
-      "properties": {
-        "id": { "type": "string" },
-        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
       }
     }
   }

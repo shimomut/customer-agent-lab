@@ -7,23 +7,21 @@ credentials, and it has no tools that touch the test account.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from importlib import resources
 from pathlib import Path
 from typing import Any
 
-import yaml
 from strands import Agent
 from strands.models import Model
 from strands.tools.executors import SequentialToolExecutor
 
-from customer_agent_lab import config, references
+from customer_agent_lab import config, lab, references
 from customer_agent_lab.agents.judge.models import SEVERITY_ORDER, JudgeVerdict
 from customer_agent_lab.agents.judge.tools import RunEvidence, make_judge_tools
 from customer_agent_lab.evidence import utcnow
 
-CHARTER_SNAPSHOT = "inputs/charter.yaml"
+INPUTS = "inputs"  # the run's inputs bundle (ADR 0013)
 CONFIRM_SEVERITIES = ("critical", "high")
 
 
@@ -35,7 +33,7 @@ RUBRIC_SNAPSHOT = Path("inputs") / "rubric.md"
 
 
 def load_rubric(purpose: str, run_dir: Path | None = None) -> str:
-    """The product's rubric snapshotted into the run (ADR 0007) if present, else built-in."""
+    """The test's rubric from the run's inputs (ADR 0008) if present, else built-in."""
     if run_dir is not None and (run_dir / RUBRIC_SNAPSHOT).is_file():
         return (run_dir / RUBRIC_SNAPSHOT).read_text(encoding="utf-8")
     path = resources.files("customer_agent_lab.agents.judge") / "rubrics" / f"{purpose}.md"
@@ -45,27 +43,29 @@ def load_rubric(purpose: str, run_dir: Path | None = None) -> str:
 
 
 def rubric_label(charter: dict[str, Any], run_dir: Path) -> str:
-    """Which rubric the Judge used, for the report."""
+    """Which rubric the Judge used, for the report: built-in, or the test's own file."""
     if not (run_dir / RUBRIC_SNAPSHOT).is_file():
         return f"{charter['purpose']} (built-in)"
-    if name := charter.get("rubric"):
-        return f"{name} (charter)"
-    return f"{charter['purpose']} (product)"
+    sources = run_dir / INPUTS / lab.SOURCES
+    if sources.is_file():
+        for f in json.loads(sources.read_text(encoding="utf-8")).get("files", []):
+            if f.get("path") == lab.BUNDLE_RUBRIC:
+                return f"{f['source']} (test)"
+    return "rubric.md (test)"
 
 
-def load_charter_for_run(
-    run_dir: Path, manifest: dict[str, Any], fallbacks: list[Path] | tuple[Path, ...] = ()
-) -> dict:
-    """Load the exact charter version the run used: the run's snapshot, else one of the
-    given charter files with the same sha256 (for runs recorded without a snapshot)."""
-    want = manifest["charter"]["sha256"]
-    candidates = [run_dir / CHARTER_SNAPSHOT, *fallbacks]
-    for path in candidates:
-        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == want:
-            charter = yaml.safe_load(path.read_text(encoding="utf-8"))
-            config.validate("charter", charter, source=str(path))
-            return charter
-    raise JudgeError(f"no charter file matching sha256 {want[:12]}... for run {run_dir.name}")
+def load_charter_for_run(run_dir: Path, manifest: dict[str, Any]) -> dict:
+    """The charter from the run's own inputs bundle; its sha256 must match the manifest."""
+    bundle = run_dir / INPUTS
+    want = manifest["test"]["sha256"]
+    if not (bundle / lab.FILE_NAME).is_file():
+        raise JudgeError(f"run {run_dir.name} has no {INPUTS}/{lab.FILE_NAME}")
+    if lab.bundle_sha256(bundle) != want:
+        raise JudgeError(
+            f"{INPUTS}/{lab.FILE_NAME} of run {run_dir.name} does not match sha256 "
+            f"{want[:12]}... in the manifest"
+        )
+    return lab.charter_view(lab.read_bundle(bundle))
 
 
 def _references_section(refs: list[references.Reference]) -> str:
@@ -160,12 +160,10 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
     return findings
 
 
-def judge_run(
-    run_dir: Path, model: Model, model_id: str, fallbacks: list[Path] | tuple[Path, ...] = ()
-) -> dict[str, Any]:
+def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
     """Judge one run and write report.json. Returns the report."""
     manifest = config.load("manifest", run_dir / "manifest.json")
-    charter = load_charter_for_run(run_dir, manifest, fallbacks)
+    charter = load_charter_for_run(run_dir, manifest)
     rubric = load_rubric(charter["purpose"], run_dir)
     refs = references.load(run_dir)
     ev = RunEvidence(run_dir, manifest)

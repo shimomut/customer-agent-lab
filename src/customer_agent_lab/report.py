@@ -46,7 +46,7 @@ def render(
     out: list[str] = []
     w = out.append
 
-    w(f"# Report: {manifest['product']['id']} / {manifest['charter']['id']}")
+    w(f"# Report: {manifest['test']['product']} / {manifest['test']['name']}")
     w("")
     w(f"Run `{manifest['run_id']}` · judged {report['judged_at']}")
     w("")
@@ -82,8 +82,8 @@ def render(
     # 2. Run conditions
     w("## 2. Run conditions")
     w("")
-    w(f"- Product: `{manifest['product']['id']}` (sha256 `{manifest['product']['sha256'][:12]}`)")
-    w(f"- Charter: `{manifest['charter']['id']}` (sha256 `{manifest['charter']['sha256'][:12]}`)")
+    t = manifest["test"]
+    w(f"- Test: `{t['name']}` (product `{t['product']}`, settings sha256 `{t['sha256'][:12]}`)")
     for g in manifest["guide"]:
         w(f"- Guide ({g['type']}): {g['value']} (sha256 `{g['sha256'][:12]}`)")
     models = {**cond["models"], "judge": report["judge"]["model"]}  # the judge that wrote this

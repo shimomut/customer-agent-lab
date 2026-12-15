@@ -1,13 +1,12 @@
-# yaml-language-server: $schema=../../schemas/product.schema.json
-# Sample product definition. Safe to publish: placeholders only.
-# Real product definitions (account IDs, role names, non-public stages) belong
-# outside this repository; pass their directory to the CLI.
+# yaml-language-server: $schema=../../schemas/lab.schema.json
+# Sample settings shared by the tests in the subdirectories (ADR 0013). Safe to publish:
+# placeholders only. Each test directory below has its own lab.yaml with the charter;
+# files are merged from the top down and the child wins.
 #
-# Everything below `model:` is optional. Commented-out blocks show each feature; they
-# need a separate test account (target.account_role_arn) unless noted. See
-# docs/user-guide.md and the field descriptions in schemas/product.schema.json.
-id: example
-name: Amazon S3 (example)
+# Real settings (account IDs, role names, non-public stages) belong outside this
+# repository: put them in a lab.yaml in a parent directory, or copy this directory out.
+# Field descriptions: schemas/lab.schema.json and docs/user-guide.md.
+product: Amazon S3 (example)
 guide:
   - type: url
     value: https://docs.aws.amazon.com/AmazonS3/latest/userguide/GetStartedWithS3.html
@@ -18,7 +17,6 @@ target:
   regions: [us-west-2]
   stage: prod
   resource_name_prefix: cal   # the customer role only allows S3 buckets named cal-*
-  endpoint_overrides: {}
   # CLI tools besides the AWS CLI: presets by name, or your own definition (ADR 0010).
   # cli_tools:
   #   - kubectl
@@ -39,7 +37,7 @@ budget:
   max_usd_per_run: 5          # told to the agent; the test account's Budget is the hard limit
   max_minutes_per_run: 30     # enforced
   # max_total_tokens_per_run: 2000000
-  # max_turns_per_run: 150
+  # max_turns: 150
 tags:
   product: example
 model:
@@ -52,16 +50,16 @@ model:
 evidence:
   mask_account_ids: true
 
-# Files from workspace/ are copied into the agent's working directory: the persona's own
-# tools or data. Works with the default (same-account) setup.
+# How the persona works, added to the Customer Agent's instructions. Paths are relative
+# to the lab.yaml that sets them.
+working_method: agent_method.md
+
+# Files copied into the agent's working directory: the persona's own tools or data.
+# Works with the default (same-account) setup.
 # workspace: workspace
 
-# Judge-only reference files for every charter (ADR 0009). The charter
-# share-with-teammate.yaml uses references/ per charter instead.
-# judge_references: [s3-sharing-notes.md]
-
-# Preconditions the harness creates before the agent starts (ADR 0007). A charter lists
-# the ones it needs under `fixtures:`.
+# Preconditions the harness creates before the agent starts (ADR 0007). Every fixture
+# defined is created; a test can drop an inherited one with `existing-bucket: null`.
 # fixtures:
 #   existing-bucket:
 #     type: cloudformation
@@ -71,10 +69,20 @@ evidence:
 #     timeout_minutes: 15
 
 # Conditions the harness injects during a run, hidden from the agent (ADR 0011).
-# A charter lists the ones it uses under `faults:`.
+# Every fault defined is used, at after_minutes or when the agent triggers it.
 # faults:
 #   deny-uploads:
 #     script: faults/deny-uploads.py
 #     description: Adds a bucket policy that denies PutObject for a few minutes.
 #     timeout_minutes: 5
 #     high_impact: false
+#     after_minutes: 5
+
+# CLI defaults (command-line options win). Names only, never credentials.
+# run:
+#   target_profile: <test-account-profile>
+#   platform_profile: <bedrock-profile>
+#   bedrock_region: us-west-2
+# cloud:
+#   profile: <platform-profile>
+#   region: us-west-2

@@ -1,8 +1,8 @@
-# Rubric: sharing an object (sample charter rubric)
+# Rubric: sharing an object (sample test rubric)
 
-This is a sample charter rubric. Only the Judge sees it; it replaces the built-in `test`
-rubric for the charter that names it. Use a charter rubric for the expected outcomes of a
-test plan.
+This is a sample rubric. Only the Judge sees it; it replaces the built-in `test` rubric
+for the test whose lab.yaml names it (`rubric:`). Use a rubric for the expected outcomes
+of a test plan.
 
 ## Expected outcomes
 

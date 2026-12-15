@@ -343,7 +343,6 @@ class PlatformStack(Stack):
                     resources=[t["customer_role_arn"] for t in targets],
                 )
             )
-        bucket.grant_read(customer_rt, "products/*")
         bucket.grant_read_write(customer_rt, "runs/*")
         bucket.grant_read(judge_rt, "runs/*")
         bucket.grant_put(judge_rt, "runs/*/report.*")

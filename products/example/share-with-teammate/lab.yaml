@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../../schemas/lab.schema.json
+# A second sample test. It shows a Judge-only rubric and references, a budget override,
+# and approval. It runs with the default (same-account) setup. The commented blocks need
+# a separate test account.
+charter:
+  purpose: test
+  persona: >
+    A backend developer who stores build artifacts in Amazon S3 and now needs to give a
+    teammate without AWS access a time-limited download link.
+  goal: Share one object with a teammate through a link that stops working after an hour
+  value_to_verify:
+    - Sharing a private object does not require making it public
+  focus:
+    - Whether the guide explains how long a link stays valid
+  constraints:
+    forbidden_actions:
+      - Making a bucket or object public
+      - Modifying resources not created in this run
+    require_approval:
+      - Changing a bucket policy
+  exit_criteria:
+    - The link works and its expiry has been checked
+    - Failed at the same point three times in a row
+    - Budget or time limit reached
+
+# Judge only: replaces the built-in rubric for this test (ADR 0008).
+rubric: judge/rubric.md
+# Judge only: product facts the customer does not have (ADR 0009).
+references: [judge/s3-sharing-notes.md]
+
+# Merged into budget from ../lab.yaml: max_usd_per_run stays 5.
+budget:
+  max_minutes_per_run: 20
+  max_turns: 80
+
+# fixtures:
+#   existing-bucket:
+#     type: cloudformation
+#     description: A bucket the customer already uses, with a few objects in it.
+#     template_url: https://<public-template-url>/existing-bucket.yaml
+#     parameters_file: ../fixtures/existing-bucket.json
+# faults:
+#   deny-uploads:
+#     script: ../faults/deny-uploads.py
+#     description: Adds a bucket policy that denies PutObject for a few minutes.
+#     after_minutes: 5

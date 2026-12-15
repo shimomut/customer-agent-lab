@@ -6,11 +6,8 @@
 #   MODEL = <bedrock-model-or-inference-profile-id>
 -include local.mk
 
-PRODUCT          ?= products/example
-CHARTER          ?= first-time-setup
-# A charter file from anywhere; overrides CHARTER when set.
-CHARTER_FILE     ?=
-CHARTER_ARG      := $(if $(CHARTER_FILE),--charter-file $(CHARTER_FILE),--charter $(CHARTER))
+# A test directory: its lab.yaml settings, merged with those of its parents (ADR 0013).
+TEST             ?= products/example/first-time-setup
 TARGET_PROFILE   ?=
 PLATFORM_PROFILE ?=
 BEDROCK_REGION   ?= us-west-2
@@ -36,7 +33,7 @@ CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo
-	@echo "  run settings: PRODUCT=$(PRODUCT) CHARTER=$(CHARTER) BEDROCK_REGION=$(BEDROCK_REGION)"
+	@echo "  run settings: TEST=$(TEST) BEDROCK_REGION=$(BEDROCK_REGION)"
 	@echo "                TARGET_PROFILE=$(or $(TARGET_PROFILE),<unset>) PLATFORM_PROFILE=$(or $(PLATFORM_PROFILE),<default chain>) MODEL=$(or $(MODEL),<unset>)"
 
 install: ## Install dependencies and the Playwright browser
@@ -56,8 +53,8 @@ format-check: ## Check formatting without changing files
 test: ## Run unit tests
 	$(UV) run pytest
 
-validate: ## Validate all product definitions and charters
-	$(CLI) validate products/*/
+validate: ## Validate the sample lab.yaml files and tests
+	$(CLI) validate products/
 
 identifiers: ## Check tracked files for real account IDs and private identifiers
 	python3 scripts/check_identifiers.py
@@ -67,10 +64,10 @@ hooks: ## Install the git hooks (identifier check on commit and commit message)
 
 check: lint format-check test validate identifiers ## Run everything CI runs
 
-run: ## Run a charter locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
+run: ## Run a test locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
 	@test -n "$(TARGET_PROFILE)" || { echo "TARGET_PROFILE is required (a dedicated test account profile)"; exit 1; }
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLI) run $(PRODUCT) $(CHARTER_ARG) \
+	$(CLI) run $(TEST) \
 		--target-profile $(TARGET_PROFILE) \
 		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
 		--bedrock-region $(BEDROCK_REGION) --model $(MODEL) $(ARGS)
@@ -97,9 +94,9 @@ cdk-diff: bundle ## Show what cdk-deploy would change
 cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter, browser, Lambdas)
 	$(CDK) deploy --require-approval broadening
 
-cloud-run: ## Run a charter on AgentCore, judge it, and download it (needs MODEL)
+cloud-run: ## Run a test on AgentCore, judge it, and download it (needs MODEL)
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLOUD) run $(PRODUCT) $(CHARTER_ARG) --model $(MODEL) $(ARGS)
+	$(CLOUD) run $(TEST) --model $(MODEL) $(ARGS)
 
 cloud-fetch: ## Download a cloud run (RUN_ID=<run_id>)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
@@ -118,7 +115,7 @@ cloud-sweep: ## Invoke the Janitor's TTL sweep now (ARGS=--dry-run)
 
 cleanup: ## Local Janitor for one run (RUN_ID=<run_id>; needs TARGET_PROFILE; ARGS=--dry-run)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
-	$(CLI) cleanup $(PRODUCT) --run-id $(RUN_ID) $(if $(TARGET_PROFILE),--target-profile $(TARGET_PROFILE)) $(ARGS)
+	$(CLI) cleanup $(TEST) --run-id $(RUN_ID) $(if $(TARGET_PROFILE),--target-profile $(TARGET_PROFILE)) $(ARGS)
 
 test-account-deploy: ## Deploy infra/test_account into TEST_PROFILE's account (TEST_STACK_ARGS=Key=Value ...)
 	@test -n "$(TEST_PROFILE)" || { echo "TEST_PROFILE is required (a dedicated test account)"; exit 1; }

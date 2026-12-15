@@ -1,6 +1,6 @@
 # 0008: Scripted console test sessions and shared accounts
 
-- Status: accepted
+- Status: accepted; charter rubrics and budget overrides are now `rubric` (a path) and `budget` in a test's `lab.yaml` ([ADR 0013](0013-cascading-lab-yaml.md))
 - Date: 2026-12-14
 
 ## Context

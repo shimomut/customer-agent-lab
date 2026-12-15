@@ -21,6 +21,7 @@ principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding
 - M4 (account model, console sign-in, tag enforcement, Janitor): done, same-account mode — see [ADR 0006](decisions/0006-test-account-isolation.md)
 - Real-product runs (separate test account, fixtures, CLI tools, scripts, wait): implemented — see [ADR 0007](decisions/0007-real-product-runs.md)
 - Console test sessions (parallel fixtures, long runs, shared accounts): implemented — see [ADR 0008](decisions/0008-console-test-sessions.md)
+- Cascading `lab.yaml` settings and run inputs bundles: implemented — see [ADR 0013](decisions/0013-cascading-lab-yaml.md)
 - M5 (scheduled runs), M6 (aggregating repeated runs), M7 (more use cases): not started — #20, #21, #22
 
 ## Customer Agent tools (M1)
@@ -35,16 +36,38 @@ principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding
 | `wait` | `tools/journal.py` | sleep within the time budget | same |
 | `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |
 
+## Settings and run inputs (ADR 0013)
+
+`lab.py` merges the `lab.yaml` files from a test directory's parents down to it (child
+wins), resolves paths against the file that sets them, and checks the result
+(`schemas/lab.schema.json`). Before a run, it copies the merged settings and every file
+they name into one self-contained **inputs bundle**:
+
+```
+runs/<run_id>/inputs/
+  lab.yaml        merged settings, paths relative to this folder (root: true)
+  sources.json    the lab.yaml files merged and where each copied file came from (sha256)
+  guide/ method.md workspace/<name>/     what the Customer Agent may use
+  rubric.md references/ faults/          Judge or harness only
+  fixtures/                              fixture parameter files
+```
+
+The runner, the Judge, and cloud runs read only the bundle. Agent and Judge views
+(`lab.product_view`, `lab.charter_view`) are derived from it, so what each agent sees is
+decided by key, not by folder.
+
 ## Run output
 
 `runs/<run_id>/manifest.json` (schema: `schemas/manifest.schema.json`) lists every
-evidence item and records product/charter/guide versions (sha256), models, region,
-outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
+evidence item and records the test (name, product tag, sha256 of `inputs/lab.yaml`),
+guide versions (sha256), models, region, outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
 conversation for debugging and is never given to the Judge (D3).
 
 ## Judge (M2)
 
-Inputs: `manifest.json`, `inputs/charter.yaml`, guide snapshots, evidence files.
+Inputs: `manifest.json`, the charter from `inputs/lab.yaml` (its sha256 must match the
+manifest), `inputs/rubric.md` and `inputs/references/` if present, guide snapshots,
+evidence files.
 Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 `view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
 (`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
@@ -53,10 +76,15 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 ## Cloud (M3)
 
 ```
-CLI (cloud run) ──InvokeAgentRuntime──▶ Customer Agent runtime ──▶ Code Interpreter (customer role)
+CLI (cloud run) ──upload inputs bundle──▶ s3://<bucket>/runs/<run_id>/inputs/
+      │
+      ├──InvokeAgentRuntime──▶ Customer Agent runtime ──▶ Code Interpreter (customer role)
       │                                     │                  └──▶ Browser (CDP)
       │                                     └──▶ s3://<bucket>/runs/<run_id>/
       └──InvokeAgentRuntime──▶ Judge runtime ──▶ reads runs/<run_id>/, writes report.*
+
+The customer runtime downloads the inputs bundle and runs from it; there is no product
+copy in the bucket.
 ```
 
 Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: `make bundle`.
@@ -81,7 +109,7 @@ platform account                                  test account (infra/test_accou
   Janitor Lambda  ──AssumeRole──▶ customer-agent-lab-janitor
 ```
 
-Fixtures (`product.fixtures`, `charter.fixtures`) are CloudFormation stacks the runner
-creates in the test account before the agent starts; their outputs go into the prompt.
-A product directory may add `rubrics/<purpose>.md` (Judge) and `agent_method.md`
-(working method only, no product knowledge).
+Fixtures (`fixtures` in the merged settings; every one defined is created) are
+CloudFormation stacks the runner creates in the test account before the agent starts;
+their outputs go into the prompt. A test may name a `rubric` (Judge) and a
+`working_method` (working method only, no product knowledge).

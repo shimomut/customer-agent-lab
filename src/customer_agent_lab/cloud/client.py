@@ -1,4 +1,4 @@
-"""Client side of a cloud run (M3): sync products, invoke the runtimes, fetch results.
+"""Client side of a cloud run (M3): upload a test's inputs, invoke the runtimes, fetch results.
 
 Orchestration lives here for now; scheduled runs (M5) will move it into the platform.
 """
@@ -18,7 +18,6 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from customer_agent_lab import config
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import new_run_id
 
@@ -54,16 +53,9 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
         raise CloudError(f"platform stack is missing output {e}") from e
 
 
-def sync_products(session: boto3.Session, platform: Platform, product_dirs: list[Path]) -> int:
-    """Validate and upload product directories to s3://bucket/products/<id>/."""
-    s3 = session.client("s3")
-    total = 0
-    for d in product_dirs:
-        product = config.load_product(d / "product.yaml")
-        for charter in sorted((d / "charters").glob("*.yaml")):
-            config.load_charter(charter)
-        total += upload_dir(s3, d, platform.bucket, f"products/{product['id']}")
-    return total
+def upload_inputs(session: boto3.Session, platform: Platform, bundle_dir: Path, run_id: str) -> int:
+    """Upload a test's inputs bundle to s3://bucket/runs/<run_id>/inputs/ (ADR 0013)."""
+    return upload_dir(session.client("s3"), bundle_dir, platform.bucket, f"runs/{run_id}/inputs")
 
 
 def _invoke(session: boto3.Session, arn: str, payload: dict[str, Any], run_id: str) -> dict:
@@ -98,8 +90,7 @@ def _get_json(s3: Any, bucket: str, key: str) -> dict | None:
 def cloud_run(
     session: boto3.Session,
     platform: Platform,
-    product_id: str,
-    charter_id: str,
+    bundle_dir: Path,
     model: str | None,
     timeout_minutes: int,
     runs_root: Path,
@@ -110,17 +101,16 @@ def cloud_run(
     janitor_target: dict[str, str] | None = None,
     mask_accounts: bool = True,
     approval: str | None = None,
-    charter_yaml: str | None = None,
 ) -> Path:
-    """Run a charter in the cloud, judge it, and download the run directory locally."""
+    """Run a bundled test in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
-    payload: dict[str, Any] = {"product_id": product_id, "charter_id": charter_id, "run_id": run_id}
+    n = upload_inputs(session, platform, bundle_dir, run_id)
+    log(f"uploaded {n} input file(s) to s3://{platform.bucket}/runs/{run_id}/inputs/")
+    payload: dict[str, Any] = {"run_id": run_id}
     if model:
         payload["model"] = model
     if approval:
         payload["approval"] = approval
-    if charter_yaml is not None:  # a charter file from outside the product directory
-        payload["charter_yaml"] = charter_yaml
     started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
     log(f"started run {started.get('run_id', run_id)}")
 
@@ -175,7 +165,7 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
 
 
 def janitor_target(product: dict[str, Any]) -> dict[str, str]:
-    """Janitor event fields for a product: its region and, cross-account, its account."""
+    """Janitor event fields for a test's target: its region and, cross-account, its account."""
     target = {"region": product["target"]["regions"][0]}
     role_arn = product["target"].get("account_role_arn") or ""
     if role_arn.startswith("arn:") and "<" not in role_arn:

@@ -1,6 +1,6 @@
 # 0009: Judge-only reference material
 
-- Status: accepted
+- Status: accepted; `judge_references` and the `references/` folder are superseded by `references` paths in `lab.yaml` ([ADR 0013](0013-cascading-lab-yaml.md)). Judge-only isolation stays
 - Date: 2026-12-15
 
 ## Context

@@ -1,6 +1,7 @@
-"""Run a charter against a product locally and produce an evidence manifest per run.
+"""Run a test locally and produce an evidence manifest per run.
 
-Flow (docs/architecture.md, local variant): load product/charter/guide and record versions →
+Flow (docs/architecture.md, local variant): merge the test's lab.yaml files into an inputs
+bundle (ADR 0013) and check it →
 resolve customer credentials for the test account → Customer Agent explores → build
 the manifest → judge (M2) → clean up what the run created (Janitor, M4).
 """
@@ -8,11 +9,11 @@ the manifest → judge (M2) → clean up what the run created (Janitor, M4).
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ from typing import Any
 import boto3
 import httpx
 
-from customer_agent_lab import config, faults, references
+from customer_agent_lab import config, faults, lab
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
@@ -71,9 +72,7 @@ class Customer:
 
 @dataclass
 class RunOptions:
-    product_dir: Path
-    charter_id: str = ""  # charters/<id>.yaml in the product directory
-    charter_file: Path | None = None  # or any charter file (takes precedence)
+    test_dir: Path  # a test directory, or an inputs bundle (cloud runs)
     runs_root: Path = Path("runs")
     target_profile: str | None = None
     platform_profile: str | None = None
@@ -121,10 +120,6 @@ class Backend:
                 close()
 
 
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _is_placeholder(value: str) -> bool:
     """True for sample values such as ``<model-id>`` or ``arn:aws:iam::<account-id>:role/x``."""
     return re.search(r"<[^<>]+>", value) is not None
@@ -147,31 +142,12 @@ def target_role_arn(product: dict[str, Any]) -> str | None:
     return role_arn or None
 
 
-def effective_product(product: dict[str, Any], charter: dict[str, Any]) -> dict[str, Any]:
-    """The product with the charter's budget overrides applied (ADR 0008)."""
-    overrides = {k: v for k, v in charter.get("budget", {}).items() if k != "max_turns"}
-    if not overrides:
-        return product
-    return {**product, "budget": {**product["budget"], **overrides}}
-
-
 def max_turns(
     opts: RunOptions, charter: dict[str, Any], product: dict[str, Any] | None = None
 ) -> int:
-    """Turn cap: the charter's, else the product's default for its charters, else the option."""
+    """Turn cap: budget.max_turns of the test, else the option."""
     default = ((product or {}).get("budget") or {}).get("max_turns_per_run", opts.max_turns)
     return charter.get("budget", {}).get("max_turns", default)
-
-
-def rubric_file(product_dir: Path, charter: dict[str, Any]) -> Path | None:
-    """The Judge rubric to snapshot: the charter's own, else the product's for the purpose."""
-    if name := charter.get("rubric"):
-        path = product_dir / "rubrics" / f"{name}.md"
-        if not path.is_file():
-            raise RunError(f"charter rubric not found: rubrics/{name}.md")
-        return path
-    path = product_dir / "rubrics" / f"{charter['purpose']}.md"
-    return path if path.is_file() else None
 
 
 def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, str]:
@@ -182,7 +158,7 @@ def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, s
     bad = [k for k, v in models.items() if _is_placeholder(v)]
     if bad:
         raise RunError(
-            f"model IDs for {', '.join(bad)} are placeholders; set them in product.yaml "
+            f"model IDs for {', '.join(bad)} are placeholders; set model in lab.yaml "
             "or pass --model"
         )
     return models
@@ -202,31 +178,57 @@ def _frozen_env(session: boto3.Session) -> Callable[[], dict[str, str]]:
     return env
 
 
-def charter_source(product_dir: Path, charter_id: str, charter_file: Path | None) -> Path:
-    """The charter to run: an explicit file, else charters/<id>.yaml in the product."""
-    if charter_file is not None:
-        return charter_file
-    if not charter_id:
-        raise RunError("give a charter id or a charter file")
-    return product_dir / "charters" / f"{charter_id}.yaml"
+@dataclass
+class Prepared:
+    """A test merged into an inputs bundle and checked, ready to run."""
+
+    bundle_dir: Path
+    settings: dict[str, Any]
+    product: dict[str, Any]
+    charter: dict[str, Any]
+    _tmp: Any = None
+
+    def close(self) -> None:
+        if self._tmp is not None:
+            self._tmp.cleanup()
 
 
-def run_charter(opts: RunOptions) -> list[Path]:
-    """Run the charter ``repeat`` times. Returns the run directories."""
+def prepare(test_dir: Path) -> Prepared:
+    """Bundle a test (or take an existing bundle) and check it, before anything starts."""
+    tmp = None
+    try:
+        if lab.is_bundle(test_dir):
+            bundle_dir = test_dir
+        else:
+            tmp = tempfile.TemporaryDirectory(prefix="cal-inputs-")
+            bundle_dir = Path(tmp.name) / "inputs"
+            lab.bundle(lab.load(test_dir), bundle_dir)
+        settings = lab.read_bundle(bundle_dir)
+        lab.check_bundle(bundle_dir, settings)
+    except Exception as e:
+        if tmp is not None:
+            tmp.cleanup()
+        if isinstance(e, ValueError) and not isinstance(e, config.ValidationError):
+            raise RunError(str(e)) from e
+        raise
+    return Prepared(
+        bundle_dir, settings, lab.product_view(settings), lab.charter_view(settings), tmp
+    )
+
+
+def run_test(opts: RunOptions) -> list[Path]:
+    """Run the test ``repeat`` times. Returns the run directories."""
+    prepared = prepare(opts.test_dir)
+    try:
+        return _run_prepared(opts, prepared)
+    finally:
+        prepared.close()
+
+
+def _run_prepared(opts: RunOptions, prepared: Prepared) -> list[Path]:
     from strands.models import BedrockModel
 
-    product_path = opts.product_dir / "product.yaml"
-    charter_path = charter_source(opts.product_dir, opts.charter_id, opts.charter_file)
-    product = config.load_product(product_path)
-    charter = config.load_charter(charter_path)
-    try:  # fail before anything starts, not after the agent's session
-        references.check_agent_inputs(product)
-        references.resolve(opts.product_dir, product, charter)
-        resolve_tools(product["target"].get("cli_tools", []))
-        faults.check(opts.product_dir, product, charter)
-    except ValueError as e:
-        raise RunError(str(e)) from e
-    product = effective_product(product, charter)
+    product, charter = prepared.product, prepared.charter
     models = resolve_models(product, opts.model_override)
     region = product["target"]["regions"][0]
 
@@ -253,17 +255,18 @@ def run_charter(opts: RunOptions) -> list[Path]:
         return BedrockModel(model_id=model_id, boto_session=platform)
 
     versions = {
-        "product": {"id": product["id"], "sha256": _sha256_file(product_path)},
-        "charter": {"id": charter["id"], "sha256": _sha256_file(charter_path)},
+        "test": {
+            "name": prepared.settings["name"],
+            "product": product["id"],
+            "sha256": lab.bundle_sha256(prepared.bundle_dir),
+        }
     }
     repeat = opts.repeat or charter.get("repeat", 1)
     run_dirs = []
     for i in range(1, repeat + 1):
         run_dir = _run_once(
             opts,
-            product,
-            charter,
-            charter_path,
+            prepared,
             models,
             region,
             identity,
@@ -378,22 +381,18 @@ def cleanup_run(
     return result
 
 
-def judge_and_report(
-    run_dir: Path, model: Any, model_id: str, fallbacks: list[Path] | tuple[Path, ...] = ()
-) -> Path:
+def judge_and_report(run_dir: Path, model: Any, model_id: str) -> Path:
     """Judge a finished run and render report.md. Returns the report path."""
     from customer_agent_lab.agents.judge.judge import judge_run
     from customer_agent_lab.report import write_report
 
-    judge_run(run_dir, model, model_id, fallbacks)
+    judge_run(run_dir, model, model_id)
     return write_report(run_dir)
 
 
 def _run_once(
     opts: RunOptions,
-    product: dict[str, Any],
-    charter: dict[str, Any],
-    charter_path: Path,
+    prepared: Prepared,
     models: dict[str, str],
     region: str,
     identity: TargetIdentity | None,
@@ -408,15 +407,11 @@ def _run_once(
         customer = agentcore_customer(role_arn, run_id, opts.agentcore_region or region)
     masker = Masker()
     store = EvidenceStore(opts.runs_root, run_id, masker)
-    # Exact charter bytes this run used, so the Judge reads the same version (sha256 matches).
-    snapshot = store.run_dir / "inputs" / "charter.yaml"
-    snapshot.parent.mkdir(exist_ok=True)
-    snapshot.write_bytes(charter_path.read_bytes())
-    # A product or charter may bring its own Judge rubric (ADR 0007, 0008); the Judge
-    # reads only the run dir, and the Customer Agent never sees it.
-    if rubric := rubric_file(opts.product_dir, charter):
-        (store.run_dir / "inputs" / "rubric.md").write_bytes(rubric.read_bytes())
-    references.snapshot(opts.product_dir, product, charter, store.run_dir)  # Judge only (ADR 0009)
+    # The inputs bundle (ADR 0013): merged settings and every file they name, including the
+    # Judge-only rubric and references. The Judge reads only this copy.
+    inputs = store.run_dir / "inputs"
+    lab.copy_bundle(prepared.bundle_dir, inputs)
+    product, charter, settings = prepared.product, prepared.charter, prepared.settings
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
     time_limit = TimeLimit(product["budget"]["max_minutes_per_run"] * 60)
@@ -425,7 +420,7 @@ def _run_once(
     http = httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30)
     outcome: dict[str, Any]
     usage: dict[str, int] = {}
-    guide = Guide(allowed, opts.product_dir, http, store)
+    guide = Guide(allowed, inputs, http, store)
     backend: Backend | None = None
     cli_tools = resolve_tools(product["target"].get("cli_tools", []))  # checked in run_charter
     try:
@@ -437,21 +432,23 @@ def _run_once(
             customer,
             cli_tools,
             # Sessions start before the fixtures; the agent's budget starts after them.
-            (product["budget"]["max_minutes_per_run"] + _setup_minutes(opts, product, charter))
+            (product["budget"]["max_minutes_per_run"] + _setup_minutes(inputs, product, charter))
             * 60,
         )
         if identity is None:
             identity = _identity_via(backend.command_runner)
         if mask_account_ids(product):
             masker.add_account(identity.account)
-        environment = _prepare_fixtures(opts, product, charter, customer, run_id, region, store)
+        environment = _prepare_fixtures(
+            opts, inputs, product, charter, customer, run_id, region, store
+        )
         workspace_files: list[str] = []
         if ws := product.get("workspace"):
             from customer_agent_lab.tools.api_exec import _local_writer
             from customer_agent_lab.workspace import copy_workspace
 
             writer = backend.file_writer or _local_writer(store)
-            workspace_files = copy_workspace(opts.product_dir / ws, writer, store)
+            workspace_files = copy_workspace(inputs / ws, writer, store)
         time_limit.restart()  # fixture setup does not count against the agent's budget
         for src in product["guide"]:
             try:
@@ -487,7 +484,7 @@ def _run_once(
         if backend.signin is not None:
             tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
         fault_ctl = _fault_controller(
-            opts, product, charter, customer, run_id, region, store, environment
+            opts, inputs, product, charter, customer, run_id, region, store, environment
         )
         if fault_ctl is not None and fault_ctl.agent_triggerable:
             tools.append(fault_ctl.make_tool())
@@ -502,7 +499,7 @@ def _run_once(
             console=backend.signin is not None,
             scripts=any(getattr(t, "tool_name", "") == "run_script" for t in tools),
             environment=environment,
-            method=_read_optional(opts.product_dir / "agent_method.md"),
+            method=_read_optional(inputs, settings.get("working_method")),
             workspace_files=workspace_files,
         )
         limits: dict[str, int] = {"turns": max_turns(opts, charter, product)}
@@ -558,14 +555,15 @@ def _run_once(
     return store.run_dir
 
 
-def _setup_minutes(opts: RunOptions, product: dict[str, Any], charter: dict[str, Any]) -> int:
+def _setup_minutes(inputs: Path, product: dict[str, Any], charter: dict[str, Any]) -> int:
     from customer_agent_lab import fixtures
 
-    return fixtures.setup_minutes(product, charter, opts.product_dir)
+    return fixtures.setup_minutes(product, charter, inputs)
 
 
 def _fault_controller(
     opts: RunOptions,
+    inputs: Path,
     product: dict[str, Any],
     charter: dict[str, Any],
     customer: Customer,
@@ -580,7 +578,7 @@ def _fault_controller(
     if customer.env is None:
         raise RunError("faults need target.account_role_arn (a separate test account)")
     return faults.FaultController(
-        opts.product_dir,
+        inputs,
         product,
         charter,
         store,
@@ -590,12 +588,13 @@ def _fault_controller(
     )
 
 
-def _read_optional(path: Path) -> str | None:
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+def _read_optional(base: Path, rel: str | None) -> str | None:
+    return (base / rel).read_text(encoding="utf-8") if rel else None
 
 
 def _prepare_fixtures(
     opts: RunOptions,
+    inputs: Path,
     product: dict[str, Any],
     charter: dict[str, Any],
     customer: Customer,
@@ -614,7 +613,7 @@ def _prepare_fixtures(
             customer.session(),
             product,
             charter,
-            opts.product_dir,
+            inputs,
             run_id,
             region,
             log=lambda m: store.record("note", f"fixture: {m}", data={"kind": "fixture"}),

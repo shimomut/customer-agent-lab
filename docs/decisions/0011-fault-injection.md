@@ -1,6 +1,6 @@
 # 0011: Fault injection by the harness
 
-- Status: accepted
+- Status: accepted; faults are now defined and triggered in one place, and every fault defined is used ([ADR 0013](0013-cascading-lab-yaml.md))
 - Date: 2026-12-15
 
 ## Context

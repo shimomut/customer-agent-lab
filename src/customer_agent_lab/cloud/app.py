@@ -1,7 +1,8 @@
 """AgentCore Runtime entrypoint. One code bundle serves both runtimes; ``CAL_ROLE`` selects:
 
 - ``customer``: starts a run in the background (async task, /ping reports HealthyBusy) and
-  returns its run_id at once. Product files are read from ``s3://$CAL_BUCKET/products/<id>/``;
+  returns its run_id at once. The client uploads the run's inputs bundle (merged lab.yaml
+  and the files it names, ADR 0013) to ``s3://$CAL_BUCKET/runs/<run_id>/inputs/`` first;
   evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends. While it
   runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` and new evidence files
   to ``runs/<run_id>/evidence/`` every minute, so operators can follow it
@@ -9,9 +10,8 @@
 - ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
 
 Payloads:
-  customer: {"product_id": "...", "charter_id": "...", "run_id"?: "...", "model"?: "...",
-             "approval"?: "<operator's standing approval for require_approval actions>",
-             "charter_yaml"?: "<charter file content; replaces charters/<charter_id>.yaml>"}
+  customer: {"run_id": "...", "model"?: "...",
+             "approval"?: "<operator's standing approval for require_approval actions>"}
   judge:    {"run_id": "...", "model"?: "..."}
 """
 
@@ -31,7 +31,7 @@ import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
-from customer_agent_lab.evidence import new_run_id, utcnow
+from customer_agent_lab.evidence import utcnow
 
 log = logging.getLogger("customer_agent_lab.cloud")
 
@@ -45,7 +45,6 @@ if _NATIVE_LIB.is_dir():
 app = BedrockAgentCoreApp()
 
 WORK = Path(os.environ.get("CAL_WORK_DIR", "/tmp/cal"))
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 
 
@@ -134,39 +133,30 @@ def _progress_loop(s3: Any, bucket: str, run_dir: Path, stop: threading.Event) -
 
 
 def _customer_run(
-    run_id: str,
-    product_id: str,
-    charter_id: str,
-    model: str | None,
-    task_id: int,
-    approval: str | None = None,
-    charter_yaml: str | None = None,
+    run_id: str, model: str | None, task_id: int, approval: str | None = None
 ) -> None:
-    from customer_agent_lab.runner import RunOptions, run_charter
+    from customer_agent_lab import lab
+    from customer_agent_lab.runner import RunOptions, run_test
     from customer_agent_lab.tools.journal import DenyAll, StandingApproval
 
     bucket = _env("CAL_BUCKET")
     s3 = boto3.client("s3")
     work = WORK / run_id
+    run_dir = work / "runs" / run_id
     stop = threading.Event()
     threading.Thread(
         target=_progress_loop,
-        args=(s3, bucket, work / "runs" / run_id, stop),
+        args=(s3, bucket, run_dir, stop),
         name="progress",
         daemon=True,
     ).start()
     try:
-        product_dir = work / "products" / product_id
-        if download_dir(s3, bucket, f"products/{product_id}", product_dir) == 0:
-            raise RuntimeError(f"product '{product_id}' not found in the platform bucket")
-        charter_file = None
-        if charter_yaml is not None:  # kept outside the product directory, like locally
-            charter_file = work / "charter-file.yaml"
-            charter_file.write_text(charter_yaml, encoding="utf-8")
+        inputs = run_dir / "inputs"
+        download_dir(s3, bucket, f"runs/{run_id}/inputs", inputs)
+        if not lab.is_bundle(inputs):
+            raise RuntimeError(f"no inputs bundle at runs/{run_id}/inputs/")
         opts = RunOptions(
-            product_dir=product_dir,
-            charter_id=charter_id,
-            charter_file=charter_file,
+            test_dir=inputs,
             runs_root=work / "runs",
             model_override=model,
             repeat=1,
@@ -182,7 +172,7 @@ def _customer_run(
             callback_handler=None,
             approvals=StandingApproval(approval) if approval else DenyAll(),
         )
-        run_charter(opts)
+        run_test(opts)
     except Exception as e:
         log.exception("run %s failed", run_id)
         _put_json(
@@ -198,64 +188,29 @@ def _customer_run(
         )
     finally:
         stop.set()
-        run_dir = work / "runs" / run_id
         if run_dir.exists():
             upload_dir(s3, run_dir, bucket, f"runs/{run_id}")
         shutil.rmtree(work, ignore_errors=True)
         app.complete_async_task(task_id)
 
 
-MAX_CHARTER_BYTES = 64 * 1024
-
-
-def _check_charter_yaml(text: Any, charter_id: str) -> None:
-    """A charter sent inline must be a valid charter whose id matches charter_id."""
-    import yaml
-
-    from customer_agent_lab import config
-
-    if not isinstance(text, str) or not 0 < len(text.encode()) <= MAX_CHARTER_BYTES:
-        raise ValueError(f"invalid 'charter_yaml' (1 to {MAX_CHARTER_BYTES} bytes)")
-    try:
-        charter = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        raise ValueError(f"invalid 'charter_yaml': {e}") from e
-    config.validate("charter", charter, source="charter_yaml")
-    if charter["id"] != charter_id:
-        raise ValueError(f"charter_yaml id '{charter['id']}' does not match '{charter_id}'")
-
-
 def _start_customer(payload: dict[str, Any]) -> dict[str, Any]:
-    product_id = _require(payload, "product_id", ID_RE)
-    charter_id = _require(payload, "charter_id", ID_RE)
-    run_id = payload.get("run_id") or new_run_id()
-    if not RUN_ID_RE.match(run_id):
-        raise ValueError("invalid 'run_id'")
+    run_id = _require(payload, "run_id", RUN_ID_RE)
     model = payload.get("model")
     approval = payload.get("approval")
     if approval is not None and (not isinstance(approval, str) or not 0 < len(approval) <= 1000):
         raise ValueError("invalid 'approval' (1 to 1000 characters)")
-    charter_yaml = payload.get("charter_yaml")
-    if charter_yaml is not None:
-        _check_charter_yaml(charter_yaml, charter_id)
     bucket = _env("CAL_BUCKET")
     _put_json(
         boto3.client("s3"),
         bucket,
         f"runs/{run_id}/status.json",
-        {
-            "run_id": run_id,
-            "status": "started",
-            "product_id": product_id,
-            "charter_id": charter_id,
-            "approval": approval,
-            "at": utcnow(),
-        },
+        {"run_id": run_id, "status": "started", "approval": approval, "at": utcnow()},
     )
     task_id = app.add_async_task("customer-run", {"run_id": run_id})
     threading.Thread(
         target=_customer_run,
-        args=(run_id, product_id, charter_id, model, task_id, approval, charter_yaml),
+        args=(run_id, model, task_id, approval),
         name=f"run-{run_id}",
         daemon=True,
     ).start()

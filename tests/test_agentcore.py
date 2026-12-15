@@ -130,12 +130,17 @@ def test_s3_sync_roundtrip_and_traversal_guard(tmp_path):
 def test_entrypoint_validates_payload(monkeypatch):
     monkeypatch.setenv("CAL_ROLE", "customer")
     monkeypatch.setenv("CAL_BUCKET", "bucket")
-    bad = cloud_app.invoke({"product_id": "../etc", "charter_id": "x"})
-    assert bad["status"] == "error" and "product_id" in bad["error"]
-    bad = cloud_app.invoke({"product_id": "example", "charter_id": "c", "run_id": "nope"})
+    bad = cloud_app.invoke({})
     assert bad["status"] == "error" and "run_id" in bad["error"]
+    bad = cloud_app.invoke({"run_id": "nope"})
+    assert bad["status"] == "error" and "run_id" in bad["error"]
+    bad = cloud_app.invoke({"run_id": RUN_ID, "approval": ""})
+    assert bad["status"] == "error" and "approval" in bad["error"]
     monkeypatch.setenv("CAL_ROLE", "judge")
     assert "run_id" in cloud_app.invoke({"run_id": "../../x"})["error"]
+
+
+RUN_ID = "20261209T000000Z-abcdef"
 
 
 def test_customer_start_returns_run_id(monkeypatch):
@@ -152,46 +157,72 @@ def test_customer_start_returns_run_id(monkeypatch):
         "Thread",
         lambda **kw: SimpleNamespace(start=lambda: started.append(kw["args"])),
     )
-    out = cloud_app.invoke({"product_id": "example", "charter_id": "first-time-setup"})
-    assert out["status"] == "started"
-    assert puts[0]["Key"] == f"runs/{out['run_id']}/status.json"
-    assert started[0][:3] == (out["run_id"], "example", "first-time-setup")
-    cloud_app.app.complete_async_task(started[0][4])
+    out = cloud_app.invoke({"run_id": RUN_ID, "approval": "ok by me"})
+    assert out == {"run_id": RUN_ID, "status": "started"}
+    assert puts[0]["Key"] == f"runs/{RUN_ID}/status.json"
+    assert started[0][0] == RUN_ID and started[0][3] == "ok by me"
+    cloud_app.app.complete_async_task(started[0][2])
 
 
-def test_customer_start_accepts_inline_charter(monkeypatch):
-    """cloud run --charter-file (#12) sends the charter text in the payload."""
-    monkeypatch.setenv("CAL_ROLE", "customer")
+def test_customer_run_uses_the_uploaded_inputs_bundle(tmp_path, monkeypatch):
+    """ADR 0013: the runtime runs from runs/<run_id>/inputs/, not from a product copy."""
+    from customer_agent_lab import lab, runner
+
     monkeypatch.setenv("CAL_BUCKET", "bucket")
-    started = []
-    monkeypatch.setattr(
-        cloud_app.boto3, "client", lambda name: SimpleNamespace(put_object=lambda **kw: None)
-    )
-    monkeypatch.setattr(
-        cloud_app.threading,
-        "Thread",
-        lambda **kw: SimpleNamespace(start=lambda: started.append(kw["args"])),
-    )
-    text = "id: one-off\npurpose: test\npersona: p\ngoal: g\nexit_criteria: [done]\n"
-    base = {"product_id": "example", "charter_id": "one-off"}
-    out = cloud_app.invoke({**base, "charter_yaml": text})
-    assert out["status"] == "started"
-    assert started[0][6] == text
-    cloud_app.app.complete_async_task(started[0][4])
+    monkeypatch.setenv("CAL_CODE_INTERPRETER_ID", "ci")
+    monkeypatch.setattr(cloud_app, "WORK", tmp_path / "work")
+    monkeypatch.setattr(cloud_app, "PROGRESS_SECONDS", 3600)
+    monkeypatch.setattr(cloud_app.boto3, "client", lambda name: SimpleNamespace())
+    uploaded, ran, done = [], [], []
 
-    for bad, msg in (
-        (text.replace("one-off", "other"), "does not match"),
-        ("id: one-off\n", "charter"),
-        ("a: [", "charter_yaml"),
-        ("", "charter_yaml"),
-    ):
-        res = cloud_app.invoke({**base, "charter_yaml": bad})
-        assert res["status"] == "error" and msg in res["error"], (bad, res)
+    def fake_download(s3, bucket, prefix, dest):
+        assert prefix == f"runs/{RUN_ID}/inputs"
+        lab.bundle(lab.load(EXAMPLE / "first-time-setup"), dest)
+        return 3
+
+    monkeypatch.setattr(cloud_app, "download_dir", fake_download)
+    monkeypatch.setattr(cloud_app, "upload_dir", lambda s3, d, b, prefix: uploaded.append(prefix))
+    monkeypatch.setattr(cloud_app, "_put_json", lambda *a: done.append(a))
+    monkeypatch.setattr(runner, "run_test", lambda opts: ran.append(opts))
+    monkeypatch.setattr(cloud_app.app, "complete_async_task", lambda task_id: None)
+    cloud_app._customer_run(RUN_ID, None, 1)
+    assert not done, done  # no error.json
+    [opts] = ran
+    assert opts.test_dir.name == "inputs" and opts.test_dir.parent.name == RUN_ID
+    assert opts.run_id == RUN_ID and opts.runs_root == opts.test_dir.parent.parent
+    assert uploaded == [f"runs/{RUN_ID}"]
+
+
+def test_cloud_run_uploads_inputs_before_starting(tmp_path, monkeypatch):
+    from customer_agent_lab import lab
+    from customer_agent_lab.cloud import client
+
+    bundle = tmp_path / "inputs"
+    lab.bundle(lab.load(EXAMPLE / "first-time-setup"), bundle)
+    calls = []
+    monkeypatch.setattr(client, "new_run_id", lambda: RUN_ID)
+    monkeypatch.setattr(
+        client, "upload_dir", lambda s3, d, b, prefix: calls.append(("upload", d, prefix)) or 2
+    )
+
+    def fake_invoke(session, arn, payload, run_id):
+        calls.append(("invoke", payload))
+        raise client.CloudError("stop here")
+
+    monkeypatch.setattr(client, "_invoke", fake_invoke)
+    session = SimpleNamespace(client=lambda name: SimpleNamespace())
+    platform = client.Platform("bucket", "arn:c", "arn:j")
+    with pytest.raises(client.CloudError, match="stop here"):
+        client.cloud_run(session, platform, bundle, None, 10, tmp_path, log=lambda m: None)
+    assert calls[0] == ("upload", bundle, f"runs/{RUN_ID}/inputs")
+    assert calls[1] == ("invoke", {"run_id": RUN_ID})
 
 
 def test_prompt_includes_naming_prefix():
-    product = config.load_product(EXAMPLE / "product.yaml")
-    charter = config.load_charter(EXAMPLE / "charters" / "first-time-setup.yaml")
+    from customer_agent_lab import lab
+
+    settings = lab.test_settings(lab.load(EXAMPLE / "first-time-setup"))
+    product, charter = lab.product_view(settings), lab.charter_view(settings)
     prompt = build_system_prompt(product, charter, "20261209T000000Z-ABCDEF")
     assert "Start every resource name with 'cal-'" in prompt
     assert "'cal-20261209t000000z-abcdef'" in prompt

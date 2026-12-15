@@ -1,6 +1,6 @@
 # 0001: Repository layout
 
-- Status: accepted
+- Status: accepted; the product directory layout (`products/<id>/product.yaml`, `charters/`) is superseded by [ADR 0013](0013-cascading-lab-yaml.md)
 - Date: 2026-12-09
 
 ## Context

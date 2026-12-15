@@ -28,7 +28,7 @@ charter, the Judge's rubric, and the output format.
   and deletes real cloud resources. Never point it at an account that holds anything
   you care about.
 - **Set spend limits.** Configure AWS Budgets in the test account in addition to the
-  per-run budget and time limits in the product definition.
+  per-run budget and time limits in the test settings.
 - **Operate only systems you are authorized to use.** The browser tool drives real
   websites; use it only on systems you own or have explicit permission to test.
 - Screenshots and recordings can contain account IDs and other identifiers; review
@@ -41,14 +41,15 @@ Requires [uv](https://docs.astral.sh/uv/) (Python 3.12 is installed automaticall
 ### Install without cloning (test authors)
 
 To write and run tests against an already deployed platform, install the CLI and keep
-your product directories anywhere:
+your tests anywhere, for example in a campaign directory of your own:
 
 ```bash
 uv tool install git+https://github.com/shimomut/customer-agent-lab@<version>   # the platform's version
 customer-agent-lab install-browser           # Chromium for local runs, once per machine
-customer-agent-lab new product my-product    # commented product.yaml + charters/
-customer-agent-lab new charter my-product first-run
+customer-agent-lab new my-product --shared   # commented lab.yaml shared by the tests below
+customer-agent-lab new my-product/first-run  # a test: its charter
 customer-agent-lab validate my-product
+customer-agent-lab show my-product/first-run # merged settings, and where each came from
 ```
 
 If you write tests with a coding agent, give it the bundled skill:
@@ -80,7 +81,7 @@ names (internal accounts, teams, hosts), list regular expressions, one per line,
 gitignored `.private-patterns` file at the repository root, or point `CAL_PRIVATE_PATTERNS`
 at a file elsewhere.
 
-### Run a charter locally
+### Run a test locally
 
 You need two AWS identities:
 
@@ -90,14 +91,15 @@ You need two AWS identities:
   with the model you choose.
 
 ```bash
-uv run customer-agent-lab run products/example --charter first-time-setup \
+uv run customer-agent-lab run products/example/first-time-setup \
   --target-profile <test-account-profile> \
   --platform-profile <bedrock-profile> --bedrock-region us-west-2 \
   --model <bedrock-model-or-inference-profile-id>
 ```
 
-Or put `TARGET_PROFILE`, `PLATFORM_PROFILE`, and `MODEL` in a gitignored `local.mk`
-and run `make run` (`make runs` lists past runs).
+The profiles, region, and model can be defaults in a `lab.yaml` (`run:` section) above the
+test, for example in your campaign directory. Or put `TARGET_PROFILE`, `PLATFORM_PROFILE`,
+and `MODEL` in a gitignored `local.mk` and run `make run` (`make runs` lists past runs).
 
 The CLI shows the target identity and asks for confirmation before starting. Evidence
 is written to `runs/<run_id>/` (`manifest.json`, `evidence/`, `journal.jsonl`), which
@@ -118,11 +120,12 @@ make cdk-deploy PLATFORM_PROFILE=<profile>
 make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-profile-id>
 ```
 
-`cloud-run` uploads the product to S3, starts the run on AgentCore, judges it, and downloads
+`cloud-run` uploads the test's inputs (merged settings and the files they name) to S3,
+starts the run on AgentCore, judges it, and downloads
 the run to `runs/<run_id>/`, then the Janitor deletes what the run created (result in
 `janitor.json`; `make cloud-cleanup RUN_ID=...` / `make cloud-sweep` run it by hand, with
 `ARGS=--dry-run` to preview). By default the customer role lives in the platform account and
-is limited to S3 buckets named with the product's `resource_name_prefix`; it cannot create a
+is limited to S3 buckets named with the test's `target.resource_name_prefix`; it cannot create a
 bucket without the `product` and `run_id` tags. Use a dedicated account. Setting
 `target.account_role_arn` makes local runs assume that role instead (see
 [ADR 0006](docs/decisions/0006-test-account-isolation.md)).
@@ -139,10 +142,10 @@ For products that create IAM roles or clusters, use a dedicated test account
    `make test-account-deploy TEST_PROFILE=<profile> TEST_STACK_ARGS="PlatformCustomerRuntimeRoleArn=... PlatformJanitorRoleArn=..."`
 3. Set `target.account_role_arn` to the stack's `CustomerRoleArn` output.
 
-Products can also list `target.cli_tools` (`kubectl`, `helm`), allow scripts
+Tests can also list `target.cli_tools` (`kubectl`, `helm`), allow scripts
 (`target.allow_scripts`, AgentCore only), and define fixtures that the harness creates
-before the agent starts. Keep non-public product directories outside this repository and
-pass their path.
+before the agent starts. Keep non-public settings outside this repository, in a `lab.yaml`
+in a parent directory of your tests.
 
 ### Separate platform deployments
 
@@ -163,12 +166,12 @@ and redacted from evidence, and the model never sees it. Disable with `--no-cons
 
 | File | Purpose | Schema |
 |---|---|---|
-| `products/<product>/product.yaml` | Guide sources, target account/region, allowed domains, budget, models | [product](schemas/product.schema.json) |
-| `products/<product>/charters/<id>.yaml` | Exploratory test instruction (not a script) | [charter](schemas/charter.schema.json) |
+| `lab.yaml` (any level) | Settings, merged from parent directories down; the child wins. A directory whose settings are complete (guide, target, budget, models, and a `charter`, the exploratory instruction) is a test | [lab](schemas/lab.schema.json) |
+| `runs/<run_id>/inputs/` | The merged settings and every file they name, as the run used them | [lab](schemas/lab.schema.json) |
 | `runs/<run_id>/manifest.json` | Evidence collected in one run | [manifest](schemas/manifest.schema.json) |
 | `runs/<run_id>/report.json` | Judge verdict and findings | [report](schemas/report.schema.json), [finding](schemas/finding.schema.json) |
 
-Products and charters are configuration data; adding one requires no redeployment.
+Settings are configuration data; adding a test requires no redeployment.
 The files in `products/example/` are samples with placeholder values.
 
 To write your own tests, read the [user guide](docs/user-guide.md).
@@ -177,8 +180,8 @@ To write your own tests, read the [user guide](docs/user-guide.md).
 
 ```
 src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidence store, CLI
-schemas/                  JSON Schema for product, charter, finding, manifest, report
-products/example/         Sample product definition and charter
+schemas/                  JSON Schema for lab.yaml, finding, manifest, report
+products/example/         Sample lab.yaml settings and two tests
 tests/                    Unit tests
 docs/                     Design, architecture, user guide, decision records
 infra/platform/           CDK app for the AgentCore platform (runtimes, Lambdas)

@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../../schemas/lab.schema.json
+# A sample test. Everything except the charter comes from ../lab.yaml. Run it with:
+#   customer-agent-lab run products/example/first-time-setup --target-profile <profile>
+charter:
+  purpose: test
+  persona: A developer using Amazon S3 for the first time, comfortable with basic AWS operations
+  goal: Follow the getting-started guide to create a bucket, upload an object, download it, and clean up
+  value_to_verify:
+    - Getting started takes only a few steps
+  focus:
+    - Whether error messages help identify the root cause
+  rough_flow:
+    - Create a bucket
+    - Upload an object
+    - Download the object
+    - Clean up
+  constraints:
+    forbidden_actions:
+      - Making a bucket or object public
+      - Modifying resources not created in this run
+    require_approval: []
+  exit_criteria:
+    - Goal achieved
+    - Failed at the same point three times in a row
+    - Budget or time limit reached
+repeat: 1

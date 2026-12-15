@@ -1,32 +1,33 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/customer-agent-lab/schemas/product.schema.json",
-  "title": "Product definition",
-  "description": "Describes a product under test: where its guide lives, which account/region to target, what the agent may reach, and per-run limits.",
+  "$id": "https://github.com/customer-agent-lab/schemas/lab.schema.json",
+  "title": "lab.yaml",
+  "description": "Settings for customer-agent-lab (ADR 0013). The same file name is used at any directory level. Files are merged from the top down and the child wins: mappings merge key by key, scalars and lists are replaced, and null removes an inherited key. A directory whose merged settings are complete is a test. Names and IDs only: never put credentials here.",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "id",
-    "name",
+    "product",
     "guide",
     "target",
     "allowed_domains",
     "budget",
     "tags",
-    "model"
+    "model",
+    "charter"
   ],
   "properties": {
-    "id": {
-      "$ref": "#/$defs/slug",
-      "description": "Short identifier of the product, used in reports and the run's records. Usually also the `product` tag value. Lowercase letters, digits, and hyphens.",
-      "examples": [
-        "example"
-      ]
+    "root": {
+      "type": "boolean",
+      "description": "Stop looking for lab.yaml in parent directories. Without it the search stops at the home directory (included) or the filesystem root."
     },
     "name": {
+      "$ref": "#/$defs/slug",
+      "description": "Test name, used in reports and the run's records. Default: the test directory's name."
+    },
+    "product": {
       "type": "string",
       "minLength": 1,
-      "description": "Human-readable product name, shown to the agents and in reports.",
+      "description": "Human-readable name of the system under test, shown to the agents and in reports.",
       "examples": [
         "Amazon S3"
       ]
@@ -48,7 +49,7 @@
               "s3",
               "file"
             ],
-            "description": "url: public web page (its host must be in allowed_domains). file: path relative to the product directory. s3: reserved for objects in the platform bucket; not supported yet."
+            "description": "url: public web page (its host must be in allowed_domains). file: path relative to the lab.yaml that sets it. s3: reserved for objects in the platform bucket; not supported yet."
           },
           "value": {
             "type": "string",
@@ -158,10 +159,6 @@
     "budget": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "max_usd_per_run",
-        "max_minutes_per_run"
-      ],
       "properties": {
         "max_usd_per_run": {
           "type": "number",
@@ -171,20 +168,25 @@
         "max_minutes_per_run": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Time limit for the Customer Agent's session, enforced by the harness. Fixture setup does not count against it."
+          "description": "Time limit for the Customer Agent's session, enforced by the harness. Fixture setup does not count against it. At most 450, so a cloud run fits in one AgentCore Runtime session (8 hours) with time for setup and judging.",
+          "maximum": 450
         },
         "max_total_tokens_per_run": {
           "type": "integer",
           "exclusiveMinimum": 0,
           "description": "Cap on cumulative model tokens (input + output) for the Customer Agent."
         },
-        "max_turns_per_run": {
+        "max_turns": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Default cap on Customer Agent model calls for this product's charters (default 150); a charter's budget.max_turns overrides it."
+          "description": "Cap on Customer Agent model calls (default 150)."
         }
       },
-      "description": "Per-run limits. A charter may override some of them (charter budget)."
+      "description": "Per-run limits.",
+      "required": [
+        "max_usd_per_run",
+        "max_minutes_per_run"
+      ]
     },
     "tags": {
       "type": "object",
@@ -202,8 +204,8 @@
       ],
       "properties": {
         "product": {
-          "type": "string",
-          "description": "Product tag value; usually the product id."
+          "$ref": "#/$defs/slug",
+          "description": "Product tag value: which system under test the resources belong to."
         }
       }
     },
@@ -239,41 +241,6 @@
       },
       "description": "Bedrock model or inference profile IDs for each agent (D7). The --model option of run and cloud run overrides all of them."
     },
-    "fixtures": {
-      "type": "object",
-      "description": "Preconditions the harness creates before the Customer Agent starts (ADR 0007). Charters refer to them by name.",
-      "propertyNames": {
-        "$ref": "#/$defs/slug"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/fixture"
-      }
-    },
-    "faults": {
-      "type": "object",
-      "description": "Named faults the harness can inject during a run, such as a hardware error or a failing health check (ADR 0011). Charters choose which ones to use and when. The Customer Agent never sees their scripts or descriptions. Needs target.account_role_arn.",
-      "propertyNames": {
-        "$ref": "#/$defs/slug"
-      },
-      "additionalProperties": {
-        "$ref": "#/$defs/fault"
-      }
-    },
-    "judge_references": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
-        "description": "File name in the product's references/ folder."
-      },
-      "description": "Judge-only reference files for every charter of this product: file names in references/ (internal behavior notes, expected values). Snapshotted into the run, listed in the report, and never shown to the Customer Agent (ADR 0009). UTF-8 text, 256 KB in total per run."
-    },
-    "workspace": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
-      "description": "Directory in the product directory whose files are copied into the Customer Agent's working directory (under the same name) before it starts: the operator's own tools for the persona, such as a load generator. Up to 300 files and 5 MB. Recorded as evidence."
-    },
     "evidence": {
       "type": "object",
       "additionalProperties": false,
@@ -285,6 +252,189 @@
         }
       },
       "description": "How evidence is recorded."
+    },
+    "charter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "persona",
+        "goal",
+        "exit_criteria"
+      ],
+      "description": "What the Customer Agent is asked to do: an exploratory instruction, not a script (D4). Shown to the Customer Agent and the Judge.",
+      "properties": {
+        "purpose": {
+          "enum": [
+            "test",
+            "doc-review",
+            "reproduce",
+            "demo",
+            "workshop",
+            "permission"
+          ],
+          "description": "Use case. Selects the built-in Judge rubric (unless rubric is set) and the report format. Default test. Only test has a built-in rubric so far; other purposes need a rubric.",
+          "default": "test"
+        },
+        "persona": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Who the Customer Agent plays: role, experience, and what they already know. Shown to the agent and to the Judge.",
+          "examples": [
+            "An engineer who has used AWS before but never this service."
+          ]
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the persona wants to achieve, in their own terms. Whether the goal was achieved is the pass criterion.",
+          "examples": [
+            "Store a file in the cloud and share it with a teammate."
+          ]
+        },
+        "value_to_verify": {
+          "$ref": "#/$defs/strings",
+          "description": "The value the product promises, which the agent should check it can actually experience. Shown to the agent and to the Judge."
+        },
+        "focus": {
+          "$ref": "#/$defs/strings",
+          "description": "Areas to pay special attention to (optional). Shown to the agent and to the Judge."
+        },
+        "rough_flow": {
+          "$ref": "#/$defs/strings",
+          "description": "Optional rough outline of how a customer would proceed. Not a script: the agent adapts it."
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "forbidden_actions": {
+              "$ref": "#/$defs/strings",
+              "description": "Actions the agent must never take, stated in customer terms. Also passed to the browser tool. Do not forbid ways a real customer could reach a precondition."
+            },
+            "require_approval": {
+              "$ref": "#/$defs/strings",
+              "description": "High-impact actions the agent must ask a human about first (request_approval). Locally the operator answers in the terminal; cloud runs need --approve, which approves every request with a recorded statement."
+            }
+          },
+          "description": "What the agent must not do, or must ask before doing."
+        },
+        "exit_criteria": {
+          "$ref": "#/$defs/strings",
+          "minItems": 1,
+          "description": "When the agent stops and calls finish: the goal is achieved, it is stuck, or a limit is reached. At least one."
+        }
+      }
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1,
+      "description": "How many times to run the test (each run gets its own run_id). --repeat overrides it."
+    },
+    "working_method": {
+      "$ref": "#/$defs/path",
+      "description": "Markdown file with how the persona works (habits, tools they prefer), added to the Customer Agent's instructions."
+    },
+    "workspace": {
+      "$ref": "#/$defs/path",
+      "description": "Directory whose files are copied into the Customer Agent's working directory before it starts: the persona's own tools or data, such as a load generator. Up to 300 files and 5 MB. Recorded as evidence."
+    },
+    "rubric": {
+      "$ref": "#/$defs/path",
+      "description": "Judge-only rubric (Markdown) that replaces the built-in one for the purpose. Use it for expected outcomes the Customer Agent must not see (ADR 0008)."
+    },
+    "references": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/path"
+      },
+      "description": "Judge-only reference files (internal behavior notes, expected values). Snapshotted into the run, listed in the report, and never shown to the Customer Agent (ADR 0009). UTF-8 text, 256 KB in total per run. A child lab.yaml replaces the whole list."
+    },
+    "fixtures": {
+      "type": "object",
+      "description": "Preconditions the harness creates before the Customer Agent starts (ADR 0007). Every fixture defined here is created; set one to null in a child lab.yaml to drop it. Needs target.account_role_arn.",
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/fixture"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "faults": {
+      "type": "object",
+      "description": "Faults the harness injects during the run, such as a hardware error or a failing health check (ADR 0011). Every fault defined here is used; set one to null to drop it. The Customer Agent never sees their scripts or descriptions. Needs target.account_role_arn.",
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/fault"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Defaults for local commands (run, fixtures, cleanup, judge). Names and IDs only, never credentials. Command-line options win.",
+      "properties": {
+        "target_profile": {
+          "$ref": "#/$defs/name",
+          "description": "AWS profile for the dedicated test account (--target-profile). Also used by fixtures and cleanup."
+        },
+        "platform_profile": {
+          "$ref": "#/$defs/name",
+          "description": "AWS profile used to call Amazon Bedrock (--platform-profile). Also used by judge."
+        },
+        "bedrock_region": {
+          "$ref": "#/$defs/region",
+          "description": "Region for Amazon Bedrock calls (--bedrock-region). Not the region under test, which is target.regions."
+        },
+        "model": {
+          "$ref": "#/$defs/name",
+          "description": "Bedrock model or inference profile ID for all agents (--model). Overrides model."
+        }
+      }
+    },
+    "cloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Defaults for cloud commands: the deployed AgentCore platform. Command-line options win.",
+      "properties": {
+        "profile": {
+          "$ref": "#/$defs/name",
+          "description": "AWS profile for the platform account (--profile)."
+        },
+        "region": {
+          "$ref": "#/$defs/region",
+          "description": "Platform region (--region)."
+        },
+        "stack": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9-]{0,127}$",
+          "description": "Platform stack name (--stack). CustomerAgentLabPlatform, or CustomerAgentLabPlatform-<name> for a named deployment."
+        },
+        "model": {
+          "$ref": "#/$defs/name",
+          "description": "Bedrock model or inference profile ID for `cloud run` (--model)."
+        }
+      }
+    },
+    "runs_dir": {
+      "$ref": "#/$defs/path",
+      "description": "Where runs are written and read (--runs-dir). Default: ./runs in the current directory."
     }
   },
   "$defs": {
@@ -316,7 +466,7 @@
         },
         "parameters_file": {
           "type": "string",
-          "description": "JSON file (relative to the product directory) in CloudFormation's [{ParameterKey, ParameterValue}] form. Values may use {run_id}, {run_id_short}, {region}, and {fixture:<name>.<OutputKey>} (an output of another fixture of the same charter, which is then created first)."
+          "description": "JSON file (relative to the lab.yaml that defines the fixture) in CloudFormation's [{ParameterKey, ParameterValue}] form. Values may use {run_id}, {run_id_short}, {region}, and {fixture:<name>.<OutputKey>} (an output of another fixture of the same test, which is then created first)."
         },
         "capabilities": {
           "type": "array",
@@ -434,12 +584,13 @@
         "script",
         "description"
       ],
-      "description": "One fault: a script the harness runs with the test account's customer credentials.",
+      "description": "One fault: a script the harness runs with the test account's customer credentials, by time (after_minutes), by the agent (agent_can_trigger), or both, whichever comes first. Set at least one of them. Each fault runs at most once per run.",
       "properties": {
         "script": {
           "type": "string",
-          "pattern": "^faults/[A-Za-z0-9][A-Za-z0-9_./-]*\\.(py|sh)$",
-          "description": "Script under faults/ in the product directory. .py runs with the harness's Python (boto3 available), .sh with bash. Environment: AWS credentials, CAL_RUN_ID, CAL_RUN_ID_SHORT, CAL_REGION, CAL_TAGS (JSON; tag anything you create), CAL_FIXTURES (JSON fixture outputs), CAL_FAULT. Exit 0 when the fault is in place."
+          "minLength": 1,
+          "pattern": "\\.(py|sh)$",
+          "description": "Script path, relative to the lab.yaml that defines the fault. It must not be inside a folder the Customer Agent sees (guide files, workspace). .py runs with the harness's Python (boto3 available), .sh with bash. Environment: AWS credentials, CAL_RUN_ID, CAL_RUN_ID_SHORT, CAL_REGION, CAL_TAGS (JSON; tag anything you create), CAL_FIXTURES (JSON fixture outputs), CAL_FAULT. Exit 0 when the fault is in place."
         },
         "description": {
           "type": "string",
@@ -457,8 +608,54 @@
           "type": "boolean",
           "default": false,
           "description": "Require the operator's approval before each injection (terminal locally, --approve for cloud runs)."
+        },
+        "after_minutes": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Inject this many minutes after the agent's session starts (fixture time does not count)."
+        },
+        "agent_can_trigger": {
+          "type": "boolean",
+          "description": "Give the agent a trigger_fault tool that names this fault (names only, no details). Use when the persona would plausibly cause the condition, such as in a resilience test."
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "after_minutes"
+          ]
+        },
+        {
+          "required": [
+            "agent_can_trigger"
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "A list of non-empty strings."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^\\s]+$",
+      "description": "A profile name or model ID."
+    },
+    "region": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$",
+      "description": "An AWS region, e.g. us-west-2."
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A file or directory path. Relative paths are relative to the lab.yaml that sets them."
     }
   }
 }

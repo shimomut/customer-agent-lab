@@ -25,10 +25,14 @@ and by the `make hooks` git hooks) flags non-placeholder account IDs and private
 ## Decisions
 
 Follow the founding decisions D1–D14 in [ADR 0000](docs/decisions/0000-founding-decisions.md)
-and later ADRs as-is. To change one, propose it with reasoning; once accepted, record it as
+and later ADRs as-is ([index](docs/decisions/README.md)). To change one, propose it with reasoning; once accepted, record it as
 an ADR in `docs/decisions/NNNN-title.md`. Answers to open questions about AgentCore go there
 too (see ADR 0004). Do not implement AgentCore features from guesses — check current
 official docs first.
+
+ADRs keep the reasons and are not rewritten; a later ADR that changes one adds a status
+note to it. design.md, architecture.md, and the user guide describe the current state:
+update them in the same change as the code, and link the ADR for the why.
 
 ## Layout
 
@@ -45,8 +49,9 @@ Agent code is the `customer_agent_lab` package under `src/`. Lambdas are in
 uv sync && uv run playwright install chromium    # install (Python 3.12)
 uv run pytest                                    # tests
 uv run ruff check . && uv run ruff format .      # lint + format
-uv run customer-agent-lab validate products/*/   # validate product/charter files
-uv run customer-agent-lab new product|charter ... # scaffold commented product/charter files
+uv run customer-agent-lab validate products/     # validate lab.yaml files and tests (ADR 0013)
+uv run customer-agent-lab new <dir> [--shared]   # scaffold a commented lab.yaml
+uv run customer-agent-lab show <dir>             # merged settings and where each came from
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
 uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)
