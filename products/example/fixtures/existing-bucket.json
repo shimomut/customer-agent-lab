@@ -1,0 +1,4 @@
+[
+  {"ParameterKey": "BucketName", "ParameterValue": "cal-{run_id_short}-existing"},
+  {"ParameterKey": "Region", "ParameterValue": "{region}"}
+]

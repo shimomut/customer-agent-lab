@@ -37,6 +37,9 @@ my-product/
 └── <workspace>/          # optional, files copied into the agent's working directory
 ```
 
+[`products/example/`](../products/example/) shows every file and option, with the
+optional ones commented out.
+
 Keep product directories for non-public work **outside this repository**, and pass their
 path to the CLI. Products are configuration data, so adding one needs no redeployment.
 

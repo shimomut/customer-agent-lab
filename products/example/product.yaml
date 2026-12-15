@@ -1,7 +1,11 @@
 # yaml-language-server: $schema=../../schemas/product.schema.json
 # Sample product definition. Safe to publish: placeholders only.
 # Real product definitions (account IDs, role names, non-public stages) belong
-# outside this repository, e.g. in the platform S3 bucket.
+# outside this repository; pass their directory to the CLI.
+#
+# Everything below `model:` is optional. Commented-out blocks show each feature; they
+# need a separate test account (target.account_role_arn) unless noted. See
+# docs/user-guide.md and the field descriptions in schemas/product.schema.json.
 id: example
 name: Amazon S3 (example)
 guide:
@@ -9,21 +13,68 @@ guide:
     value: https://docs.aws.amazon.com/AmazonS3/latest/userguide/GetStartedWithS3.html
 target:
   # Omit account_role_arn to use the platform's customer role (same account, ADR 0006).
-  # Set it to have local runs assume a customer-like role, e.g. in a separate test account:
+  # Set it to have runs assume a customer-like role in a separate test account (ADR 0007):
   # account_role_arn: arn:aws:iam::<test-account-id>:role/<customer-like-role>
   regions: [us-west-2]
   stage: prod
   resource_name_prefix: cal   # the customer role only allows S3 buckets named cal-*
   endpoint_overrides: {}
+  # CLI tools besides the AWS CLI: presets by name, or your own definition (ADR 0010).
+  # cli_tools:
+  #   - kubectl
+  #   - name: examplectl
+  #     version: 1.2.3
+  #     url: https://<official-release-url>/examplectl-linux-arm64.tar.gz
+  #     sha256: <sha256-of-the-download>
+  #     archive_member: examplectl/bin/examplectl
+  #     allowed_subcommands: [list, describe]
+  #     file_options: [--config]
+  # Let the agent run its own bash/python scripts (AgentCore backend only, ADR 0007).
+  # allow_scripts: true
 allowed_domains:
   - docs.aws.amazon.com
   - console.aws.amazon.com
   - signin.aws.amazon.com
 budget:
-  max_usd_per_run: 5
-  max_minutes_per_run: 30
+  max_usd_per_run: 5          # told to the agent; the test account's Budget is the hard limit
+  max_minutes_per_run: 30     # enforced
+  # max_total_tokens_per_run: 2000000
+  # max_turns_per_run: 150
 tags:
   product: example
 model:
   customer_agent: <bedrock-model-or-inference-profile-id>
   judge: <bedrock-model-or-inference-profile-id>
+  # browser_operator: <bedrock-model-or-inference-profile-id>
+
+# Account IDs are masked in evidence by default. Turn off only for internal testing,
+# when the feature team needs real ARNs. Credentials are always redacted.
+evidence:
+  mask_account_ids: true
+
+# Files from workspace/ are copied into the agent's working directory: the persona's own
+# tools or data. Works with the default (same-account) setup.
+# workspace: workspace
+
+# Judge-only reference files for every charter (ADR 0009). The charter
+# share-with-teammate.yaml uses references/ per charter instead.
+# judge_references: [s3-sharing-notes.md]
+
+# Preconditions the harness creates before the agent starts (ADR 0007). A charter lists
+# the ones it needs under `fixtures:`.
+# fixtures:
+#   existing-bucket:
+#     type: cloudformation
+#     description: A bucket the customer already uses, with a few objects in it.
+#     template_url: https://<public-template-url>/existing-bucket.yaml
+#     parameters_file: fixtures/existing-bucket.json
+#     timeout_minutes: 15
+
+# Conditions the harness injects during a run, hidden from the agent (ADR 0011).
+# A charter lists the ones it uses under `faults:`.
+# faults:
+#   deny-uploads:
+#     script: faults/deny-uploads.py
+#     description: Adds a bucket policy that denies PutObject for a few minutes.
+#     timeout_minutes: 5
+#     high_impact: false
