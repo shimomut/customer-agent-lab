@@ -48,6 +48,7 @@ def build_customer_agent(
     scripts: bool = False,
     environment: list[dict[str, Any]] | None = None,
     method: str | None = None,
+    workspace_files: list[str] | None = None,
 ) -> Agent:
     kwargs: dict[str, Any] = {}
     if callback_handler is not None:
@@ -63,6 +64,7 @@ def build_customer_agent(
             scripts=scripts,
             environment=environment,
             method=method,
+            workspace_files=workspace_files,
         ),
         hooks=hooks,
         name="customer-agent",

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from customer_agent_lab import config
@@ -66,7 +67,11 @@ def sync_products(session: boto3.Session, platform: Platform, product_dirs: list
 
 
 def _invoke(session: boto3.Session, arn: str, payload: dict[str, Any], run_id: str) -> dict:
-    client = session.client("bedrock-agentcore")
+    # Judging is synchronous and takes minutes; the default 60 s read timeout is too short.
+    client = session.client(
+        "bedrock-agentcore",
+        config=Config(read_timeout=900, connect_timeout=30, retries={"max_attempts": 1}),
+    )
     resp = client.invoke_agent_runtime(
         agentRuntimeArn=arn,
         runtimeSessionId=f"cal-{run_id}-{uuid.uuid4().hex[:12]}",  # >= 33 characters
@@ -104,12 +109,15 @@ def cloud_run(
     cleanup: bool = True,
     janitor_target: dict[str, str] | None = None,
     mask_accounts: bool = True,
+    approval: str | None = None,
 ) -> Path:
     """Run a charter in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
     payload: dict[str, Any] = {"product_id": product_id, "charter_id": charter_id, "run_id": run_id}
     if model:
         payload["model"] = model
+    if approval:
+        payload["approval"] = approval
     started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
     log(f"started run {started.get('run_id', run_id)}")
 

@@ -107,6 +107,17 @@ Products can also list `target.cli_tools` (`kubectl`, `helm`), allow scripts
 before the agent starts. Keep non-public product directories outside this repository and
 pass their path.
 
+### Separate platform deployments
+
+To run unrelated work without touching a running platform, deploy a named copy: add
+`DEPLOYMENT=<name>` (lowercase letters and digits) to the `cdk-*`, `cloud-*`, and
+`test-account-deploy` targets. It gets its own stack (`CustomerAgentLabPlatform-<name>`),
+runtimes, sandbox, bucket prefix (`cal<name>`), targets file
+(`infra/platform/targets-<name>.json`), and test-account roles
+(`customer-agent-lab-<name>-*`). Its runs tag resources with `deployment=<name>`, and each
+deployment's Janitor deletes only resources with its own `deployment` tag (none for the
+default deployment). The default deployment keeps its original names.
+
 The Customer Agent can sign in to the AWS Management Console as the customer role
 (`sign_in_to_console`). The login URL is a short-lived secret: it is opened in the browser
 and redacted from evidence, and the model never sees it. Disable with `--no-console`.

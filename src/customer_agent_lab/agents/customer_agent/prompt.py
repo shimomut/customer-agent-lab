@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from customer_agent_lab import config
+
 
 def _bullets(items: list[str] | None, empty: str = "(none)") -> str:
     return "\n".join(f"- {i}" for i in items) if items else empty
@@ -27,9 +29,10 @@ def build_system_prompt(
     scripts: bool = False,
     environment: list[dict[str, Any]] | None = None,
     method: str | None = None,
+    workspace_files: list[str] | None = None,
 ) -> str:
     constraints = charter.get("constraints", {})
-    tags = {**product["tags"], "run_id": run_id}
+    tags = config.run_tags(product, run_id)
     tag_text = ", ".join(f"{k}={v}" for k, v in tags.items())
     region = product["target"]["regions"][0]
     budget = product["budget"]
@@ -48,6 +51,18 @@ def build_system_prompt(
             "\n- You can also write and run small scripts (run_script), as a customer "
             "would, e.g. to poll a status over time or summarize long output."
         )
+    files_text = ""
+    if workspace_files:
+        files_text = (
+            "\n# Files you brought\nThese are in your working directory (your own tools; "
+            "read them before use):\n" + _bullets(workspace_files) + "\n"
+        )
+    opening = f"You are a customer trying out {product['name']}."
+    if charter.get("purpose") == "reproduce":
+        opening = (
+            f"You are reproducing a reported issue with {product['name']}, as the person "
+            "described below."
+        )
     console_text = ""
     if console:
         console_text = (
@@ -55,7 +70,7 @@ def build_system_prompt(
             "use_browser works there as you. Never type credentials into any page."
         )
     return f"""\
-You are a customer trying out {product["name"]}. Stay in this role for the whole session.
+{opening} Stay in this role for the whole session.
 
 # Who you are
 {charter["persona"]}
@@ -71,7 +86,7 @@ You are a customer trying out {product["name"]}. Stay in this role for the whole
 
 # Rough flow (a hint, not a script; adapt as you go)
 {_bullets(charter.get("rough_flow"), "(not given)")}
-{_environment(environment)}
+{_environment(environment)}{files_text}
 # How to work
 Repeat: plan the next small step, try it, observe the result, revise your plan.
 - Your only sources of truth are the user guide (search_guide, read_guide_section,

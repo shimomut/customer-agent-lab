@@ -38,3 +38,4 @@ local.mk
 
 # Test-account ARNs for the platform stack (ADR 0007)
 infra/platform/targets.json
+infra/platform/targets-*.json

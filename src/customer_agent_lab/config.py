@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from functools import cache
 from importlib import resources
 from pathlib import Path
@@ -68,3 +69,12 @@ def load_product(path: str | Path) -> dict[str, Any]:
 
 def load_charter(path: str | Path) -> dict[str, Any]:
     return load("charter", path)
+
+
+def run_tags(product: dict[str, Any], run_id: str) -> dict[str, str]:
+    """Tags for every resource a run creates (D12). A named platform deployment
+    (``CAL_DEPLOYMENT``) adds ``deployment`` so its Janitor can tell its runs apart."""
+    tags = {**product["tags"], "run_id": run_id}
+    if deployment := os.environ.get("CAL_DEPLOYMENT"):
+        tags["deployment"] = deployment
+    return tags
