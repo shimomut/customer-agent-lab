@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from customer_agent_lab import config
+from customer_agent_lab.lambdas.janitor import FIXTURE_STACK_PREFIX
 
 POLL_SECONDS = 30
 TERMINAL_OK = {"CREATE_COMPLETE"}
@@ -109,12 +110,17 @@ def failure_reasons(cfn: Any, stack_id: str, depth: int = 0) -> list[str]:
     return reasons
 
 
+def stack_name(fixture: str, run_id: str) -> str:
+    """Fixture stack name. The Janitor finds console stacks built on it by this prefix."""
+    return f"{FIXTURE_STACK_PREFIX}-{fixture}-{short_id(run_id)}"
+
+
 class _Pending:
     """One fixture stack being created."""
 
     def __init__(self, name: str, spec: dict[str, Any], run_id: str) -> None:
         self.name, self.spec = name, spec
-        self.stack_name = f"cal-{name}-{short_id(run_id)}"
+        self.stack_name = stack_name(name, run_id)
         self.stack_id = ""
         self.deadline = 0.0
         self.last_status = ""
@@ -225,7 +231,7 @@ def prepare(
         {
             "name": n,
             "description": defined[n].get("description", ""),
-            "stack_name": f"cal-{n}-{short_id(run_id)}",
+            "stack_name": stack_name(n, run_id),
             "outputs": outputs[n],
         }
         for n in names

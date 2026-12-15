@@ -5,6 +5,7 @@ from typing import ClassVar
 
 import pytest
 
+from customer_agent_lab import fixtures
 from customer_agent_lab.lambdas import janitor
 
 RUN = "20261209T120000Z-abc123"
@@ -296,9 +297,26 @@ def test_untagged_stacks_named_for_the_run_are_deleted_first():
         f"arn:stack/console-cal-hp-a-{short}-addon",
         f"arn:stack/cal-hp-a-{short}",
     ]
-    assert janitor.named_for_run(f"cal-{short}-x", "cal", RUN)
-    assert not janitor.named_for_run(f"console-cal-hp-a-{short}0-addon", "cal", RUN)
-    assert not janitor.named_for_run(f"console-cal-hp-a-{short}", None, RUN)
+    assert janitor.named_for_run(f"cal-{short}-x", RUN)
+    assert not janitor.named_for_run(f"console-cal-hp-a-{short}0-addon", RUN)
+
+
+def test_named_deployment_finds_console_stacks_of_its_fixtures():
+    # The bucket prefix differs per deployment; fixture stack names do not.
+    short = RUN.rsplit("-", 1)[-1]
+    mine = {"run_id": RUN, "deployment": "perf"}
+    cfn = FakeCfn(
+        [
+            _stack(fixtures.stack_name("hp", RUN), mine, 1),
+            _stack(f"console-cal-hp-{short}-addon", {}, 1),
+        ]
+    )
+    sess = FakeSession(FakeS3({}), cfn, FakeSageMaker([]))
+    janitor.run(sess, "calperf", run_id=RUN, deployment="perf")
+    assert cfn.deleted == [
+        f"arn:stack/console-cal-hp-{short}-addon",
+        f"arn:stack/cal-hp-{short}",
+    ]
 
 
 def test_deployments_sharing_an_account_only_touch_their_own_resources():

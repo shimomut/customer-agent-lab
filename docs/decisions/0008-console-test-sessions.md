@@ -46,8 +46,9 @@ starts only after the fixtures are ready.
 
 ### Console-created stacks
 In run mode, the Janitor also deletes a root stack that has no `run_id` tag if its name
-contains the resource prefix as a token and the run's short id as a token (for example
-`console-cal-hp-a-<short>-addon`). Such stacks are deleted first, because they
+contains the fixture stack prefix `cal` as a token and the run's short id as a token (for example
+`console-cal-hp-a-<short>-addon`). The fixture stack prefix is the same in every
+platform deployment; the bucket prefix is not, so it is not used here. Such stacks are deleted first, because they
 depend on the run's tagged stacks. The test-account template gets
 `UntaggedStackNamePatterns`, which exempts such names from the CreateStack tag rule. The
 console cannot add our tags to stacks it creates.

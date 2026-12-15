@@ -2,7 +2,8 @@
 
 Safety rules (ADR 0006, 0007): a resource is deleted only if it belongs to the run
 (``run_id`` tag; for buckets also the run id in a ``<prefix>-`` name; for stacks also the
-run's short id in a name with a ``<prefix>`` token, ADR 0008), or, in a TTL sweep,
+run's short id in a name with a ``cal`` token, the fixture stack prefix, ADR 0008), or,
+in a TTL sweep,
 it carries a ``run_id`` tag and is older than the TTL. Buckets must also start with
 ``<prefix>-``. Untagged resources are reported, never deleted.
 
@@ -138,19 +139,22 @@ def _decide(
     return "untagged"
 
 
-def named_for_run(name: str, prefix: str | None, run_id: str) -> bool:
-    """True if a stack name carries the run: ``<prefix>-`` and the run's short id as a
-    dash-separated token (e.g. ``console-cal-hp-a-2026ce-addon``, a stack a product
+# Fixture stacks are named ``cal-<fixture>-<run short id>`` in every platform deployment
+# (fixtures.py). Unlike the bucket prefix, this does not change per deployment.
+FIXTURE_STACK_PREFIX = "cal"
+
+
+def named_for_run(name: str, run_id: str) -> bool:
+    """True if a stack name carries the run: the fixture stack prefix and the run's short
+    id as dash-separated tokens (e.g. ``console-cal-hp-a-2026ce-addon``, a stack a product
     console created for a fixture cluster named ``cal-hp-a-2026ce``; ADR 0008)."""
-    if not prefix:
-        return False
     tokens = name.lower().split("-")
     short = run_id.rsplit("-", 1)[-1]
-    return prefix in tokens[:-1] and short in tokens
+    return FIXTURE_STACK_PREFIX in tokens[:-1] and short in tokens
 
 
 def plan_stacks(
-    cfn: Any, run_id=None, ttl_hours=None, now=None, prefix: str | None = None, deployment=None
+    cfn: Any, run_id=None, ttl_hours=None, now=None, deployment=None
 ) -> tuple[list, list]:
     """Root stacks to delete. In run mode, untagged stacks named for the run come first:
     they were created on top of the run's tagged stacks (e.g. add-ons of a fixture
@@ -170,7 +174,7 @@ def plan_stacks(
                 reason is None
                 and run_id is not None
                 and "run_id" not in tags
-                and named_for_run(st["StackName"], prefix, run_id)
+                and named_for_run(st["StackName"], run_id)
             ):
                 derived.append({**item, "reason": "run id in name (untagged)"})
             elif reason == "untagged":
@@ -408,7 +412,7 @@ def run(
 
     if "cloudformation-stack" in types:
         cfn = session.client("cloudformation", **kw)
-        d, sk = plan_stacks(cfn, run_id, ttl_hours, prefix=prefix, deployment=deployment)
+        d, sk = plan_stacks(cfn, run_id, ttl_hours, deployment=deployment)
         results += _execute(
             d,
             "cloudformation-stack",
