@@ -35,10 +35,17 @@ def _schema_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "schemas"
 
 
+def schema_path(kind: SchemaKind) -> Path:
+    return _schema_dir() / f"{kind}.schema.json"
+
+
+def load_schema(kind: SchemaKind) -> dict[str, Any]:
+    return json.loads(schema_path(kind).read_text(encoding="utf-8"))
+
+
 @cache
 def _validator(kind: SchemaKind) -> Draft202012Validator:
-    path = _schema_dir() / f"{kind}.schema.json"
-    schema = json.loads(path.read_text(encoding="utf-8"))
+    schema = load_schema(kind)
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema, format_checker=FormatChecker())
 

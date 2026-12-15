@@ -22,6 +22,15 @@ Everything for one run is in `runs/<run_id>/`.
 
 ## Product directory
 
+Start from a commented template:
+
+```bash
+customer-agent-lab new product my-product          # product.yaml and charters/
+customer-agent-lab new charter my-product first-run
+customer-agent-lab validate my-product
+customer-agent-lab schema product                  # print a schema
+```
+
 ```
 my-product/
 ├── product.yaml          # required

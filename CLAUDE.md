@@ -46,6 +46,7 @@ uv sync && uv run playwright install chromium    # install (Python 3.12)
 uv run pytest                                    # tests
 uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/*/   # validate product/charter files
+uv run customer-agent-lab new product|charter ... # scaffold commented product/charter files
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
 uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -89,6 +90,24 @@ def _add_charter_args(p: argparse.ArgumentParser) -> None:
         type=Path,
         help="run a charter file from anywhere (snapshotted into the run as usual)",
     )
+
+
+def _new(args: argparse.Namespace) -> int:
+    from customer_agent_lab import scaffold
+
+    try:
+        if args.new_command == "product":
+            written = scaffold.new_product(args.product_dir, args.id, args.name, args.local_schema)
+            print(f"wrote {written[0]} and {args.product_dir / 'charters'}/")
+            print(f"next: customer-agent-lab new charter {args.product_dir} <charter-id>")
+        else:
+            path = scaffold.new_charter(args.product_dir, args.charter_id, args.local_schema)
+            print(f"wrote {path}")
+            print(f"next: customer-agent-lab validate {args.product_dir}")
+    except scaffold.ScaffoldError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -415,6 +434,24 @@ def main(argv: list[str] | None = None) -> int:
     p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
     p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
     p_fetch.add_argument("run_id")
+
+    p_new = sub.add_parser("new", help="write a commented starting point for a product or charter")
+    new_sub = p_new.add_subparsers(dest="new_command", required=True)
+    p_np = new_sub.add_parser("product", help="product.yaml and a charters/ folder")
+    p_np.add_argument("product_dir", type=Path)
+    p_np.add_argument("--id", help="product id (default: the directory name)")
+    p_np.add_argument("--name", help="product name (default: from the id)")
+    p_nc = new_sub.add_parser("charter", help="charters/<id>.yaml in a product directory")
+    p_nc.add_argument("product_dir", type=Path)
+    p_nc.add_argument("charter_id")
+    for p in (p_np, p_nc):
+        p.add_argument(
+            "--local-schema",
+            action="store_true",
+            help="point $schema at the installed schema file instead of the published URL",
+        )
+    p_schema = sub.add_parser("schema", help="print a JSON Schema (product, charter, ...)")
+    p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     args = parser.parse_args(argv)
 
     if args.command == "validate":
@@ -434,6 +471,11 @@ def main(argv: list[str] | None = None) -> int:
         return _cleanup(args)
     if args.command == "cloud":
         return _cloud(args)
+    if args.command == "new":
+        return _new(args)
+    if args.command == "schema":
+        print(json.dumps(config.load_schema(args.kind), indent=2))
+        return 0
     return 2
 
 
