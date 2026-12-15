@@ -38,6 +38,27 @@ charter, the Judge's rubric, and the output format.
 
 Requires [uv](https://docs.astral.sh/uv/) (Python 3.12 is installed automatically).
 
+### Install without cloning (test authors)
+
+To write and run tests against an already deployed platform, install the CLI and keep
+your product directories anywhere:
+
+```bash
+uv tool install git+https://github.com/shimomut/customer-agent-lab
+customer-agent-lab install-browser           # Chromium for local runs, once per machine
+customer-agent-lab new product my-product    # commented product.yaml + charters/
+customer-agent-lab new charter my-product first-run
+customer-agent-lab validate my-product
+```
+
+Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`),
+and re-judge or re-render with `judge` and `report`. The commands are the same as below;
+`make` targets need a clone. `uv tool upgrade customer-agent-lab` updates the CLI. See the
+[user guide](docs/user-guide.md) for writing tests. Deploying the platform itself still
+needs a clone (`infra/`).
+
+### Work on the repository
+
 ```bash
 make install   # uv sync + Playwright Chromium
 make check     # lint, format check, tests, validate samples, identifier check

@@ -279,7 +279,7 @@ def _judge(payload: dict[str, Any]) -> dict[str, Any]:
         manifest = config.load("manifest", run_dir / "manifest.json")
         model_id = payload.get("model") or manifest["conditions"]["models"]["judge"]
         model = BedrockModel(model_id=model_id, region_name=os.environ.get("AWS_REGION"))
-        judge_and_report(run_dir, model, model_id, work)
+        judge_and_report(run_dir, model, model_id)
         for name in ("report.json", "report.md"):
             s3.upload_file(str(run_dir / name), bucket, f"runs/{run_id}/{name}")
         report = json.loads((run_dir / "report.json").read_text())

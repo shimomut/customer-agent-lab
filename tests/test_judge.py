@@ -118,12 +118,14 @@ def test_rubric_loading():
 
 def test_charter_snapshot_and_fallback(run_dir):
     manifest = json.loads((run_dir / "manifest.json").read_text())
-    assert load_charter_for_run(run_dir, manifest, REPO_ROOT)["id"] == "first-time-setup"
+    assert load_charter_for_run(run_dir, manifest)["id"] == "first-time-setup"
     (run_dir / CHARTER_SNAPSHOT).unlink()
-    assert load_charter_for_run(run_dir, manifest, REPO_ROOT)["id"] == "first-time-setup"
+    with pytest.raises(JudgeError, match="no charter file matching"):
+        load_charter_for_run(run_dir, manifest)  # no repository checkout is assumed
+    assert load_charter_for_run(run_dir, manifest, [CHARTER_SRC])["id"] == "first-time-setup"
     manifest["charter"]["sha256"] = "f" * 64
     with pytest.raises(JudgeError, match="no charter file matching"):
-        load_charter_for_run(run_dir, manifest, REPO_ROOT)
+        load_charter_for_run(run_dir, manifest, [CHARTER_SRC])
 
 
 def test_prompt_treats_agent_claims_as_claims(run_dir):

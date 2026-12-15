@@ -258,7 +258,6 @@ def run_charter(opts: RunOptions) -> list[Path]:
     }
     repeat = opts.repeat or charter.get("repeat", 1)
     run_dirs = []
-    repo_root = opts.product_dir.resolve().parents[1]
     for i in range(1, repeat + 1):
         run_dir = _run_once(
             opts,
@@ -277,7 +276,7 @@ def run_charter(opts: RunOptions) -> list[Path]:
         run_dirs.append(run_dir)
         if opts.judge:
             try:
-                judge_and_report(run_dir, bedrock(models["judge"]), models["judge"], repo_root)
+                judge_and_report(run_dir, bedrock(models["judge"]), models["judge"])
             except Exception as e:  # keep the run's evidence even if judging fails
                 opts.on_judge_error(run_dir, e)
         if opts.cleanup and customer is not None and customer.session is not None:
@@ -379,12 +378,14 @@ def cleanup_run(
     return result
 
 
-def judge_and_report(run_dir: Path, model: Any, model_id: str, repo_root: Path) -> Path:
+def judge_and_report(
+    run_dir: Path, model: Any, model_id: str, fallbacks: list[Path] | tuple[Path, ...] = ()
+) -> Path:
     """Judge a finished run and render report.md. Returns the report path."""
     from customer_agent_lab.agents.judge.judge import judge_run
     from customer_agent_lab.report import write_report
 
-    judge_run(run_dir, model, model_id, repo_root)
+    judge_run(run_dir, model, model_id, fallbacks)
     return write_report(run_dir)
 
 

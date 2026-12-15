@@ -51,3 +51,13 @@ def test_charter_file_refs_are_checked_against_the_product(tmp_path, capsys):
     ]
     assert main(argv) == 1
     assert "rubric" in capsys.readouterr().err
+
+
+def test_judge_does_not_assume_a_repository_checkout(tmp_path, monkeypatch):
+    """#6: judging an installed-tool run never searches <repo>/products."""
+    import inspect
+
+    from customer_agent_lab.agents.judge import judge
+
+    assert "repo_root" not in inspect.signature(judge.judge_run).parameters
+    assert "repo_root" not in inspect.signature(judge.load_charter_for_run).parameters

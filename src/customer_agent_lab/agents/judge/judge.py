@@ -53,11 +53,13 @@ def rubric_label(charter: dict[str, Any], run_dir: Path) -> str:
     return f"{charter['purpose']} (product)"
 
 
-def load_charter_for_run(run_dir: Path, manifest: dict[str, Any], repo_root: Path) -> dict:
-    """Load the exact charter version the run used (snapshot, else a matching source file)."""
+def load_charter_for_run(
+    run_dir: Path, manifest: dict[str, Any], fallbacks: list[Path] | tuple[Path, ...] = ()
+) -> dict:
+    """Load the exact charter version the run used: the run's snapshot, else one of the
+    given charter files with the same sha256 (for runs recorded without a snapshot)."""
     want = manifest["charter"]["sha256"]
-    candidates = [run_dir / CHARTER_SNAPSHOT]
-    candidates += sorted(repo_root.glob(f"products/*/charters/{manifest['charter']['id']}.yaml"))
+    candidates = [run_dir / CHARTER_SNAPSHOT, *fallbacks]
     for path in candidates:
         if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == want:
             charter = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -158,10 +160,12 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
     return findings
 
 
-def judge_run(run_dir: Path, model: Model, model_id: str, repo_root: Path) -> dict[str, Any]:
+def judge_run(
+    run_dir: Path, model: Model, model_id: str, fallbacks: list[Path] | tuple[Path, ...] = ()
+) -> dict[str, Any]:
     """Judge one run and write report.json. Returns the report."""
     manifest = config.load("manifest", run_dir / "manifest.json")
-    charter = load_charter_for_run(run_dir, manifest, repo_root)
+    charter = load_charter_for_run(run_dir, manifest, fallbacks)
     rubric = load_rubric(charter["purpose"], run_dir)
     refs = references.load(run_dir)
     ev = RunEvidence(run_dir, manifest)

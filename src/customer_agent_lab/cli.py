@@ -237,11 +237,16 @@ def _judge(args: argparse.Namespace) -> int:
             model_id = args.model or manifest["conditions"]["models"].get("judge")
             if not model_id:
                 raise JudgeError("no judge model recorded; pass --model")
+            fallbacks = []
+            if args.product:  # only for runs recorded without a charter snapshot
+                fallbacks = sorted(
+                    (args.product / "charters").glob(f"{manifest['charter']['id']}.yaml")
+                )
             path = judge_and_report(
                 run_dir,
                 BedrockModel(model_id=model_id, boto_session=session),
                 model_id,
-                Path.cwd(),
+                fallbacks,
             )
             print(f"report: {path}")
         except (JudgeError, config.ValidationError, OSError) as e:
@@ -397,6 +402,11 @@ def main(argv: list[str] | None = None) -> int:
     p_judge.add_argument("--model", help="judge model (default: the one recorded in the run)")
     p_judge.add_argument("--platform-profile", help="AWS profile used to call Amazon Bedrock")
     p_judge.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
+    p_judge.add_argument(
+        "--product",
+        type=Path,
+        help="product dir to find the charter in, for runs recorded without a charter snapshot",
+    )
 
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
@@ -450,6 +460,10 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="point $schema at the installed schema file instead of the published URL",
         )
+    sub.add_parser(
+        "install-browser",
+        help="install the Chromium build Playwright needs for local runs (once per machine)",
+    )
     p_schema = sub.add_parser("schema", help="print a JSON Schema (product, charter, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     args = parser.parse_args(argv)
@@ -473,6 +487,11 @@ def main(argv: list[str] | None = None) -> int:
         return _cloud(args)
     if args.command == "new":
         return _new(args)
+    if args.command == "install-browser":
+        import subprocess
+
+        # The tool's own interpreter, so the browser matches the installed Playwright.
+        return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium"])
     if args.command == "schema":
         print(json.dumps(config.load_schema(args.kind), indent=2))
         return 0

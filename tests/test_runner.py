@@ -80,7 +80,9 @@ def product_dir(tmp_path, monkeypatch):
 def test_run_charter_end_to_end(product_dir, tmp_path, monkeypatch):
     judged = []
     monkeypatch.setattr(
-        runner, "judge_and_report", lambda run_dir, model, model_id, root: judged.append(model_id)
+        runner,
+        "judge_and_report",
+        lambda run_dir, model, model_id, *fallbacks: judged.append(model_id),
     )
     opts = runner.RunOptions(
         product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs"
