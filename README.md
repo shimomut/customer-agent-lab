@@ -142,6 +142,8 @@ and redacted from evidence, and the model never sees it. Disable with `--no-cons
 Products and charters are configuration data; adding one requires no redeployment.
 The files in `products/example/` are samples with placeholder values.
 
+To write your own tests, read the [user guide](docs/user-guide.md).
+
 ## Repository layout
 
 ```
@@ -149,13 +151,13 @@ src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidenc
 schemas/                  JSON Schema for product, charter, finding, manifest, report
 products/example/         Sample product definition and charter
 tests/                    Unit tests
-docs/                     Architecture notes and decision records
+docs/                     Design, architecture, user guide, decision records
 infra/platform/           CDK app for the AgentCore platform (runtimes, Lambdas)
 scripts/                  Runtime bundle builder, helpers
 ```
 
-The Janitor and sign-in Lambdas live in `src/customer_agent_lab/lambdas/`. Planned:
-`infra/test_account/` (CloudFormation for a separate test account). See
+The Janitor and sign-in Lambdas live in `src/customer_agent_lab/lambdas/`.
+`infra/test_account/` holds the CloudFormation template for a separate test account. See
 [docs/decisions/](docs/decisions/).
 
 ## License
