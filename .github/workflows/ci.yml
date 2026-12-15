@@ -22,6 +22,9 @@ jobs:
 
   secret-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read  # gitleaks lists the PR's commits on pull_request events
     steps:
       - uses: actions/checkout@v4
         with:
