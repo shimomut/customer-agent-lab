@@ -109,14 +109,27 @@
         },
         "cli_tools": {
           "type": "array",
-          "uniqueItems": true,
+          "description": "Command-line tools besides the AWS CLI that the customer has installed. The agent runs them through run_cli. Each entry is a built-in preset by name, or the product's own definition (ADR 0010). On AgentCore they are downloaded into the sandbox and verified with SHA-256; locally, the operator's installed binary of the same name is used.",
           "items": {
-            "enum": [
+            "oneOf": [
+              {
+                "enum": [
+                  "kubectl",
+                  "helm"
+                ],
+                "description": "Built-in preset with a pinned version and policy (ADR 0007)."
+              },
+              {
+                "$ref": "#/$defs/cli_tool"
+              }
+            ]
+          },
+          "examples": [
+            [
               "kubectl",
               "helm"
             ]
-          },
-          "description": "Command-line tools besides the AWS CLI that the customer has installed. Installed into the sandbox at pinned versions (ADR 0007)."
+          ]
         },
         "allow_scripts": {
           "type": "boolean",
@@ -323,6 +336,86 @@
         }
       },
       "description": "A CloudFormation stack the harness creates with its own credentials before the agent starts, and deletes afterwards (ADR 0007). Fixtures are shortcuts to a precondition, not boundaries: the agent may still do anything a customer could."
+    },
+    "cli_tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "url",
+        "sha256"
+      ],
+      "description": "A CLI tool the product defines (ADR 0010). It must be a Linux arm64 binary for the AgentCore sandbox. Interactive tools (shells, sessions) are not supported.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "not": {
+            "enum": [
+              "aws",
+              "kubectl",
+              "helm"
+            ]
+          },
+          "description": "Executable name the agent types; also the installed file name. Must not be aws or a preset name."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Version, for the record. The url and sha256 pin what is installed."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "description": "HTTPS download URL of the binary, or of a .tar.gz or .zip archive that contains it. Use the project's official release URL."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "SHA-256 of the download. Installation fails if it does not match."
+        },
+        "archive_member": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/+-]+$",
+          "description": "Path of the binary inside the archive, when url is an archive (.zip by suffix, else .tar.gz)."
+        },
+        "allowed_subcommands": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "If given, the first positional argument must be one of these. Prefer this for tools with powerful subcommands."
+        },
+        "denied_subcommands": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Subcommands the agent may not run: anything that opens listeners or proxies, starts interactive sessions, copies arbitrary local files, or installs plugins."
+        },
+        "denied_options": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Options the agent may not use (in addition to credential options denied for every tool, such as --token and --password)."
+        },
+        "file_options": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Options whose value is a local file. The path must be inside the agent's working directory (an https:// URL is also accepted)."
+        }
+      }
     }
   }
 }

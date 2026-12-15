@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from test_agentcore import FakeCI
 
-from customer_agent_lab import fixtures
+from customer_agent_lab import config, fixtures
 from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
 from customer_agent_lab.agents.judge.judge import load_rubric
 from customer_agent_lab.evidence import EvidenceStore, Masker
@@ -522,3 +522,58 @@ def test_budget_accepts_a_turn_cap():
     product["budget"]["max_turns_per_run"] = 0
     with pytest.raises(config.ValidationError):
         config.validate("product", product)
+
+
+def test_install_script_for_product_defined_tools():
+    from customer_agent_lab.tools.sandbox_tools import resolve_tools
+
+    zipped = {
+        "name": "examplectl",
+        "url": "https://downloads.example.com/x.zip",
+        "sha256": "A" * 64,
+        "archive_member": "dist/examplectl",
+    }
+    plain = {"name": "rawtool", "url": "https://downloads.example.com/rawtool", "sha256": "b" * 64}
+    tarred = {
+        **plain,
+        "name": "tartool",
+        "url": "https://x.example.com/t.tar.gz",
+        "archive_member": "t/tartool",
+    }
+    script = install_script([zipped, plain, tarred])
+    assert "a" * 64 in script  # normalized to lower case for sha256sum
+    assert "zipfile" in script and "dist/examplectl" in script
+    assert f'install -m 0755 "$tmp"/rawtool.download {TOOLS_DIR}/rawtool' in script
+    assert "tar -xzf" in script and "t/tartool" in script
+    assert script.count("sha256sum -c") == 3
+    for bad, match in (
+        ([{**plain, "name": "kubectl"}], "built in"),
+        ([plain, plain], "twice"),
+        (["nope"], "unknown"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            resolve_tools(bad)
+
+
+def test_schema_accepts_product_defined_tools():
+    example = Path(__file__).resolve().parents[1] / "products" / "example"
+    product = config.load_product(example / "product.yaml")
+    product["target"]["cli_tools"] = [
+        "kubectl",
+        {"name": "examplectl", "url": "https://x.example.com/e", "sha256": "c" * 64},
+    ]
+    config.validate("product", product)
+    for bad in (
+        {"name": "aws", "url": "https://x.example.com/e", "sha256": "c" * 64},
+        {"name": "e", "url": "http://x.example.com/e", "sha256": "c" * 64},
+        {"name": "e", "url": "https://x.example.com/e", "sha256": "short"},
+        {
+            "name": "e",
+            "url": "https://x.example.com/e.zip",
+            "sha256": "c" * 64,
+            "archive_member": "../../etc/passwd",
+        },
+    ):
+        product["target"]["cli_tools"] = [bad]
+        with pytest.raises(config.ValidationError):
+            config.validate("product", product)

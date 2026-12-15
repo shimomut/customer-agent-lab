@@ -59,8 +59,26 @@ The essentials:
 
 Other options:
 
-- `target.cli_tools` (`kubectl`, `helm`): installed in the sandbox at pinned versions.
-  The agent runs them through `run_cli`. Commands that open listeners or proxies are denied.
+- `target.cli_tools`: tools the customer has installed besides the AWS CLI. The agent
+  runs them through `run_cli`. Use a preset (`kubectl`, `helm`: pinned versions, commands
+  that open listeners or proxies are denied) or define your own (ADR 0010):
+
+  ```yaml
+  cli_tools:
+    - kubectl
+    - name: examplectl
+      version: 1.2.3
+      url: https://<official-release-url>/examplectl-linux-arm64.tar.gz
+      sha256: <sha256-of-the-download>
+      archive_member: examplectl/bin/examplectl
+      allowed_subcommands: [list, describe, apply]   # optional allowlist
+      denied_options: [--listen]
+      file_options: [--config]                       # paths must be in the working directory
+  ```
+
+  On AgentCore the binary (Linux arm64) is downloaded and checked against `sha256` when
+  the run starts. Locally, your installed binary of the same name is used. Interactive
+  tools (shells, sessions) are not supported yet.
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.

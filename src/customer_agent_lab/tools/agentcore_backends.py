@@ -18,7 +18,7 @@ from typing import Any
 
 from customer_agent_lab.tools.api_exec import CommandResult
 from customer_agent_lab.tools.browser import ACTION_TIMEOUT_MS, PlaywrightBrowser
-from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, install_script
+from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, CliTool, install_script, resolve_tools
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
 
@@ -74,7 +74,7 @@ class CodeInterpreterRunner:
         session_timeout_seconds: int = 3600,
         client: Any = None,
         credentials: Callable[[], dict[str, str]] | None = None,
-        cli_tools: list[str] | None = None,
+        cli_tools: list[str | CliTool] | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -85,7 +85,7 @@ class CodeInterpreterRunner:
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
         self.credentials = credentials
-        self.cli_tools = list(cli_tools or [])
+        self.cli_tools = resolve_tools(cli_tools)
         self._started = False
 
     def _ensure(self) -> None:
@@ -106,7 +106,8 @@ class CodeInterpreterRunner:
         )
         _, stderr, exit_code = parse_command_result(response)
         if exit_code != 0:
-            raise RuntimeError(f"installing {', '.join(self.cli_tools)} failed: {stderr[-300:]}")
+            names = ", ".join(t.name for t in self.cli_tools)
+            raise RuntimeError(f"installing {names} failed: {stderr[-300:]}")
 
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
         self._ensure()

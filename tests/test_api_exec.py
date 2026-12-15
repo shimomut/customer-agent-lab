@@ -194,3 +194,49 @@ def test_run_cli_doc_lists_tools(tmp_path):
     store = EvidenceStore(tmp_path, "r1")
     t = make_api_tool(FakeRunner(None), store, tools=["kubectl"])
     assert "`kubectl`" in t.tool_spec["description"]
+
+
+CUSTOM_TOOL = {
+    "name": "examplectl",
+    "version": "1.2.3",
+    "url": "https://downloads.example.com/examplectl-linux-arm64.zip",
+    "sha256": "a" * 64,
+    "archive_member": "examplectl/bin/examplectl",
+    "allowed_subcommands": ["describe", "list", "apply"],
+    "denied_options": ["--listen"],
+    "file_options": ["--config"],
+}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "examplectl list --all",
+        "examplectl apply --config cfg.json",
+        "examplectl apply --config=https://example.com/cfg.json",
+    ],
+)
+def test_product_defined_tool_allowed(tmp_path, command):
+    """#9: products declare their own tools, with a per-tool policy."""
+    assert parse_and_check(command, tmp_path, [CUSTOM_TOOL])[0] == "examplectl"
+
+
+@pytest.mark.parametrize(
+    ("command", "match"),
+    [
+        ("examplectl serve", "subcommands: apply, describe, list"),
+        ("examplectl list --listen 0.0.0.0:80", "--listen"),
+        ("examplectl list --token abc", "--token"),  # credential options: every tool
+        ("examplectl apply --config /etc/passwd", "inside the working directory"),
+        ("kubectl get pods", "only these executables"),  # presets are not implied
+    ],
+)
+def test_product_defined_tool_policy(tmp_path, command, match):
+    with pytest.raises(CommandRejected, match=match):
+        parse_and_check(command, tmp_path, [CUSTOM_TOOL])
+
+
+def test_product_defined_tool_with_presets_and_doc(tmp_path):
+    store = EvidenceStore(tmp_path, "r1")
+    t = make_api_tool(FakeRunner(None), store, tools=["kubectl", CUSTOM_TOOL])
+    assert "`aws`, `examplectl`, `kubectl`" in t.tool_spec["description"]

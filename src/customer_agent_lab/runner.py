@@ -42,6 +42,7 @@ from customer_agent_lab.tools.journal import (
     make_journal_tools,
     make_wait_tool,
 )
+from customer_agent_lab.tools.sandbox_tools import CliTool, resolve_tools
 from customer_agent_lab.tools.scripts import make_script_tool
 
 
@@ -221,7 +222,8 @@ def run_charter(opts: RunOptions) -> list[Path]:
     try:  # fail before anything starts, not after the agent's session
         references.check_agent_inputs(product)
         references.resolve(opts.product_dir, product, charter)
-    except references.ReferenceError as e:
+        resolve_tools(product["target"].get("cli_tools", []))
+    except ValueError as e:
         raise RunError(str(e)) from e
     product = effective_product(product, charter)
     models = resolve_models(product, opts.model_override)
@@ -418,6 +420,7 @@ def _run_once(
     usage: dict[str, int] = {}
     guide = Guide(allowed, opts.product_dir, http, store)
     backend: Backend | None = None
+    cli_tools = resolve_tools(product["target"].get("cli_tools", []))  # checked in run_charter
     try:
         backend = _make_backend(
             opts,
@@ -425,7 +428,7 @@ def _run_once(
             region,
             allowed,
             customer,
-            product["target"].get("cli_tools", []),
+            cli_tools,
             # Sessions start before the fixtures; the agent's budget starts after them.
             (product["budget"]["max_minutes_per_run"] + _setup_minutes(opts, product, charter))
             * 60,
@@ -459,9 +462,7 @@ def _run_once(
         operator = bedrock(models["browser_operator"])
         tools = [
             *make_guide_tools(guide),
-            make_api_tool(
-                backend.command_runner, store, tools=product["target"].get("cli_tools", [])
-            ),
+            make_api_tool(backend.command_runner, store, tools=cli_tools),
             make_file_tool(store, backend.file_writer),
             make_browser_tool(backend.browser, store, operator, forbidden),
             *make_journal_tools(store, state, opts.approvals),
@@ -596,13 +597,13 @@ def _make_backend(
     region: str,
     allowed: list[str],
     customer: Customer,
-    cli_tools: list[str],
+    cli_tools: list[CliTool],
     budget_seconds: int,
 ) -> Backend:
     masker = store.masker
     if opts.backend == "local":
         assert customer.env is not None
-        missing = [t for t in cli_tools if shutil.which(t) is None]
+        missing = [t.name for t in cli_tools if shutil.which(t.name) is None]
         if missing:
             raise RunError(f"CLI tools not found on PATH for the local backend: {missing}")
         browser = PlaywrightBrowser(

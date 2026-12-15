@@ -1,7 +1,7 @@
 """API/CLI execution tool.
 
-The Customer Agent runs AWS CLI commands (and, if the product lists them, kubectl/helm;
-ADR 0007) the way a customer would. The local backend
+The Customer Agent runs AWS CLI commands (and the CLI tools the product lists;
+ADR 0007, ADR 0010) the way a customer would. The local backend
 uses a subprocess; the AgentCore backend (M3) will use Code Interpreter. Both sit
 behind :class:`CommandRunner`.
 
@@ -32,20 +32,14 @@ from typing import Any, Protocol
 from strands import tool
 
 from customer_agent_lab.evidence import EvidenceStore
+from customer_agent_lab.tools.sandbox_tools import (
+    COMMON_DENIED_OPTIONS,
+    CliTool,
+    ToolPolicy,
+    resolve_tools,
+)
 
 ALLOWED_EXECUTABLES = frozenset({"aws"})
-OPTIONAL_EXECUTABLES = frozenset({"kubectl", "helm"})
-
-# kubectl/helm: subcommands that open listeners or proxies, copy arbitrary local files,
-# or install code into the tool itself; options that carry credentials or other configs.
-DENIED_SUBCOMMANDS = {
-    "kubectl": frozenset({"port-forward", "proxy", "cp", "plugin"}),
-    "helm": frozenset({"plugin"}),
-}
-DENIED_TOOL_OPTIONS = frozenset(
-    {"--kubeconfig", "--token", "--username", "--password", "--client-key", "--client-certificate"}
-)
-FILE_OPTIONS = frozenset({"-f", "--filename", "--values", "--set-file", "-k", "--kustomize"})
 
 # (service, operation) pairs whose output is credentials.
 DENIED_OPERATIONS = frozenset(
@@ -123,16 +117,19 @@ def _find_service_index(argv: list[str]) -> int | None:
     return None
 
 
-def _check_tool_command(argv: list[str], workspace: Path) -> None:
-    """Policy for kubectl and helm."""
+def _check_tool_command(argv: list[str], workspace: Path, policy: ToolPolicy) -> None:
+    """Policy for a CLI tool other than aws (ADR 0010)."""
     sub = next((a for a in argv[1:] if not a.startswith("-")), "")
-    if sub in DENIED_SUBCOMMANDS[argv[0]]:
+    if policy.allowed_subcommands is not None and sub not in policy.allowed_subcommands:
+        allowed = ", ".join(sorted(policy.allowed_subcommands)) or "(none)"
+        raise CommandRejected(f"'{argv[0]} {sub}' is not available; subcommands: {allowed}")
+    if sub in policy.denied_subcommands:
         raise CommandRejected(f"'{argv[0]} {sub}' is not available")
     for i, arg in enumerate(argv[1:], start=1):
         name, _, inline = arg.partition("=")
-        if name in DENIED_TOOL_OPTIONS:
+        if name in COMMON_DENIED_OPTIONS or name in policy.denied_options:
             raise CommandRejected(f"option {name} is not available")
-        if name in FILE_OPTIONS:
+        if name in policy.file_options:
             value = inline or (argv[i + 1] if i + 1 < len(argv) else "")
             if name == "--set-file":
                 value = value.partition("=")[2]
@@ -142,27 +139,31 @@ def _check_tool_command(argv: list[str], workspace: Path) -> None:
                 raise CommandRejected(f"{name} paths must be inside the working directory")
 
 
-def parse_and_check(
-    command: str, workspace: Path, tools: frozenset[str] = frozenset()
-) -> list[str]:
+def _policies(tools: Any) -> dict[str, ToolPolicy]:
+    return {t.name: t.policy for t in resolve_tools(tools)}
+
+
+def parse_and_check(command: str, workspace: Path, tools: Any = ()) -> list[str]:
     """Split a command line and enforce the command policy. Returns argv.
 
-    ``tools`` are the optional executables (kubectl, helm) this product's customer has.
+    ``tools`` are the CLI tools this product's customer has: preset names, product
+    definitions, or :class:`CliTool` objects.
     """
+    policies = tools if isinstance(tools, dict) else _policies(tools)
     try:
         argv = shlex.split(command)
     except ValueError as e:
         raise CommandRejected(f"could not parse command: {e}") from e
     if not argv:
         raise CommandRejected("empty command")
-    allowed = ALLOWED_EXECUTABLES | (tools & OPTIONAL_EXECUTABLES)
+    allowed = ALLOWED_EXECUTABLES | set(policies)
     if argv[0] not in allowed:
         raise CommandRejected(
             f"only these executables are available: {', '.join(sorted(allowed))}. "
             "Shell features (pipes, redirection, &&) are not supported."
         )
     if argv[0] != "aws":
-        _check_tool_command(argv, workspace)
+        _check_tool_command(argv, workspace, policies[argv[0]])
         return argv
 
     service_idx = _find_service_index(argv)
@@ -268,10 +269,10 @@ def make_api_tool(
     runner: CommandRunner,
     store: EvidenceStore,
     timeout_seconds: int = 300,
-    tools: list[str] | None = None,
+    tools: list[str | dict[str, Any] | CliTool] | None = None,
 ) -> Any:
     masker = store.masker
-    extra = frozenset(tools or ())
+    extra = _policies(tools)
 
     def run_cli(command: str, purpose: str) -> dict[str, Any]:
         try:
@@ -312,7 +313,7 @@ def make_api_tool(
             "evidence": item.path,
         }
 
-    names = ["aws", *sorted(extra & OPTIONAL_EXECUTABLES)]
+    names = ["aws", *sorted(extra)]
     run_cli.__doc__ = RUN_CLI_DOC.format(tools=", ".join(f"`{n}`" for n in names))
     return tool(run_cli)
 
