@@ -89,6 +89,16 @@
       "pattern": "^[a-z0-9][a-z0-9-]*$",
       "description": "Judge-only rubric for this charter: rubrics/<name>.md in the product directory. Replaces the product's rubrics/<purpose>.md. Use it for expected outcomes the Customer Agent must not see (ADR 0008)."
     },
+    "references": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+        "description": "File name in the product's references/ folder."
+      },
+      "description": "More Judge-only reference files for this charter, in addition to the product's judge_references: file names in references/ of the product directory (ADR 0009)."
+    },
     "budget": {
       "type": "object",
       "additionalProperties": false,

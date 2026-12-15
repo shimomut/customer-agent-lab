@@ -252,3 +252,38 @@ def test_charter_source():
     assert runner.charter_source(Path("p"), "c", Path("x.yaml")) == Path("x.yaml")
     with pytest.raises(runner.RunError):
         runner.charter_source(Path("p"), "", None)
+
+
+def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
+    product_dir, tmp_path, monkeypatch
+):
+    """ADR 0009: references reach the run (for the Judge), never the Customer Agent."""
+    from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
+
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    (product_dir / "references").mkdir()
+    (product_dir / "references" / "secret.md").write_text("EXPECTED-VALUE-42\n")
+    (product_dir / "product.yaml").write_text(PRODUCT + "judge_references: [secret.md]\n")
+    prompts = []
+
+    def fake_agent(model, tools, product, charter, run_id, *a, **kw):
+        prompts.append(build_system_prompt(product, charter, run_id))
+        return FakeAgent(tools)
+
+    monkeypatch.setattr(runner, "build_customer_agent", fake_agent)
+    opts = runner.RunOptions(
+        product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "runs", repeat=1
+    )
+    [d] = runner.run_charter(opts)
+    assert (d / "inputs" / "references" / "secret.md").read_text() == "EXPECTED-VALUE-42\n"
+    assert prompts and "EXPECTED-VALUE-42" not in prompts[0]
+    for name in ("manifest.json", "journal.jsonl", "agent_transcript.json"):
+        assert "EXPECTED-VALUE-42" not in (d / name).read_text()
+
+
+def test_missing_reference_fails_before_the_run(product_dir, tmp_path):
+    (product_dir / "product.yaml").write_text(PRODUCT + "judge_references: [nope.md]\n")
+    opts = runner.RunOptions(product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "r")
+    with pytest.raises(runner.RunError, match="not found"):
+        runner.run_charter(opts)
+    assert not (tmp_path / "r").exists()

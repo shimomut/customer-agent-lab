@@ -23,7 +23,7 @@ from typing import Any
 import boto3
 import httpx
 
-from customer_agent_lab import config
+from customer_agent_lab import config, references
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
@@ -218,6 +218,11 @@ def run_charter(opts: RunOptions) -> list[Path]:
     charter_path = charter_source(opts.product_dir, opts.charter_id, opts.charter_file)
     product = config.load_product(product_path)
     charter = config.load_charter(charter_path)
+    try:  # fail before anything starts, not after the agent's session
+        references.check_agent_inputs(product)
+        references.resolve(opts.product_dir, product, charter)
+    except references.ReferenceError as e:
+        raise RunError(str(e)) from e
     product = effective_product(product, charter)
     models = resolve_models(product, opts.model_override)
     region = product["target"]["regions"][0]
@@ -402,6 +407,7 @@ def _run_once(
     # reads only the run dir, and the Customer Agent never sees it.
     if rubric := rubric_file(opts.product_dir, charter):
         (store.run_dir / "inputs" / "rubric.md").write_bytes(rubric.read_bytes())
+    references.snapshot(opts.product_dir, product, charter, store.run_dir)  # Judge only (ADR 0009)
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
     time_limit = TimeLimit(product["budget"]["max_minutes_per_run"] * 60)

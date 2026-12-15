@@ -30,6 +30,7 @@ my-product/
 ├── rubrics/              # optional, Judge only
 │   ├── test.md           # replaces the built-in rubric for purpose "test"
 │   └── <name>.md         # selected by a charter's `rubric: <name>`
+├── references/           # optional, Judge only: product facts (ADR 0009)
 ├── agent_method.md       # optional, working method for the Customer Agent
 ├── fixtures/             # optional, parameter files for fixtures (any path works)
 └── <workspace>/          # optional, files copied into the agent's working directory
@@ -166,13 +167,18 @@ have hides exactly the documentation gaps the agent exists to find.
 | The charter (except `rubric`) | Rubrics: severity conventions, expected outcomes, known behavior |
 | The guide pages | The evidence and the guide |
 | `agent_method.md`: how to explore, record, and keep evidence | |
-| Fixture descriptions and outputs | |
+| Fixture descriptions and outputs | Reference files in `references/` |
 
 - `agent_method.md` is for working method only, for example "take a screenshot after
   each console page you change". It must not contain product knowledge beyond the guide.
 - Insider know-how belongs elsewhere. How to build a test rig goes into fixtures. What
   counts as a bug, and how severe, goes into `rubrics/<purpose>.md`. Expected results for
   a specific test plan go into a charter rubric (`rubric: <name>`).
+- Product facts the Judge should know, such as internal behavior notes, expected values,
+  and known limits, go into `references/`. List them in the product's `judge_references`
+  (every charter) or a charter's `references`. They are snapshotted into the run and
+  listed in the report. Documentation findings still compare the evidence with the guide,
+  not with these notes.
 
 ## Reading the report
 
@@ -181,8 +187,8 @@ have hides exactly the documentation gaps the agent exists to find.
 1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
    findings by severity, elapsed time, and model usage. Critical and high findings are
    listed under *needs human confirmation*. Confirm them before acting on them.
-2. **Run conditions**: product, charter, and guide versions (sha256), models, rubric,
-   region, stage, backend.
+2. **Run conditions**: product, charter, and guide versions (sha256), models, rubric and
+   its source, Judge references, region, stage, backend.
 3. **Findings**, ordered by severity.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,
    and a recommendation.

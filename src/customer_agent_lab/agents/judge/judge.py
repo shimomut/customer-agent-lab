@@ -18,7 +18,7 @@ from strands import Agent
 from strands.models import Model
 from strands.tools.executors import SequentialToolExecutor
 
-from customer_agent_lab import config
+from customer_agent_lab import config, references
 from customer_agent_lab.agents.judge.models import SEVERITY_ORDER, JudgeVerdict
 from customer_agent_lab.agents.judge.tools import RunEvidence, make_judge_tools
 from customer_agent_lab.evidence import utcnow
@@ -44,6 +44,15 @@ def load_rubric(purpose: str, run_dir: Path | None = None) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def rubric_label(charter: dict[str, Any], run_dir: Path) -> str:
+    """Which rubric the Judge used, for the report."""
+    if not (run_dir / RUBRIC_SNAPSHOT).is_file():
+        return f"{charter['purpose']} (built-in)"
+    if name := charter.get("rubric"):
+        return f"{name} (charter)"
+    return f"{charter['purpose']} (product)"
+
+
 def load_charter_for_run(run_dir: Path, manifest: dict[str, Any], repo_root: Path) -> dict:
     """Load the exact charter version the run used (snapshot, else a matching source file)."""
     want = manifest["charter"]["sha256"]
@@ -57,7 +66,25 @@ def load_charter_for_run(run_dir: Path, manifest: dict[str, Any], repo_root: Pat
     raise JudgeError(f"no charter file matching sha256 {want[:12]}... for run {run_dir.name}")
 
 
-def build_judge_prompt(charter: dict[str, Any], rubric: str) -> str:
+def _references_section(refs: list[references.Reference]) -> str:
+    if not refs:
+        return ""
+    parts = [
+        "# Reference material (for you only)",
+        "The product team gave you these notes. The customer did not have them and the guide",
+        "may not say the same. Use them to judge what the product should do and what the",
+        "results should be. Documentation findings still compare the evidence with the guide,",
+        "not with these notes. Do not quote internal details from them in findings beyond",
+        "what is needed to explain the issue.",
+    ]
+    for ref in refs:
+        parts += ["", f"## {ref.name}", "", ref.text.strip()]
+    return "\n".join(parts) + "\n"
+
+
+def build_judge_prompt(
+    charter: dict[str, Any], rubric: str, refs: list[references.Reference] | None = None
+) -> str:
     return f"""\
 You are an independent evaluator of a product test. A separate agent acted as a customer
 and recorded evidence. You did not see its reasoning, and you must not take its word for
@@ -75,6 +102,7 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
 
 {rubric}
 
+{_references_section(refs or [])}
 # How to work
 1. list_evidence, then read the items that matter (read_evidence, view_screenshot).
 2. Use search_guide / read_guide_section to establish what the guide says. Before
@@ -131,12 +159,13 @@ def judge_run(run_dir: Path, model: Model, model_id: str, repo_root: Path) -> di
     manifest = config.load("manifest", run_dir / "manifest.json")
     charter = load_charter_for_run(run_dir, manifest, repo_root)
     rubric = load_rubric(charter["purpose"], run_dir)
+    refs = references.load(run_dir)
     ev = RunEvidence(run_dir, manifest)
 
     agent = Agent(
         model=model,
         tools=make_judge_tools(ev),
-        system_prompt=build_judge_prompt(charter, rubric),
+        system_prompt=build_judge_prompt(charter, rubric, refs),
         callback_handler=None,
         name="judge",
         tool_executor=SequentialToolExecutor(),
@@ -159,7 +188,8 @@ def judge_run(run_dir: Path, model: Model, model_id: str, repo_root: Path) -> di
         "judged_at": utcnow(),
         "judge": {
             "model": model_id,
-            "rubric": charter["purpose"],
+            "rubric": rubric_label(charter, run_dir),
+            "references": [{"name": r.name, "sha256": r.sha256} for r in refs],
             "usage": {
                 "input_tokens": int(u.get("inputTokens", 0)),
                 "output_tokens": int(u.get("outputTokens", 0)),

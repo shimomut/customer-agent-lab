@@ -87,6 +87,11 @@ def render(manifest: dict[str, Any], report: dict[str, Any]) -> str:
     models = {**cond["models"], "judge": report["judge"]["model"]}  # the judge that wrote this
     w("- Models: " + ", ".join(f"{k}: `{v}`" for k, v in models.items()))
     w(f"- Rubric: {report['judge']['rubric']}")
+    if refs := report["judge"].get("references"):
+        w(
+            "- Judge references: "
+            + ", ".join(f"{r['name']} (sha256 `{r['sha256'][:12]}`)" for r in refs)
+        )
     w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")

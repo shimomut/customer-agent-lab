@@ -15,7 +15,17 @@
       "required": ["model", "rubric"],
       "properties": {
         "model": { "type": "string" },
-        "rubric": { "type": "string" },
+        "rubric": { "type": "string", "description": "Rubric used, with its source: built-in, product, or charter." },
+        "references": {
+          "type": "array",
+          "description": "Judge-only reference files used (ADR 0009).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "sha256"],
+            "properties": { "name": { "type": "string" }, "sha256": { "type": "string" } }
+          }
+        },
         "usage": { "type": "object", "additionalProperties": { "type": "integer" } }
       }
     },

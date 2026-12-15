@@ -222,6 +222,17 @@ def test_render_report(run_dir):
     assert "120 tokens" in md
 
 
+def test_render_lists_judge_references(run_dir):
+    report = _report([])
+    report["judge"]["references"] = [{"name": "behavior.md", "sha256": "ab" * 32}]
+    config.validate("report", report)
+    (run_dir / "report.json").write_text(json.dumps(report))
+    assert (
+        "- Judge references: behavior.md (sha256 `abababababab`)"
+        in write_report(run_dir).read_text()
+    )
+
+
 def test_render_without_findings(run_dir):
     manifest = json.loads((run_dir / "manifest.json").read_text())
     md = render(manifest, _report([]))

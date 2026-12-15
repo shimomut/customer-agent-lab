@@ -20,6 +20,9 @@ def _validate_product_dir(product_dir: Path) -> list[str]:
         try:
             data = config.load(kind, path)
             if kind == "product":
+                from customer_agent_lab import references
+
+                references.check_agent_inputs(data)
                 product = data
             elif product is not None:
                 _check_charter_refs(product_dir, product, data)
@@ -36,6 +39,9 @@ def _check_charter_refs(product_dir: Path, product: dict, charter: dict) -> None
 
     if (name := charter.get("rubric")) and not (product_dir / "rubrics" / f"{name}.md").is_file():
         raise ValueError(f"rubric file rubrics/{name}.md not found")
+    from customer_agent_lab import references
+
+    references.resolve(product_dir, product, charter)
     used = charter.get("fixtures", [])
     defined = product.get("fixtures", {})
     if missing := [n for n in used if n not in defined]:

@@ -236,6 +236,16 @@
         "$ref": "#/$defs/fixture"
       }
     },
+    "judge_references": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+        "description": "File name in the product's references/ folder."
+      },
+      "description": "Judge-only reference files for every charter of this product: file names in references/ (internal behavior notes, expected values). Snapshotted into the run, listed in the report, and never shown to the Customer Agent (ADR 0009). UTF-8 text, 256 KB in total per run."
+    },
     "workspace": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
