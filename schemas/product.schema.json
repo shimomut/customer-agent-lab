@@ -17,11 +17,19 @@
   ],
   "properties": {
     "id": {
-      "$ref": "#/$defs/slug"
+      "$ref": "#/$defs/slug",
+      "description": "Short identifier of the product, used in reports and the run's records. Usually also the `product` tag value. Lowercase letters, digits, and hyphens.",
+      "examples": [
+        "example"
+      ]
     },
     "name": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Human-readable product name, shown to the agents and in reports.",
+      "examples": [
+        "Amazon S3"
+      ]
     },
     "guide": {
       "type": "array",
@@ -40,14 +48,20 @@
               "s3",
               "file"
             ],
-            "description": "url: public web page. s3: object in the platform bucket. file: path relative to the product directory (local runs)."
+            "description": "url: public web page (its host must be in allowed_domains). file: path relative to the product directory. s3: reserved for objects in the platform bucket; not supported yet."
           },
           "value": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "The URL or the file path, depending on type.",
+            "examples": [
+              "https://docs.aws.amazon.com/AmazonS3/latest/userguide/GetStartedWithS3.html"
+            ]
           }
-        }
-      }
+        },
+        "description": "One guide source."
+      },
+      "description": "The user guide pages the Customer Agent may read. The guide is the agent's only sanctioned source of product knowledge (docs/design.md). Every page loaded is snapshotted into the run's evidence."
     },
     "target": {
       "type": "object",
@@ -67,12 +81,18 @@
           "items": {
             "type": "string",
             "pattern": "^[a-z]{2}(-[a-z]+)+-\\d+$"
-          }
+          },
+          "description": "AWS regions for the run. The first one is used: the agent acts there and fixtures are created there.",
+          "examples": [
+            [
+              "us-west-2"
+            ]
+          ]
         },
         "stage": {
           "type": "string",
           "default": "prod",
-          "description": "Target stage. Only 'prod' (public endpoints) is defined in this repository."
+          "description": "Target stage, recorded in the run and the report. Only 'prod' (public endpoints) is defined in this repository (D13)."
         },
         "resource_name_prefix": {
           "type": "string",
@@ -84,7 +104,8 @@
           "additionalProperties": {
             "type": "string",
             "format": "uri"
-          }
+          },
+          "description": "Reserved for non-public stages (D13): service name to endpoint URL. Not used by the public code; keep it empty here."
         },
         "cli_tools": {
           "type": "array",
@@ -102,7 +123,8 @@
           "default": false,
           "description": "Let the Customer Agent run its own bash/python scripts in the sandbox (AgentCore backend only; ADR 0007)."
         }
-      }
+      },
+      "description": "Where the Customer Agent acts: account, region, and what it has installed."
     },
     "allowed_domains": {
       "type": "array",
@@ -110,7 +132,15 @@
       "items": {
         "type": "string",
         "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
-      }
+      },
+      "description": "Hosts the guide reader and the browser may open (a domain also allows its subdomains). Include the console and sign-in domains when the charter uses the console. Navigation elsewhere is blocked and recorded.",
+      "examples": [
+        [
+          "docs.aws.amazon.com",
+          "console.aws.amazon.com",
+          "signin.aws.amazon.com"
+        ]
+      ]
     },
     "budget": {
       "type": "object",
@@ -122,11 +152,13 @@
       "properties": {
         "max_usd_per_run": {
           "type": "number",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "Spending the agent is told to stay within for resources it creates. Not enforced by the harness: rely on the test account's guardrails and its cost Budget (ADR 0007)."
         },
         "max_minutes_per_run": {
           "type": "integer",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "Time limit for the Customer Agent's session, enforced by the harness. Fixture setup does not count against it."
         },
         "max_total_tokens_per_run": {
           "type": "integer",
@@ -138,7 +170,8 @@
           "exclusiveMinimum": 0,
           "description": "Default cap on Customer Agent model calls for this product's charters (default 150); a charter's budget.max_turns overrides it."
         }
-      }
+      },
+      "description": "Per-run limits. A charter may override some of them (charter budget)."
     },
     "tags": {
       "type": "object",
@@ -147,6 +180,18 @@
       ],
       "additionalProperties": {
         "type": "string"
+      },
+      "description": "Tags for every resource the run creates (D12). The harness adds run_id (and deployment for a named platform deployment). The customer role denies some creates without them, and the Janitor finds resources by them.",
+      "examples": [
+        {
+          "product": "example"
+        }
+      ],
+      "properties": {
+        "product": {
+          "type": "string",
+          "description": "Product tag value; usually the product id."
+        }
       }
     },
     "model": {
@@ -159,18 +204,27 @@
       "properties": {
         "customer_agent": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Model for the Customer Agent.",
+          "examples": [
+            "<bedrock-model-or-inference-profile-id>"
+          ]
         },
         "judge": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Model for the Judge.",
+          "examples": [
+            "<bedrock-model-or-inference-profile-id>"
+          ]
         },
         "browser_operator": {
           "type": "string",
           "minLength": 1,
           "description": "Model used inside the browser tool. Defaults to customer_agent."
         }
-      }
+      },
+      "description": "Bedrock model or inference profile IDs for each agent (D7). The --model option of run and cloud run overrides all of them."
     },
     "fixtures": {
       "type": "object",
@@ -196,13 +250,15 @@
           "default": true,
           "description": "Replace account IDs with <account-id> in evidence, screenshots, and what the model sees. Turn off for internal testing where the feature team needs real account IDs and ARNs. Credentials are always redacted."
         }
-      }
+      },
+      "description": "How evidence is recorded."
     }
   },
   "$defs": {
     "slug": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]*$"
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Lowercase letters, digits, and hyphens; starts with a letter or digit."
     },
     "fixture": {
       "type": "object",
@@ -213,7 +269,8 @@
       ],
       "properties": {
         "type": {
-          "const": "cloudformation"
+          "const": "cloudformation",
+          "description": "Kind of fixture. Only cloudformation is supported."
         },
         "description": {
           "type": "string",
@@ -221,7 +278,8 @@
         },
         "template_url": {
           "type": "string",
-          "pattern": "^https://"
+          "pattern": "^https://",
+          "description": "HTTPS URL of the CloudFormation template, for example a public setup template from the product's documentation."
         },
         "parameters_file": {
           "type": "string",
@@ -235,13 +293,15 @@
               "CAPABILITY_NAMED_IAM",
               "CAPABILITY_AUTO_EXPAND"
             ]
-          }
+          },
+          "description": "CloudFormation capabilities to acknowledge when creating the stack."
         },
         "timeout_minutes": {
           "type": "integer",
           "minimum": 1,
           "maximum": 180,
-          "default": 60
+          "default": 60,
+          "description": "How long to wait for the stack to be created before the run fails."
         },
         "depends_on": {
           "type": "array",
@@ -251,7 +311,8 @@
           },
           "description": "Fixtures that must be ready before this one starts (in addition to those its parameters refer to). Independent fixtures are created in parallel."
         }
-      }
+      },
+      "description": "A CloudFormation stack the harness creates with its own credentials before the agent starts, and deletes afterwards (ADR 0007). Fixtures are shortcuts to a precondition, not boundaries: the agent may still do anything a customer could."
     }
   }
 }

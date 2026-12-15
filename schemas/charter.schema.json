@@ -15,7 +15,11 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]*$"
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Identifier of the charter. Must match the file name: charters/<id>.yaml.",
+      "examples": [
+        "first-time-setup"
+      ]
     },
     "purpose": {
       "enum": [
@@ -25,36 +29,51 @@
         "demo",
         "workshop",
         "permission"
-      ]
+      ],
+      "description": "Use case of the charter. Selects the Judge rubric: rubrics/<purpose>.md in the product directory if present, else the built-in one. Only test has a built-in rubric so far; other purposes need a product rubric (or a charter rubric)."
     },
     "persona": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "Who the Customer Agent plays: role, experience, and what they already know. Shown to the agent and to the Judge.",
+      "examples": [
+        "An engineer who has used AWS before but never this service."
+      ]
     },
     "goal": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "What the persona wants to achieve, in their own terms. Whether the goal was achieved is the pass criterion.",
+      "examples": [
+        "Store a file in the cloud and share it with a teammate."
+      ]
     },
     "value_to_verify": {
-      "$ref": "#/$defs/strings"
+      "$ref": "#/$defs/strings",
+      "description": "The value the product promises, which the agent should check it can actually experience. Shown to the agent and to the Judge."
     },
     "focus": {
-      "$ref": "#/$defs/strings"
+      "$ref": "#/$defs/strings",
+      "description": "Areas to pay special attention to (optional). Shown to the agent and to the Judge."
     },
     "rough_flow": {
-      "$ref": "#/$defs/strings"
+      "$ref": "#/$defs/strings",
+      "description": "Optional rough outline of how a customer would proceed. Not a script: the agent adapts it."
     },
     "constraints": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "forbidden_actions": {
-          "$ref": "#/$defs/strings"
+          "$ref": "#/$defs/strings",
+          "description": "Actions the agent must never take, stated in customer terms. Also passed to the browser tool. Do not forbid ways a real customer could reach a precondition."
         },
         "require_approval": {
-          "$ref": "#/$defs/strings"
+          "$ref": "#/$defs/strings",
+          "description": "High-impact actions the agent must ask a human about first (request_approval). Locally the operator answers in the terminal; cloud runs need --approve, which approves every request with a recorded statement."
         }
-      }
+      },
+      "description": "What the agent must not do, or must ask before doing."
     },
     "fixtures": {
       "type": "array",
@@ -78,11 +97,13 @@
         "max_minutes_per_run": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "maximum": 450
+          "maximum": 450,
+          "description": "Overrides the product's max_minutes_per_run, up to 450 minutes so the run fits in one AgentCore Runtime session (8 hours) with time for setup and judging."
         },
         "max_total_tokens_per_run": {
           "type": "integer",
-          "exclusiveMinimum": 0
+          "exclusiveMinimum": 0,
+          "description": "Overrides the product's max_total_tokens_per_run."
         },
         "max_turns": {
           "type": "integer",
@@ -93,12 +114,14 @@
     },
     "exit_criteria": {
       "$ref": "#/$defs/strings",
-      "minItems": 1
+      "minItems": 1,
+      "description": "When the agent stops and calls finish: the goal is achieved, it is stuck, or a limit is reached. At least one."
     },
     "repeat": {
       "type": "integer",
       "minimum": 1,
-      "default": 1
+      "default": 1,
+      "description": "How many times to run the charter (each run gets its own run_id). --repeat overrides it."
     }
   },
   "$defs": {
@@ -107,7 +130,8 @@
       "items": {
         "type": "string",
         "minLength": 1
-      }
+      },
+      "description": "A list of non-empty strings."
     }
   }
 }

@@ -33,6 +33,38 @@ def test_schemas_are_valid_json_schema(kind):
     Draft202012Validator.check_schema(schema)
 
 
+def _undescribed(node, path):
+    """Paths of properties (and $defs) without a description, recursively."""
+    missing = []
+    if isinstance(node, dict):
+        for group in ("properties", "$defs"):
+            for name, sub in node.get(group, {}).items():
+                here = f"{path}/{group}/{name}"
+                if isinstance(sub, dict) and "description" not in sub:
+                    missing.append(here)
+                missing += _undescribed(sub, here)
+        for key in ("items", "additionalProperties"):
+            if isinstance(node.get(key), dict):
+                missing += _undescribed(node[key], f"{path}/{key}")
+    return missing
+
+
+@pytest.mark.parametrize("kind", ["product", "charter"])
+def test_every_field_is_described(kind):
+    """Users (and their agents) learn the formats from the schema (issue #1)."""
+    schema = json.loads((REPO_ROOT / "schemas" / f"{kind}.schema.json").read_text())
+    assert _undescribed(schema, "") == []
+
+
+@pytest.mark.parametrize("path", [*(d / "product.yaml" for d in PRODUCT_DIRS), *CHARTERS])
+def test_samples_point_at_their_schema(path):
+    kind = "product" if path.name == "product.yaml" else "charter"
+    first = path.read_text().splitlines()[0]
+    assert first.startswith("# yaml-language-server: $schema=")
+    target = (path.parent / first.split("=", 1)[1]).resolve()
+    assert target == (REPO_ROOT / "schemas" / f"{kind}.schema.json").resolve()
+
+
 def test_samples_exist():
     assert PRODUCT_DIRS, "expected at least one sample product"
     assert CHARTERS, "expected at least one sample charter"

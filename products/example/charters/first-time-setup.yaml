@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../../schemas/charter.schema.json
 id: first-time-setup
 purpose: test
 persona: A developer using Amazon S3 for the first time, comfortable with basic AWS operations
