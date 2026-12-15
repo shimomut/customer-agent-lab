@@ -287,3 +287,62 @@ def test_missing_reference_fails_before_the_run(product_dir, tmp_path):
     with pytest.raises(runner.RunError, match="not found"):
         runner.run_charter(opts)
     assert not (tmp_path / "r").exists()
+
+
+def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
+    product_dir, tmp_path, monkeypatch
+):
+    """ADR 0011: the harness injects; the agent only learns 'accepted'."""
+    _with_target(product_dir, "  account_role_arn: arn:aws:iam::111122223333:role/customer\n")
+    (product_dir / "faults").mkdir()
+    (product_dir / "faults" / "flap.py").write_text("print('SECRET-FAULT-DETAIL')\n")
+    (product_dir / "product.yaml").write_text(
+        (product_dir / "product.yaml").read_text()
+        + "faults:\n  flap:\n    script: faults/flap.py\n    description: Flaps the health check.\n"
+    )
+    (product_dir / "charters" / "smoke.yaml").write_text(
+        CHARTER + "faults:\n  - {name: flap, agent_can_trigger: true}\n"
+    )
+    monkeypatch.setattr(
+        runner,
+        "local_customer",
+        lambda *a: runner.Customer(lambda: {"AWS_ACCESS_KEY_ID": "x"}, lambda: FakeSession()),
+    )
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    seen = []
+
+    class TriggeringAgent(FakeAgent):
+        def __call__(self, prompt, limits):
+            seen.append(self.tools["trigger_fault"](name="flap", reason="resilience check"))
+            return super().__call__(prompt, limits)
+
+    monkeypatch.setattr(
+        runner, "build_customer_agent", lambda model, tools, *a, **kw: TriggeringAgent(tools)
+    )
+    opts = runner.RunOptions(
+        product_dir=product_dir,
+        charter_id="smoke",
+        repeat=1,
+        runs_root=tmp_path / "runs",
+        cleanup=False,
+    )
+    [d] = runner.run_charter(opts)
+    assert seen == [{"status": "accepted"}]
+    manifest = config.load("manifest", d / "manifest.json")
+    [fault] = [i for i in manifest["items"] if i["kind"] == "fault"]
+    assert "SECRET-FAULT-DETAIL" in (d / fault["path"]).read_text()  # for the Judge
+    assert "SECRET-FAULT-DETAIL" not in (d / "agent_transcript.json").read_text()
+
+
+def test_faults_need_a_test_account(product_dir, tmp_path):
+    (product_dir / "faults").mkdir()
+    (product_dir / "faults" / "f.py").write_text("")
+    (product_dir / "product.yaml").write_text(
+        PRODUCT + "faults:\n  f:\n    script: faults/f.py\n    description: d\n"
+    )
+    (product_dir / "charters" / "smoke.yaml").write_text(
+        CHARTER + "faults:\n  - {name: f, after_minutes: 1}\n"
+    )
+    opts = runner.RunOptions(product_dir=product_dir, charter_id="smoke", runs_root=tmp_path / "r")
+    with pytest.raises(runner.RunError, match="faults need"):
+        runner.run_charter(opts)

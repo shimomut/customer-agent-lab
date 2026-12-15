@@ -42,6 +42,9 @@ def _check_charter_refs(product_dir: Path, product: dict, charter: dict) -> None
     from customer_agent_lab import references
 
     references.resolve(product_dir, product, charter)
+    from customer_agent_lab import faults
+
+    faults.check(product_dir, product, charter)
     used = charter.get("fixtures", [])
     defined = product.get("fixtures", {})
     if missing := [n for n in used if n not in defined]:

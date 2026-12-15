@@ -31,6 +31,7 @@ my-product/
 │   ├── test.md           # replaces the built-in rubric for purpose "test"
 │   └── <name>.md         # selected by a charter's `rubric: <name>`
 ├── references/           # optional, Judge only: product facts (ADR 0009)
+├── faults/               # optional, harness only: fault scripts (ADR 0011)
 ├── agent_method.md       # optional, working method for the Customer Agent
 ├── fixtures/             # optional, parameter files for fixtures (any path works)
 └── <workspace>/          # optional, files copied into the agent's working directory
@@ -175,6 +176,38 @@ Parameter values may use `{run_id}`, `{run_id_short}`, `{region}`, and
 time does not count against the agent's budget. `customer-agent-lab fixtures` creates
 them without a run, so you can inspect them by hand.
 
+### Faults: conditions a customer would not cause
+
+Some tests need a condition a real customer would not create on purpose, such as a node
+hardware error or a failing health check. The harness injects these. Telling the agent
+how, or that it is coming, would spoil the test (ADR 0011).
+
+```yaml
+# product.yaml
+faults:
+  node-failure:
+    script: faults/node-failure.py   # .py (boto3 available) or .sh
+    description: Marks one worker node unhealthy.   # the Judge sees this, the agent does not
+    timeout_minutes: 10
+    high_impact: true                # ask the operator before each injection
+
+# charters/<id>.yaml
+faults:
+  - name: node-failure
+    after_minutes: 20                # from the start of the agent's session
+```
+
+- The script runs with the test account's customer credentials, so it needs
+  `target.account_role_arn`. It gets `CAL_RUN_ID`, `CAL_REGION`, `CAL_TAGS` (put these on
+  anything it creates), and `CAL_FIXTURES` (fixture outputs). Exit 0 when the fault is in
+  place.
+- `agent_can_trigger: true` gives the agent a `trigger_fault` tool that names the fault,
+  and nothing more. Use it when the persona would plausibly cause the condition, for
+  example in a resilience test.
+- Each injection is `fault` evidence for the Judge, and is listed under Run conditions in
+  the report. The Judge does not report the fault itself as a bug. It judges how the
+  product and the guide helped the customer notice and recover.
+
 ## What the Customer Agent may and may not see
 
 The Customer Agent must stay a customer. Anything you give it that a customer would not
@@ -186,6 +219,7 @@ have hides exactly the documentation gaps the agent exists to find.
 | The guide pages | The evidence and the guide |
 | `agent_method.md`: how to explore, record, and keep evidence | |
 | Fixture descriptions and outputs | Reference files in `references/` |
+| Names of faults it may trigger (`agent_can_trigger`) | Fault scripts, descriptions, and results |
 
 - `agent_method.md` is for working method only, for example "take a screenshot after
   each console page you change". It must not contain product knowledge beyond the guide.

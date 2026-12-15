@@ -32,7 +32,8 @@ class Reference:
     sha256: str
 
 
-JUDGE_ONLY_DIRS = ("rubrics", REFERENCES_DIR)
+# Folders for the Judge (rubrics, references) or the harness (faults, ADR 0011).
+JUDGE_ONLY_DIRS = ("rubrics", REFERENCES_DIR, "faults")
 
 
 def check_agent_inputs(product: dict[str, Any]) -> None:
@@ -40,9 +41,13 @@ def check_agent_inputs(product: dict[str, Any]) -> None:
     for src in product["guide"]:
         parts = Path(src["value"]).parts
         if src["type"] == "file" and parts and parts[0] in JUDGE_ONLY_DIRS:
-            raise ReferenceError(f"guide file {src['value']} is in a Judge-only folder")
+            raise ReferenceError(
+                f"guide file {src['value']} is in a folder the Customer Agent must not see"
+            )
     if product.get("workspace") in JUDGE_ONLY_DIRS:
-        raise ReferenceError(f"workspace {product['workspace']} is a Judge-only folder")
+        raise ReferenceError(
+            f"workspace {product['workspace']} is a folder the Customer Agent must not see"
+        )
 
 
 def names(product: dict[str, Any], charter: dict[str, Any]) -> list[str]:

@@ -21,7 +21,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-EVIDENCE_KINDS = ("command", "screenshot", "page", "note", "approval", "guide", "browser")
+EVIDENCE_KINDS = (
+    "command",
+    "screenshot",
+    "page",
+    "note",
+    "approval",
+    "guide",
+    "browser",
+    "fault",  # injected by the harness (ADR 0011); never shown to the Customer Agent
+)
 
 
 def utcnow() -> str:

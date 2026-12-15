@@ -60,7 +60,7 @@ def test_resolve_rejects_unusable_files(product_dir, name, content, match):
     ],
 )
 def test_agent_inputs_must_not_be_judge_only(product):
-    with pytest.raises(references.ReferenceError, match="Judge-only"):
+    with pytest.raises(references.ReferenceError, match="must not see"):
         references.check_agent_inputs(product)
 
 

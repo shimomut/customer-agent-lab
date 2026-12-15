@@ -249,6 +249,16 @@
         "$ref": "#/$defs/fixture"
       }
     },
+    "faults": {
+      "type": "object",
+      "description": "Named faults the harness can inject during a run, such as a hardware error or a failing health check (ADR 0011). Charters choose which ones to use and when. The Customer Agent never sees their scripts or descriptions. Needs target.account_role_arn.",
+      "propertyNames": {
+        "$ref": "#/$defs/slug"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/fault"
+      }
+    },
     "judge_references": {
       "type": "array",
       "uniqueItems": true,
@@ -414,6 +424,39 @@
             "minLength": 1
           },
           "description": "Options whose value is a local file. The path must be inside the agent's working directory (an https:// URL is also accepted)."
+        }
+      }
+    },
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script",
+        "description"
+      ],
+      "description": "One fault: a script the harness runs with the test account's customer credentials.",
+      "properties": {
+        "script": {
+          "type": "string",
+          "pattern": "^faults/[A-Za-z0-9][A-Za-z0-9_./-]*\\.(py|sh)$",
+          "description": "Script under faults/ in the product directory. .py runs with the harness's Python (boto3 available), .sh with bash. Environment: AWS credentials, CAL_RUN_ID, CAL_RUN_ID_SHORT, CAL_REGION, CAL_TAGS (JSON; tag anything you create), CAL_FIXTURES (JSON fixture outputs), CAL_FAULT. Exit 0 when the fault is in place."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the fault does. Shown to the Judge only, with the injection's result."
+        },
+        "timeout_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 10,
+          "description": "How long the script may run before the injection counts as failed."
+        },
+        "high_impact": {
+          "type": "boolean",
+          "default": false,
+          "description": "Require the operator's approval before each injection (terminal locally, --approve for cloud runs)."
         }
       }
     }

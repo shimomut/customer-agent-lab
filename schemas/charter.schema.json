@@ -84,6 +84,46 @@
       },
       "description": "Names of product fixtures the harness prepares before the run (ADR 0007)."
     },
+    "faults": {
+      "type": "array",
+      "description": "Product faults to inject during this run, and when (ADR 0011). Each runs at most once.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "after_minutes"
+            ]
+          },
+          {
+            "required": [
+              "agent_can_trigger"
+            ]
+          }
+        ],
+        "description": "One fault: by time, by the agent, or both (whichever comes first).",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "description": "Name of a fault in the product's faults."
+          },
+          "after_minutes": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Inject this many minutes after the agent's session starts (fixture time does not count)."
+          },
+          "agent_can_trigger": {
+            "type": "boolean",
+            "description": "Give the agent a trigger_fault tool that names this fault (names only, no details). Use when the persona would plausibly cause the condition, such as in a resilience test."
+          }
+        }
+      }
+    },
     "rubric": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*$",

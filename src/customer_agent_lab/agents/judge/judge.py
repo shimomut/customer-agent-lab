@@ -114,6 +114,10 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
 5. "expected" comes from the guide (cite guide_reference); "actual" from the evidence.
 6. Also report violations of the charter's constraints (e.g. forbidden actions, untagged
    resources), and include notable positives as info findings only if useful.
+7. Evidence items of kind "fault" are conditions the test harness created on purpose
+   (the customer did not cause them, and did not see these items). Do not report a fault
+   itself as a product bug. Judge how the product and the guide helped the customer
+   notice the condition and recover from it.
 """
 
 

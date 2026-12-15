@@ -23,7 +23,7 @@ from typing import Any
 import boto3
 import httpx
 
-from customer_agent_lab import config, references
+from customer_agent_lab import config, faults, references
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
@@ -223,6 +223,7 @@ def run_charter(opts: RunOptions) -> list[Path]:
         references.check_agent_inputs(product)
         references.resolve(opts.product_dir, product, charter)
         resolve_tools(product["target"].get("cli_tools", []))
+        faults.check(opts.product_dir, product, charter)
     except ValueError as e:
         raise RunError(str(e)) from e
     product = effective_product(product, charter)
@@ -236,6 +237,8 @@ def run_charter(opts: RunOptions) -> list[Path]:
     customer: Customer | None = None
     identity: TargetIdentity | None = None
     role_arn = target_role_arn(product)
+    if faults.charter_faults(charter) and not role_arn:
+        raise RunError("faults need target.account_role_arn (a separate test account)")
     if opts.backend == "local":
         customer = local_customer(opts.target_profile, role_arn, region)
         assert customer.session is not None
@@ -482,6 +485,11 @@ def _run_once(
                 )
         if backend.signin is not None:
             tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
+        fault_ctl = _fault_controller(
+            opts, product, charter, customer, run_id, region, store, environment
+        )
+        if fault_ctl is not None and fault_ctl.agent_triggerable:
+            tools.append(fault_ctl.make_tool())
         agent = build_customer_agent(
             bedrock(models["customer_agent"]),
             tools,
@@ -500,6 +508,8 @@ def _run_once(
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
             limits["total_tokens"] = token_cap
         try:
+            if fault_ctl is not None:
+                fault_ctl.start()  # timed faults count from the start of the agent's session
             result = agent(build_task(charter), limits=limits)
             outcome = _outcome(state, result.stop_reason, time_limit.hit, str(result))
             usage = _usage(result.metrics)
@@ -510,6 +520,8 @@ def _run_once(
                 "summary": f"{type(e).__name__}: {e}",
             }
         finally:
+            if fault_ctl is not None:
+                fault_ctl.stop()
             store.write_json("agent_transcript.json", agent.messages)
     except Exception as e:
         outcome = {
@@ -549,6 +561,32 @@ def _setup_minutes(opts: RunOptions, product: dict[str, Any], charter: dict[str,
     from customer_agent_lab import fixtures
 
     return fixtures.setup_minutes(product, charter, opts.product_dir)
+
+
+def _fault_controller(
+    opts: RunOptions,
+    product: dict[str, Any],
+    charter: dict[str, Any],
+    customer: Customer,
+    run_id: str,
+    region: str,
+    store: EvidenceStore,
+    environment: list[dict[str, Any]],
+) -> faults.FaultController | None:
+    """Faults the charter uses (ADR 0011), run with the test account's credentials."""
+    if not faults.charter_faults(charter):
+        return None
+    if customer.env is None:
+        raise RunError("faults need target.account_role_arn (a separate test account)")
+    return faults.FaultController(
+        opts.product_dir,
+        product,
+        charter,
+        store,
+        customer.env,
+        faults.context_env(run_id, region, config.run_tags(product, run_id), environment),
+        opts.approvals,
+    )
 
 
 def _read_optional(path: Path) -> str | None:

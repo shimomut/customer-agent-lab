@@ -94,6 +94,15 @@ def render(
             "- Judge references: "
             + ", ".join(f"{r['name']} (sha256 `{r['sha256'][:12]}`)" for r in refs)
         )
+    if injected := [i for i in manifest["items"] if i["kind"] == "fault"]:
+        w(
+            "- Faults (harness): "
+            + ", ".join(
+                f"{i['data'].get('fault')} {i['data'].get('status')} by "
+                f"{i['data'].get('trigger')} (#{i['seq']})"
+                for i in injected
+            )
+        )
     w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")

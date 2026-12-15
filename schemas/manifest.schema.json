@@ -69,7 +69,7 @@
         "required": ["seq", "kind", "summary", "recorded_at"],
         "properties": {
           "seq": { "type": "integer", "minimum": 1 },
-          "kind": { "enum": ["command", "screenshot", "page", "note", "approval", "guide", "browser"] },
+          "kind": { "enum": ["command", "screenshot", "page", "note", "approval", "guide", "browser", "fault"] },
           "summary": { "type": "string" },
           "recorded_at": { "type": "string" },
           "path": { "type": ["string", "null"] },
