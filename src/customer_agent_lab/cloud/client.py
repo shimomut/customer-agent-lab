@@ -148,7 +148,7 @@ def cloud_run(
             f"judged: goal_achieved={verdict.get('goal_achieved')} "
             f"findings={verdict.get('findings')}"
         )
-    local = fetch_run(session, platform, run_id, runs_root)
+    local = fetch_run(session, platform, run_id, runs_root, log=log)
     if cleanup:
         result = invoke_janitor(session, platform, {"run_id": run_id, **(janitor_target or {})})
         if mask_accounts:
@@ -225,6 +225,8 @@ def tail_run(
             at = item.get("recorded_at", "")[11:19]
             seq, kind = item.get("seq", "?"), item.get("kind", "")
             out(f"{at} #{seq:>4} {kind:<10} {item.get('summary', '')}")
+            if (path := item.get("path")) and path.endswith(".png"):
+                out(f"{'':>15} s3://{platform.bucket}/runs/{run_id}/{path}")
         seen = max(seen, len(lines))
         if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
             out("-- run finished (manifest.json written)")
@@ -237,9 +239,17 @@ def tail_run(
         time.sleep(poll_seconds)
 
 
-def fetch_run(session: boto3.Session, platform: Platform, run_id: str, runs_root: Path) -> Path:
+def fetch_run(
+    session: boto3.Session,
+    platform: Platform,
+    run_id: str,
+    runs_root: Path,
+    log: Callable[[str], None] = print,
+) -> Path:
     local = runs_root / run_id
     count = download_dir(session.client("s3"), platform.bucket, f"runs/{run_id}", local)
     if count == 0:
         raise CloudError(f"no objects found for run {run_id}")
+    if not (local / "manifest.json").exists():
+        log(f"run {run_id} has no manifest yet (in progress?): downloaded what is uploaded so far")
     return local

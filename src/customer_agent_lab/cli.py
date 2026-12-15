@@ -306,7 +306,16 @@ def _cloud(args: argparse.Namespace) -> int:
             client.tail_run(session, platform, args.run_id, follow=not args.once)
         elif args.cloud_command == "fetch":
             print(
-                f"run downloaded: {client.fetch_run(session, platform, args.run_id, args.runs_dir)}"
+                "run downloaded: "
+                + str(
+                    client.fetch_run(
+                        session,
+                        platform,
+                        args.run_id,
+                        args.runs_dir,
+                        log=lambda m: print(m, file=sys.stderr),
+                    )
+                )
             )
     except (client.CloudError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)

@@ -3,8 +3,9 @@
 - ``customer``: starts a run in the background (async task, /ping reports HealthyBusy) and
   returns its run_id at once. Product files are read from ``s3://$CAL_BUCKET/products/<id>/``;
   evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends. While it
-  runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` every minute so
-  operators can follow it (``customer-agent-lab cloud tail``).
+  runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` and new evidence files
+  to ``runs/<run_id>/evidence/`` every minute, so operators can follow it
+  (``customer-agent-lab cloud tail``, ``cloud fetch``).
 - ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
 
 Payloads:
@@ -74,23 +75,60 @@ def _put_json(s3: Any, bucket: str, key: str, data: Any) -> None:
 PROGRESS_SECONDS = 60
 
 
-def _progress_loop(s3: Any, bucket: str, run_dir: Path, stop: threading.Event) -> None:
-    """Copy journal.jsonl (already masked) to S3 periodically, so a long run is visible."""
-    key = f"runs/{run_dir.name}/progress/journal.jsonl"
-    last_size = -1
-    while not stop.wait(PROGRESS_SECONDS):
-        journal = run_dir / "journal.jsonl"
+def _upload_new_evidence(
+    s3: Any, bucket: str, run_dir: Path, journal: bytes, uploaded: set[str]
+) -> list[str]:
+    """Upload evidence files the journal refers to that are not in S3 yet (#16).
+
+    The store writes each file before its journal line, and files are never changed
+    afterwards, so a path in the journal is complete. Text is masked when written and
+    screenshots when captured, so nothing here is less masked than the final upload.
+    A failed upload is retried next cycle. Returns the paths uploaded now.
+    """
+    done = []
+    for line in journal.decode("utf-8", errors="replace").splitlines():
         try:
-            size = journal.stat().st_size if journal.exists() else -1
-            if size != last_size and size >= 0:
-                s3.put_object(Bucket=bucket, Key=key, Body=journal.read_bytes())
-                last_size = size
-            _put_json(
-                s3,
-                bucket,
-                f"runs/{run_dir.name}/progress/heartbeat.json",
-                {"at": utcnow(), "journal_bytes": size},
-            )
+            rel = json.loads(line).get("path")
+        except (json.JSONDecodeError, AttributeError):
+            continue  # a line still being written
+        if not isinstance(rel, str) or not rel.startswith("evidence/") or rel in uploaded:
+            continue
+        if ".." in Path(rel).parts or not (run_dir / rel).is_file():
+            continue
+        try:
+            s3.upload_file(str(run_dir / rel), bucket, f"runs/{run_dir.name}/{rel}")
+        except Exception:
+            log.warning("evidence upload failed: %s", rel, exc_info=True)
+            continue
+        uploaded.add(rel)
+        done.append(rel)
+    return done
+
+
+def _progress_once(s3: Any, bucket: str, run_dir: Path, state: dict[str, Any]) -> None:
+    """One progress cycle: journal copy, new evidence, heartbeat."""
+    journal = run_dir / "journal.jsonl"
+    size = journal.stat().st_size if journal.exists() else -1
+    if size != state["last_size"] and size >= 0:
+        body = journal.read_bytes()
+        s3.put_object(Bucket=bucket, Key=f"runs/{run_dir.name}/progress/journal.jsonl", Body=body)
+        state["last_size"] = size
+        _upload_new_evidence(s3, bucket, run_dir, body, state["uploaded"])
+    _put_json(
+        s3,
+        bucket,
+        f"runs/{run_dir.name}/progress/heartbeat.json",
+        {"at": utcnow(), "journal_bytes": size, "evidence_uploaded": len(state["uploaded"])},
+    )
+
+
+def _progress_loop(s3: Any, bucket: str, run_dir: Path, stop: threading.Event) -> None:
+    """Copy the (masked) journal and new evidence to S3 periodically, so a long run is
+    visible while it is in progress. The final upload at the end still copies everything."""
+    state: dict[str, Any] = {"last_size": -1, "uploaded": set()}
+    while not stop.wait(PROGRESS_SECONDS):
+        try:
+            _progress_once(s3, bucket, run_dir, state)
         except Exception:  # progress is best effort; never disturb the run
             log.warning("progress upload failed", exc_info=True)
 

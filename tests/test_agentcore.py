@@ -220,6 +220,16 @@ def test_tail_run_prints_new_journal_lines():
         }
     ]
 
+    lines.append(
+        {
+            "seq": 2,
+            "kind": "screenshot",
+            "summary": "console page",
+            "recorded_at": "2026-12-14T10:00:02Z",
+            "path": "evidence/0002-screenshot.png",
+        }
+    )
+
     class S3:
         def get_object(self, Bucket, Key):
             if Key.endswith("progress/journal.jsonl"):
@@ -233,3 +243,69 @@ def test_tail_run_prints_new_journal_lines():
     session = type("S", (), {"client": lambda self, n: S3()})()
     client.tail_run(session, client.Platform("b", "c", "j"), "r", out=out.append, poll_seconds=0)
     assert out[0].startswith("10:00:01 #   1 note") and out[-1].startswith("-- run finished")
+    assert out[2].strip() == "s3://b/runs/r/evidence/0002-screenshot.png"
+
+
+class _RecordingS3:
+    def __init__(self, fail=()):
+        self.uploads, self.puts, self.fail = [], {}, set(fail)
+
+    def upload_file(self, filename, bucket, key):
+        if key in self.fail:
+            raise OSError("boom")
+        self.uploads.append(key)
+
+    def put_object(self, Bucket, Key, Body, **kw):
+        self.puts[Key] = Body
+
+
+def _journal(*paths):
+    return "".join(
+        json.dumps({"seq": i, "kind": "screenshot", "path": p}) + "\n"
+        for i, p in enumerate(paths, 1)
+    ).encode()
+
+
+def test_progress_uploads_only_new_evidence(tmp_path):
+    """#16: screenshots appear in S3 while the run is in progress, each uploaded once."""
+    run_dir = tmp_path / "20261215T000000Z-abcdef"
+    (run_dir / "evidence").mkdir(parents=True)
+    for n in ("0001-screenshot.png", "0002-command.json"):
+        (run_dir / "evidence" / n).write_bytes(b"x")
+    s3, uploaded = _RecordingS3(), set()
+    journal = _journal("evidence/0001-screenshot.png", None, "evidence/0002-command.json")
+    done = cloud_app._upload_new_evidence(s3, "b", run_dir, journal + b'{"seq": 4, "pa', uploaded)
+    assert done == ["evidence/0001-screenshot.png", "evidence/0002-command.json"]
+    assert s3.uploads[0] == f"runs/{run_dir.name}/evidence/0001-screenshot.png"
+    assert cloud_app._upload_new_evidence(s3, "b", run_dir, journal, uploaded) == []
+    assert len(s3.uploads) == 2
+
+
+def test_progress_skips_unsafe_and_missing_paths_and_retries_failures(tmp_path):
+    run_dir = tmp_path / "20261215T000000Z-abcdef"
+    (run_dir / "evidence").mkdir(parents=True)
+    (run_dir / "evidence" / "0001-a.png").write_bytes(b"x")
+    (run_dir / "secret.txt").write_text("x")
+    bad = f"runs/{run_dir.name}/evidence/0001-a.png"
+    s3, uploaded = _RecordingS3(fail={bad}), set()
+    journal = _journal("evidence/../secret.txt", "evidence/9999-missing.png", "evidence/0001-a.png")
+    assert cloud_app._upload_new_evidence(s3, "b", run_dir, journal, uploaded) == []
+    s3.fail.clear()  # a failed upload is retried next cycle
+    assert cloud_app._upload_new_evidence(s3, "b", run_dir, journal, uploaded) == [
+        "evidence/0001-a.png"
+    ]
+    assert s3.uploads == [bad]
+
+
+def test_progress_once_copies_journal_and_evidence(tmp_path):
+    run_dir = tmp_path / "20261215T000000Z-abcdef"
+    (run_dir / "evidence").mkdir(parents=True)
+    (run_dir / "evidence" / "0001-screenshot.png").write_bytes(b"x")
+    (run_dir / "journal.jsonl").write_bytes(_journal("evidence/0001-screenshot.png"))
+    s3, state = _RecordingS3(), {"last_size": -1, "uploaded": set()}
+    cloud_app._progress_once(s3, "b", run_dir, state)
+    prefix = f"runs/{run_dir.name}"
+    assert f"{prefix}/progress/journal.jsonl" in s3.puts
+    assert s3.uploads == [f"{prefix}/evidence/0001-screenshot.png"]
+    beat = json.loads(s3.puts[f"{prefix}/progress/heartbeat.json"])
+    assert beat["evidence_uploaded"] == 1

@@ -212,8 +212,10 @@ Notes:
 ## Following a cloud run
 
 `cloud run` prints the run id. `customer-agent-lab cloud tail <run_id>` follows the
-journal while the run is in progress. `cloud fetch <run_id>` downloads the run when it
-has finished.
+journal while the run is in progress and prints the S3 path of each new screenshot.
+Evidence files reach S3 within about a minute of capture. `cloud fetch <run_id>` downloads
+the run: when it has finished, everything; while it is in progress, what has been uploaded
+so far.
 
 ## Cleanup
 
