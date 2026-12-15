@@ -370,6 +370,9 @@ def cleanup_run(
 
         result = mask_janitor(result)
     (run_dir / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
+    from customer_agent_lab.report import refresh_report
+
+    refresh_report(run_dir)
     return result
 
 

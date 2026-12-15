@@ -16,6 +16,11 @@ models, HyperPod clusters not owned by a stack, then CloudFormation stacks (dele
 started, not awaited), then S3 buckets. Resources a CloudFormation stack owns are left to
 the stack.
 
+Finally, the Resource Groups Tagging API lists everything else tagged with the run's
+``run_id`` (any run older than the TTL in a sweep). Nothing found this way is deleted.
+CloudWatch Logs log groups are reported as ``kept`` (evidence for feature teams, ADR 0007),
+and the rest as ``leftovers`` to check by hand.
+
 Lambda event: {"run_id": "..."} | {"sweep": true, "ttl_hours": 24}; optional "dry_run",
 "region", and "account_id" (a test account listed in CAL_TARGET_ACCOUNTS, whose Janitor
 role is assumed; never a role taken from the event).
@@ -323,6 +328,78 @@ def _wait_gone(sm: Any, names: set[str], sleep=None, clock=None) -> None:
         sleep(10)
 
 
+# ARN "service:resource-type" prefixes the planners above delete (or skip on purpose).
+HANDLED_ARN_TYPES = (
+    "ec2:instance/",
+    "sagemaker:inference-component/",
+    "sagemaker:endpoint/",
+    "sagemaker:endpoint-config/",
+    "sagemaker:model/",
+    "sagemaker:cluster/",
+    "cloudformation:stack/",
+    "s3:",
+)
+KEPT_ARN_TYPES = {"logs:log-group:": "log group kept as evidence (ADR 0007)"}
+
+
+def _service_resource(arn: str) -> str:
+    """``service:resource`` of an ARN, e.g. ``ec2:volume/vol-1`` or ``logs:log-group:x``."""
+    parts = arn.split(":", 5)
+    return f"{parts[2]}:{parts[5]}" if len(parts) == 6 else arn
+
+
+def _arn_type(arn: str) -> str:
+    """Short type for reports, e.g. ``ec2:volume`` or ``logs:log-group``."""
+    service, _, resource = _service_resource(arn).partition(":")
+    kind = re.split(r"[/:]", resource, maxsplit=1)[0] if re.search(r"[/:]", resource) else ""
+    return f"{service}:{kind}" if kind else service
+
+
+def run_id_time(run_id: str) -> datetime | None:
+    try:
+        return datetime.strptime(run_id[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def scan_tagged(
+    tagging: Any, run_id=None, ttl_hours=None, now=None, deployment=None
+) -> tuple[list, list]:
+    """Tagged resources the planners do not cover: (leftovers, kept). Never deletes.
+
+    Run mode: resources tagged with this run_id. Sweep: any run_id whose run started
+    more than ttl_hours ago (the run id encodes its start time).
+    """
+    now = now or datetime.now(UTC)
+    tag_filter = {"Key": "run_id", **({"Values": [run_id]} if run_id else {})}
+    leftovers, kept = [], []
+    for page in tagging.get_paginator("get_resources").paginate(TagFilters=[tag_filter]):
+        for r in page.get("ResourceTagMappingList", []):
+            arn = r["ResourceARN"]
+            tags = {t["Key"]: t["Value"] for t in r.get("Tags", [])}
+            if not _ours(tags, deployment) or "aws:cloudformation:stack-id" in tags:
+                continue  # another deployment's, or deleted with its stack
+            service_resource = _service_resource(arn)
+            if service_resource.startswith(HANDLED_ARN_TYPES):
+                continue
+            if run_id is None:
+                started = run_id_time(tags.get("run_id", ""))
+                if started is None or not _older(started, ttl_hours or 0, now):
+                    continue
+            item = {"type": _arn_type(arn), "name": arn, "run_id": tags.get("run_id")}
+            reason = next(
+                (why for kind, why in KEPT_ARN_TYPES.items() if service_resource.startswith(kind)),
+                None,
+            )
+            if reason:
+                kept.append({**item, "reason": reason})
+            else:
+                leftovers.append(
+                    {**item, "reason": "tagged for the run but not deleted: check manually"}
+                )
+    return leftovers, kept
+
+
 def _started(_response: Any) -> dict[str, str]:
     """Deletion was accepted and runs asynchronously; a later sweep reports what remains."""
     return {"status": "deleting"}
@@ -356,6 +433,7 @@ def run(
         "sagemaker-cluster",
         "cloudformation-stack",
         "s3-bucket",
+        "tagged-scan",
     ),
     deployment: str | None = None,
 ) -> dict[str, Any]:
@@ -441,6 +519,19 @@ def run(
         )
         skipped += [{"type": "s3-bucket", "name": x["bucket"], "reason": x["reason"]} for x in sk]
 
+    leftovers: list[dict] = []
+    kept: list[dict] = []
+    if "tagged-scan" in types:
+        try:
+            leftovers, kept = scan_tagged(
+                session.client("resourcegroupstaggingapi", **kw),
+                run_id,
+                ttl_hours,
+                deployment=deployment,
+            )
+        except Exception as e:  # discovery is best effort; deletions above already ran
+            leftovers = [{"type": "tagged-scan", "name": "-", "reason": f"scan failed: {e}"}]
+
     return {
         "mode": "run" if run_id else "sweep",
         "run_id": run_id,
@@ -452,6 +543,8 @@ def run(
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "resources": results,
         "skipped": skipped,
+        "leftovers": leftovers,
+        "kept": kept,
     }
 
 
@@ -474,7 +567,7 @@ def _target_session(boto3: Any, account_id: str | None) -> Any:
 
 # In the platform account itself (same-account mode, ADR 0006) only these types are
 # cleaned; it may hold unrelated EC2 and SageMaker resources with their own run_id tags.
-PLATFORM_ACCOUNT_TYPES = ("cloudformation-stack", "s3-bucket")
+PLATFORM_ACCOUNT_TYPES = ("cloudformation-stack", "s3-bucket", "tagged-scan")
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

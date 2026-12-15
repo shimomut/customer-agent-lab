@@ -244,8 +244,13 @@ fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CL
 
 - **Kept on purpose**: CloudWatch Logs log groups that services create for the run. They
   are evidence for the feature team.
-- **Reported, not deleted**: anything the Janitor found but cannot delete. Check the
-  account when it reports leftovers.
+- **Reported, not deleted**: untagged resources that look old, and any other resource
+  type tagged with the run's `run_id`. The Janitor finds these through the Resource Groups
+  Tagging API (for example EBS volumes or security groups the agent created outside a
+  stack). Resources a stack owns go with the stack. Check the account when the Janitor
+  reports leftovers.
+
+The result is also shown in `report.md`, under *Appendix → Cleanup*.
 - `--no-cleanup` keeps everything for inspection. Clean up later with
   `customer-agent-lab cleanup <product_dir> --run-id <run_id>` (or `cloud cleanup`). A
   periodic sweep removes leftovers past their TTL.

@@ -37,7 +37,9 @@ def _usage_line(usage: dict[str, Any] | None) -> str:
     )
 
 
-def render(manifest: dict[str, Any], report: dict[str, Any]) -> str:
+def render(
+    manifest: dict[str, Any], report: dict[str, Any], janitor: dict[str, Any] | None = None
+) -> str:
     findings = report["findings"]
     counts = Counter(f["severity"] for f in findings)
     cond = manifest["conditions"]
@@ -180,13 +182,55 @@ def render(manifest: dict[str, Any], report: dict[str, Any]) -> str:
     w("")
     w("Traces: not available for local runs.")
     w("")
+    if janitor is not None:
+        _render_cleanup(w, janitor)
     return "\n".join(out)
+
+
+def _render_cleanup(w: Any, janitor: dict[str, Any]) -> None:
+    """What the Janitor deleted, kept, and left behind (janitor.json)."""
+    w("### Cleanup")
+    w("")
+    if "error" in janitor or isinstance(janitor.get("skipped"), str):
+        w(f"Not completed: {_cell(str(janitor.get('error') or janitor.get('skipped')))}")
+        w("")
+        return
+    rows = [(r["type"], r["name"], r.get("status", "")) for r in janitor.get("resources", [])]
+    rows += [
+        (s["type"], s["name"], f"not deleted: {s['reason']}") for s in janitor.get("skipped", [])
+    ]
+    rows += [(k["type"], k["name"], f"kept: {k['reason']}") for k in janitor.get("kept", [])]
+    rows += [
+        (x["type"], x["name"], f"leftover: {x['reason']}") for x in janitor.get("leftovers", [])
+    ]
+    if not rows:
+        w("Nothing to clean up.")
+        w("")
+        return
+    w("| Type | Resource | Result |")
+    w("|---|---|---|")
+    for kind, name, result in rows:
+        w(f"| {kind} | `{_cell(name)}` | {_cell(result)} |")
+    w("")
+    if janitor.get("leftovers"):
+        w("Leftovers are tagged for this run but were not deleted. Check the account by hand.")
+        w("")
 
 
 def write_report(run_dir: Path) -> Path:
     manifest = config.load("manifest", run_dir / "manifest.json")
     report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
     config.validate("report", report, source=str(run_dir / "report.json"))
+    janitor_path = run_dir / "janitor.json"
+    janitor = (
+        json.loads(janitor_path.read_text(encoding="utf-8")) if janitor_path.is_file() else None
+    )
     path = run_dir / "report.md"
-    path.write_text(render(manifest, report), encoding="utf-8")
+    path.write_text(render(manifest, report, janitor), encoding="utf-8")
     return path
+
+
+def refresh_report(run_dir: Path) -> None:
+    """Re-render report.md if the run has been judged (e.g. after cleanup)."""
+    if (run_dir / "report.json").is_file():
+        write_report(run_dir)

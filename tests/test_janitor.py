@@ -140,13 +140,39 @@ class FakeEC2:
         return {}
 
 
+class FakeTagging:
+    """Resource Groups Tagging API: get_resources with TagFilters on run_id."""
+
+    def __init__(self, resources):
+        self.resources = resources  # [(arn, tags)]
+
+    def get_paginator(self, name):
+        assert name == "get_resources"
+        resources = self.resources
+
+        class P:
+            def paginate(self, TagFilters):
+                [f] = TagFilters
+                want = f.get("Values")
+                yield {
+                    "ResourceTagMappingList": [
+                        {"ResourceARN": arn, "Tags": [{"Key": k, "Value": v} for k, v in t.items()]}
+                        for arn, t in resources
+                        if f["Key"] in t and (want is None or t[f["Key"]] in want)
+                    ]
+                }
+
+        return P()
+
+
 class FakeSession:
-    def __init__(self, s3, cfn=None, sm=None, ec2=None):
+    def __init__(self, s3, cfn=None, sm=None, ec2=None, tagging=None):
         self.clients = {
             "ec2": ec2 or FakeEC2([]),
             "s3": s3,
             "cloudformation": cfn or FakeCfn([]),
             "sagemaker": sm or FakeSageMaker([]),
+            "resourcegroupstaggingapi": tagging or FakeTagging([]),
         }
 
     def client(self, name, region_name=None):
@@ -426,3 +452,74 @@ def test_platform_account_cleanup_skips_ec2_and_sagemaker(monkeypatch):
     monkeypatch.setattr(boto3, "Session", lambda **kw: FakeSession(FakeS3({}), ec2=ec2))
     out = janitor.handler({"run_id": RUN}, None)
     assert ec2.terminated == [] and out["resources"] == []
+
+
+OLD_RUN = "20261101T000000Z-dddddd"  # started long before any TTL
+ACCT = "123456789012"
+TAGGED = [
+    (f"arn:aws:ec2:us-west-2:{ACCT}:volume/vol-1", {"run_id": RUN}),
+    (f"arn:aws:ec2:us-west-2:{ACCT}:security-group/sg-1", {"run_id": RUN}),
+    (f"arn:aws:logs:us-west-2:{ACCT}:log-group:/aws/eks/cal/cluster", {"run_id": RUN}),
+    (f"arn:aws:ec2:us-west-2:{ACCT}:instance/i-1", {"run_id": RUN}),  # planner handles it
+    (f"arn:aws:sagemaker:us-west-2:{ACCT}:endpoint/e", {"run_id": RUN}),
+    ("arn:aws:s3:::cal-x", {"run_id": RUN}),
+    (f"arn:aws:cloudformation:us-west-2:{ACCT}:stack/s/1", {"run_id": RUN}),
+    (
+        f"arn:aws:ec2:us-west-2:{ACCT}:subnet/subnet-1",
+        {"run_id": RUN, "aws:cloudformation:stack-id": "x"},  # goes with its stack
+    ),
+    (f"arn:aws:ec2:us-west-2:{ACCT}:volume/vol-2", {"run_id": RUN, "deployment": "perf"}),
+    (f"arn:aws:ec2:us-west-2:{ACCT}:volume/vol-old", {"run_id": OLD_RUN}),
+]
+
+
+def test_tagged_scan_reports_leftovers_and_keeps_log_groups():
+    """#11: everything else tagged for the run is reported, never deleted."""
+    leftovers, kept = janitor.scan_tagged(FakeTagging(TAGGED), run_id=RUN)
+    assert [(x["type"], x["name"].rsplit(":", 1)[-1]) for x in leftovers] == [
+        ("ec2:volume", "volume/vol-1"),
+        ("ec2:security-group", "security-group/sg-1"),
+    ]
+    assert [(k["type"], "ADR 0007" in k["reason"]) for k in kept] == [("logs:log-group", True)]
+
+
+def test_tagged_scan_sweep_uses_the_run_start_time_and_deployment():
+    an_hour_after_run = datetime(2026, 12, 9, 13, 0, tzinfo=UTC)
+    leftovers, _ = janitor.scan_tagged(FakeTagging(TAGGED), ttl_hours=24, now=an_hour_after_run)
+    assert [x["name"].rsplit("/", 1)[-1] for x in leftovers] == ["vol-old"]
+    leftovers, _ = janitor.scan_tagged(FakeTagging(TAGGED), run_id=RUN, deployment="perf")
+    assert [x["name"].rsplit("/", 1)[-1] for x in leftovers] == ["vol-2"]
+
+
+def test_run_includes_scan_and_survives_scan_failure():
+    out = janitor.run(FakeSession(FakeS3({}), tagging=FakeTagging(TAGGED)), "cal", run_id=RUN)
+    assert len(out["leftovers"]) == 2 and len(out["kept"]) == 1
+
+    class Broken:
+        def get_paginator(self, name):
+            raise RuntimeError("AccessDenied")
+
+    out = janitor.run(FakeSession(FakeS3({}), tagging=Broken()), "cal", run_id=RUN)
+    assert out["leftovers"][0]["type"] == "tagged-scan"
+    assert "AccessDenied" in out["leftovers"][0]["reason"]
+
+
+def test_arn_helpers():
+    assert janitor._arn_type("arn:aws:s3:::bucket") == "s3"
+    assert janitor._arn_type(f"arn:aws:iam::{ACCT}:role/x") == "iam:role"
+    assert janitor.run_id_time(RUN) == datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+    assert janitor.run_id_time("nope") is None
+
+
+def test_cleanup_summary_and_report_show_leftovers(tmp_path):
+    from customer_agent_lab.cloud.client import summarize_janitor
+    from customer_agent_lab.report import _render_cleanup
+
+    result = janitor.run(FakeSession(FakeS3({}), tagging=FakeTagging(TAGGED)), "cal", run_id=RUN)
+    summary = summarize_janitor(result)
+    assert "kept as evidence: 1" in summary and "2 leftover(s), check by hand" in summary
+    out: list[str] = []
+    _render_cleanup(out.append, result)
+    text = "\n".join(out)
+    assert "### Cleanup" in text and "leftover: tagged for the run" in text
+    assert "kept: log group kept as evidence" in text and "Check the account by hand" in text

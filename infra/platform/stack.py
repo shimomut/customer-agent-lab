@@ -246,7 +246,10 @@ class PlatformStack(Stack):
                 )
             )
         janitor_fn.add_to_role_policy(
-            iam.PolicyStatement(actions=["s3:ListAllMyBuckets"], resources=["*"])
+            # tag:GetResources finds tagged leftovers to report (read-only, #11).
+            iam.PolicyStatement(
+                actions=["s3:ListAllMyBuckets", "tag:GetResources"], resources=["*"]
+            )
         )
         janitor_fn.add_to_role_policy(
             iam.PolicyStatement(

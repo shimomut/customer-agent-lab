@@ -154,6 +154,9 @@ def cloud_run(
         if mask_accounts:
             result = mask_janitor(result)
         (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
+        from customer_agent_lab.report import refresh_report
+
+        refresh_report(local)
         log(f"cleanup: {summarize_janitor(result)}")
     return local
 
@@ -196,6 +199,13 @@ def summarize_janitor(result: dict[str, Any]) -> str:
     parts = [f"{len(done)} resource(s): " + (", ".join(done) or "none")]
     if left:
         parts.append(f"not deleted: {', '.join(left)}")
+    if kept := result.get("kept"):
+        parts.append(f"kept as evidence: {len(kept)}")
+    if leftovers := result.get("leftovers"):
+        parts.append(
+            f"{len(leftovers)} leftover(s), check by hand: "
+            + ", ".join(f"{x['type']} {x['name']}" for x in leftovers)
+        )
     return "; ".join(parts)
 
 
