@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -122,13 +123,18 @@ def _cleanup(args: argparse.Namespace) -> int:
         print("error: the product has no target.resource_name_prefix", file=sys.stderr)
         return 1
     region = product["target"]["regions"][0]
+    dep = os.environ.get("CAL_DEPLOYMENT") or None  # same scope as that deployment's Janitor
     try:
         customer = local_customer(args.target_profile, target_role_arn(product), region)
         session = customer.session()
         if args.sweep:
-            result = janitor.run(session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run)
+            result = janitor.run(
+                session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run, deployment=dep
+            )
         else:
-            result = janitor.run(session, prefix, run_id=args.run_id, dry_run=args.dry_run)
+            result = janitor.run(
+                session, prefix, run_id=args.run_id, dry_run=args.dry_run, deployment=dep
+            )
     except (ValueError, RunError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -245,6 +251,7 @@ def _cloud(args: argparse.Namespace) -> int:
                 cleanup=not args.no_cleanup,
                 janitor_target=client.janitor_target(product),
                 mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
+                approval=args.approve,
             )
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
@@ -343,6 +350,12 @@ def main(argv: list[str] | None = None) -> int:
     p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
     p_crun.add_argument("--no-judge", action="store_true")
     p_crun.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
+    p_crun.add_argument(
+        "--approve",
+        metavar="STATEMENT",
+        help="approve the charter's require_approval actions in advance (cloud runs have no "
+        "terminal); every request is approved and recorded with this statement",
+    )
     p_cclean = cloud_sub.add_parser("cleanup", help="invoke the Janitor for one run")
     p_cclean.add_argument("run_id")
     p_sweep = cloud_sub.add_parser("sweep", help="invoke the Janitor's TTL sweep")

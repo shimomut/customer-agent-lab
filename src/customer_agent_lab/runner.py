@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
@@ -152,8 +153,12 @@ def effective_product(product: dict[str, Any], charter: dict[str, Any]) -> dict[
     return {**product, "budget": {**product["budget"], **overrides}}
 
 
-def max_turns(opts: RunOptions, charter: dict[str, Any]) -> int:
-    return charter.get("budget", {}).get("max_turns", opts.max_turns)
+def max_turns(
+    opts: RunOptions, charter: dict[str, Any], product: dict[str, Any] | None = None
+) -> int:
+    """Turn cap: the charter's, else the product's default for its charters, else the option."""
+    default = ((product or {}).get("budget") or {}).get("max_turns_per_run", opts.max_turns)
+    return charter.get("budget", {}).get("max_turns", default)
 
 
 def rubric_file(product_dir: Path, charter: dict[str, Any]) -> Path | None:
@@ -334,7 +339,13 @@ def cleanup_run(
         result: dict[str, Any] = {"skipped": "product has no resource_name_prefix"}
     else:
         try:
-            result = janitor.run(session, prefix, run_id=run_dir.name, dry_run=dry_run)
+            result = janitor.run(
+                session,
+                prefix,
+                run_id=run_dir.name,
+                dry_run=dry_run,
+                deployment=os.environ.get("CAL_DEPLOYMENT") or None,
+            )
         except Exception as e:  # report; never fail the run over cleanup
             result = {"error": f"{type(e).__name__}: {e}"}
     if mask_account_ids(product):
@@ -408,6 +419,13 @@ def _run_once(
         if mask_account_ids(product):
             masker.add_account(identity.account)
         environment = _prepare_fixtures(opts, product, charter, customer, run_id, region, store)
+        workspace_files: list[str] = []
+        if ws := product.get("workspace"):
+            from customer_agent_lab.tools.api_exec import _local_writer
+            from customer_agent_lab.workspace import copy_workspace
+
+            writer = backend.file_writer or _local_writer(store)
+            workspace_files = copy_workspace(opts.product_dir / ws, writer, store)
         time_limit.restart()  # fixture setup does not count against the agent's budget
         for src in product["guide"]:
             try:
@@ -456,8 +474,9 @@ def _run_once(
             scripts=any(getattr(t, "tool_name", "") == "run_script" for t in tools),
             environment=environment,
             method=_read_optional(opts.product_dir / "agent_method.md"),
+            workspace_files=workspace_files,
         )
-        limits: dict[str, int] = {"turns": max_turns(opts, charter)}
+        limits: dict[str, int] = {"turns": max_turns(opts, charter, product)}
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
             limits["total_tokens"] = token_cap
         try:

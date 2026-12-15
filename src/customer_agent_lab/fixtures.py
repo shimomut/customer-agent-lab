@@ -18,6 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from customer_agent_lab import config
+
 POLL_SECONDS = 30
 TERMINAL_OK = {"CREATE_COMPLETE"}
 TERMINAL_BAD = {
@@ -200,7 +202,7 @@ def prepare(
                 "does not use"
             )
     cfn = session.client("cloudformation", region_name=region)
-    tags = {**product["tags"], "run_id": run_id}
+    tags = config.run_tags(product, run_id)
     outputs: dict[str, dict[str, str]] = {}
     waiting = list(names)
     running: list[_Pending] = []

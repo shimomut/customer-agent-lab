@@ -8,7 +8,8 @@
 - ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
 
 Payloads:
-  customer: {"product_id": "...", "charter_id": "...", "run_id"?: "...", "model"?: "..."}
+  customer: {"product_id": "...", "charter_id": "...", "run_id"?: "...", "model"?: "...",
+             "approval"?: "<operator's standing approval for require_approval actions>"}
   judge:    {"run_id": "...", "model"?: "..."}
 """
 
@@ -94,9 +95,15 @@ def _progress_loop(s3: Any, bucket: str, run_dir: Path, stop: threading.Event) -
 
 
 def _customer_run(
-    run_id: str, product_id: str, charter_id: str, model: str | None, task_id: int
+    run_id: str,
+    product_id: str,
+    charter_id: str,
+    model: str | None,
+    task_id: int,
+    approval: str | None = None,
 ) -> None:
     from customer_agent_lab.runner import RunOptions, run_charter
+    from customer_agent_lab.tools.journal import DenyAll, StandingApproval
 
     bucket = _env("CAL_BUCKET")
     s3 = boto3.client("s3")
@@ -128,6 +135,7 @@ def _customer_run(
             agentcore_region=os.environ.get("AWS_REGION"),
             bedrock_region=os.environ.get("AWS_REGION"),
             callback_handler=None,
+            approvals=StandingApproval(approval) if approval else DenyAll(),
         )
         run_charter(opts)
     except Exception as e:
@@ -159,6 +167,9 @@ def _start_customer(payload: dict[str, Any]) -> dict[str, Any]:
     if not RUN_ID_RE.match(run_id):
         raise ValueError("invalid 'run_id'")
     model = payload.get("model")
+    approval = payload.get("approval")
+    if approval is not None and (not isinstance(approval, str) or not 0 < len(approval) <= 1000):
+        raise ValueError("invalid 'approval' (1 to 1000 characters)")
     bucket = _env("CAL_BUCKET")
     _put_json(
         boto3.client("s3"),
@@ -169,13 +180,14 @@ def _start_customer(payload: dict[str, Any]) -> dict[str, Any]:
             "status": "started",
             "product_id": product_id,
             "charter_id": charter_id,
+            "approval": approval,
             "at": utcnow(),
         },
     )
     task_id = app.add_async_task("customer-run", {"run_id": run_id})
     threading.Thread(
         target=_customer_run,
-        args=(run_id, product_id, charter_id, model, task_id),
+        args=(run_id, product_id, charter_id, model, task_id, approval),
         name=f"run-{run_id}",
         daemon=True,
     ).start()

@@ -16,6 +16,7 @@ Security posture:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack, Tags
@@ -33,6 +34,24 @@ LAMBDA_DIR = Path(__file__).resolve().parents[2] / "build" / "lambda"
 # Test accounts this platform may act in (ADR 0007). Account-specific, so gitignored;
 # see targets.example.json.
 TARGETS_FILE = Path(__file__).resolve().parent / "targets.json"
+DEPLOYMENT_RE = re.compile(r"^[a-z][a-z0-9]{0,11}$")
+
+
+def deployment_names(deployment: str = "") -> dict[str, str]:
+    """Names that must differ between platform deployments in one account. The default
+    deployment ("") keeps the original names, so existing stacks are not replaced."""
+    if deployment and not DEPLOYMENT_RE.match(deployment):
+        raise ValueError(f"deployment must match {DEPLOYMENT_RE.pattern}")
+    dash = f"-{deployment}" if deployment else ""
+    under = f"_{deployment}" if deployment else ""
+    return {
+        "stack": f"CustomerAgentLabPlatform{dash}",
+        "targets": f"targets{dash}.json",
+        "customer_runtime": f"cal_customer_agent{under}",
+        "judge_runtime": f"cal_judge{under}",
+        "sandbox": f"cal_customer_sandbox{under}",
+        "browser": f"cal_customer_browser{under}",
+    }
 
 
 def load_targets(path: Path = TARGETS_FILE) -> list[dict[str, str]]:
@@ -65,11 +84,22 @@ PUBLIC_EXPOSURE_ACTIONS = [
 
 class PlatformStack(Stack):
     def __init__(
-        self, scope: Construct, construct_id: str, *, customer_bucket_prefix: str, **kwargs
+        self,
+        scope: Construct,
+        construct_id: str,
+        *,
+        customer_bucket_prefix: str,
+        deployment: str = "",
+        **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
         Tags.of(self).add("project", "customer-agent-lab")
-        targets = load_targets()
+        names = deployment_names(deployment)
+        # Only named deployments get the tag/env, so the default stack synthesizes unchanged.
+        dep_env = {"CAL_DEPLOYMENT": deployment} if deployment else {}
+        if deployment:
+            Tags.of(self).add("deployment", deployment)
+        targets = load_targets(TARGETS_FILE.with_name(names["targets"]))
 
         if not (BUNDLE_DIR / "main.py").exists() or not LAMBDA_DIR.exists():
             raise RuntimeError("build/runtime or build/lambda not found; run `make bundle` first")
@@ -141,7 +171,7 @@ class PlatformStack(Stack):
         sandbox = agentcore.CodeInterpreterCustom(
             self,
             "CustomerSandbox",
-            code_interpreter_custom_name="cal_customer_sandbox",
+            code_interpreter_custom_name=names["sandbox"],
             description="Runs the Customer Agent's AWS CLI commands as the customer role",
             execution_role=customer_role,
             network_configuration=agentcore.CodeInterpreterNetworkConfiguration.using_public_network(),
@@ -149,7 +179,7 @@ class PlatformStack(Stack):
         browser = agentcore.BrowserCustom(
             self,
             "CustomerBrowser",
-            browser_custom_name="cal_customer_browser",
+            browser_custom_name=names["browser"],
             description="Browser for the Customer Agent",
             network_configuration=agentcore.BrowserNetworkConfiguration.using_public_network(),
         )
@@ -197,11 +227,12 @@ class PlatformStack(Stack):
             "JanitorFunction",
             "customer_agent_lab.lambdas.janitor.handler",
             None,
-            description=f"Deletes {customer_bucket_prefix}-* buckets created by test runs",
-            timeout=Duration.minutes(5),
+            description="Deletes resources created by test runs (tag-based; see janitor.py)",
+            timeout=Duration.minutes(10),
             memory_size=256,
             environment={
                 "CAL_RESOURCE_PREFIX": customer_bucket_prefix,
+                **dep_env,
                 "CAL_TARGET_ACCOUNTS": json.dumps(
                     {t["account_id"]: t["janitor_role_arn"] for t in targets}
                 ),
@@ -253,11 +284,11 @@ class PlatformStack(Stack):
                 ],
             )
 
-        common_env = {"CAL_BUCKET": bucket.bucket_name}
+        common_env = {"CAL_BUCKET": bucket.bucket_name, **dep_env}
         customer_rt = agentcore.Runtime(
             self,
             "CustomerAgentRuntime",
-            runtime_name="cal_customer_agent",
+            runtime_name=names["customer_runtime"],
             description="customer-agent-lab Customer Agent",
             agent_runtime_artifact=artifact(),
             environment_variables={
@@ -277,7 +308,7 @@ class PlatformStack(Stack):
         judge_rt = agentcore.Runtime(
             self,
             "JudgeRuntime",
-            runtime_name="cal_judge",
+            runtime_name=names["judge_runtime"],
             description="customer-agent-lab Judge (no access to the test account)",
             agent_runtime_artifact=artifact(),
             environment_variables={**common_env, "CAL_ROLE": "judge"},

@@ -132,6 +132,11 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "description": "Cap on cumulative model tokens (input + output) for the Customer Agent."
+        },
+        "max_turns_per_run": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "Default cap on Customer Agent model calls for this product's charters (default 150); a charter's budget.max_turns overrides it."
         }
       }
     },
@@ -176,6 +181,11 @@
       "additionalProperties": {
         "$ref": "#/$defs/fixture"
       }
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+      "description": "Directory in the product directory whose files are copied into the Customer Agent's working directory (under the same name) before it starts: the operator's own tools for the persona, such as a load generator. Up to 300 files and 5 MB. Recorded as evidence."
     },
     "evidence": {
       "type": "object",

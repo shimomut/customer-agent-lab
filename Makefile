@@ -17,11 +17,15 @@ ARGS             ?=
 RUN              ?= $(lastword $(sort $(wildcard runs/*/)))
 TEST_PROFILE     ?=
 TEST_STACK_ARGS  ?=
+# Optional name of a separate platform copy (e.g. perf); empty = the default platform.
+DEPLOYMENT       ?=
+PLATFORM_STACK   := CustomerAgentLabPlatform$(if $(DEPLOYMENT),-$(DEPLOYMENT))
+TEST_STACK       := customer-agent-lab-test-account$(if $(DEPLOYMENT),-$(DEPLOYMENT))
 
 UV  := uv
 CLI := $(UV) run customer-agent-lab
-CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROFILE)) CDK_DEFAULT_REGION=$(BEDROCK_REGION) npx --yes aws-cdk@2
-CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION)
+CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROFILE)) CDK_DEFAULT_REGION=$(BEDROCK_REGION) npx --yes aws-cdk@2 $(if $(DEPLOYMENT),-c deployment=$(DEPLOYMENT) -c customerBucketPrefix=cal$(DEPLOYMENT))
+CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION) --stack $(PLATFORM_STACK)
 
 .DEFAULT_GOAL := help
 .PHONY: help install lint format format-check test validate check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
@@ -110,11 +114,12 @@ cleanup: ## Local Janitor for one run (RUN_ID=<run_id>; needs TARGET_PROFILE; AR
 test-account-deploy: ## Deploy infra/test_account into TEST_PROFILE's account (TEST_STACK_ARGS=Key=Value ...)
 	@test -n "$(TEST_PROFILE)" || { echo "TEST_PROFILE is required (a dedicated test account)"; exit 1; }
 	aws cloudformation deploy --profile $(TEST_PROFILE) --region $(BEDROCK_REGION) \
-		--stack-name customer-agent-lab-test-account \
+		--stack-name $(TEST_STACK) \
 		--template-file infra/test_account/template.yaml \
 		--capabilities CAPABILITY_NAMED_IAM \
 		--tags customer-agent-lab=test-account \
-		$(if $(TEST_STACK_ARGS),--parameter-overrides $(TEST_STACK_ARGS))
+		$(if $(or $(DEPLOYMENT),$(TEST_STACK_ARGS)),--parameter-overrides \
+			$(if $(DEPLOYMENT),NamePrefix=customer-agent-lab-$(DEPLOYMENT)) $(TEST_STACK_ARGS))
 
 runs: ## List local runs with their outcome
 	@$(UV) run python scripts/list_runs.py runs

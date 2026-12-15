@@ -184,7 +184,9 @@ def test_local_assumes_account_role_and_runs_janitor(product_dir, tmp_path, monk
     monkeypatch.setattr(runner, "local_customer", fake_local_customer)
     monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
     monkeypatch.setattr(
-        janitor, "run", lambda s, prefix, run_id, dry_run: cleaned.append((prefix, run_id)) or {}
+        janitor,
+        "run",
+        lambda s, prefix, run_id, dry_run, **kw: cleaned.append((prefix, run_id)) or {},
     )
     opts = runner.RunOptions(
         product_dir=product_dir, charter_id="smoke", repeat=1, runs_root=tmp_path / "runs"

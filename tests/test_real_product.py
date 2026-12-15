@@ -324,6 +324,10 @@ def test_charter_budget_and_rubric_override(tmp_path):
     assert product["budget"]["max_minutes_per_run"] == 60
     assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), charter) == 400
     assert max_turns(RunOptions(product_dir=tmp_path, charter_id="x"), {}) == 150
+    opts = RunOptions(product_dir=tmp_path, charter_id="x")
+    fallback = {"budget": {"max_turns_per_run": 250}}
+    assert max_turns(opts, {}, fallback) == 250
+    assert max_turns(opts, charter, fallback) == 400
 
     (tmp_path / "rubrics").mkdir()
     (tmp_path / "rubrics" / "test.md").write_text("product")
@@ -435,3 +439,86 @@ def test_fixture_failure_reports_the_root_rollback_reason(tmp_path):
             "us-west-2",
             sleep=lambda s: None,
         )
+
+
+def test_platform_deployment_names():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "infra" / "platform"))
+    pytest.importorskip("aws_cdk")
+    from stack import deployment_names
+
+    default = deployment_names("")
+    assert default["stack"] == "CustomerAgentLabPlatform"
+    assert default["customer_runtime"] == "cal_customer_agent"
+    assert default["targets"] == "targets.json"
+    perf = deployment_names("perf")
+    assert perf["stack"] == "CustomerAgentLabPlatform-perf"
+    assert perf["customer_runtime"] == "cal_customer_agent_perf"
+    assert perf["targets"] == "targets-perf.json"
+    with pytest.raises(ValueError):
+        deployment_names("Perf-1")
+
+
+def test_run_tags_add_the_named_deployment(monkeypatch):
+    from customer_agent_lab import config
+
+    product = {"tags": {"product": "p"}}
+    monkeypatch.delenv("CAL_DEPLOYMENT", raising=False)
+    assert config.run_tags(product, "r") == {"product": "p", "run_id": "r"}
+    monkeypatch.setenv("CAL_DEPLOYMENT", "perf")
+    assert config.run_tags(product, "r") == {"product": "p", "run_id": "r", "deployment": "perf"}
+
+
+def test_workspace_files_are_copied_and_recorded(tmp_path):
+    from customer_agent_lab.workspace import WorkspaceError, copy_workspace
+
+    kit = tmp_path / "kit"
+    (kit / "sub").mkdir(parents=True)
+    (kit / "loadgen.py").write_text("print('hi')")
+    (kit / "sub" / "a.sh").write_text("echo a")
+    (kit / ".hidden").write_text("no")
+    store = EvidenceStore(tmp_path / "runs", "20261209T120000Z-abc123", Masker())
+    written = {}
+    paths = copy_workspace(kit, lambda p, d: written.__setitem__(p, d), store)
+    assert paths == ["kit/loadgen.py", "kit/sub/a.sh"]
+    assert written["kit/loadgen.py"] == b"print('hi')"
+    assert store.items_as_dicts()[-1]["data"]["kind"] == "workspace"
+    with pytest.raises(WorkspaceError):
+        copy_workspace(tmp_path / "missing", lambda p, d: None, store)
+
+
+def test_prompt_lists_workspace_files_and_reproduce_opening():
+    product = {
+        "name": "P",
+        "tags": {"product": "p"},
+        "target": {"regions": ["us-west-2"]},
+        "budget": {"max_minutes_per_run": 10, "max_usd_per_run": 1},
+    }
+    charter = {"purpose": "reproduce", "persona": "x", "goal": "g", "exit_criteria": ["done"]}
+    text = build_system_prompt(product, charter, "r", workspace_files=["kit/loadgen.py"])
+    assert "reproducing a reported issue" in text and "- kit/loadgen.py" in text
+
+
+def test_standing_approval_records_the_statement():
+    from customer_agent_lab.tools.journal import StandingApproval
+
+    ok, detail = StandingApproval("g7e up to 3 instances").request("launch", "needed")
+    assert ok and "g7e up to 3 instances" in detail
+
+
+def test_budget_accepts_a_turn_cap():
+    from customer_agent_lab import config
+
+    product = {
+        "id": "p",
+        "name": "P",
+        "guide": [{"type": "url", "value": "https://docs.aws.amazon.com/x"}],
+        "target": {"regions": ["us-west-2"]},
+        "allowed_domains": ["docs.aws.amazon.com"],
+        "budget": {"max_usd_per_run": 1, "max_minutes_per_run": 10, "max_turns_per_run": 400},
+        "tags": {"product": "p"},
+        "model": {"customer_agent": "m", "judge": "m"},
+    }
+    config.validate("product", product)
+    product["budget"]["max_turns_per_run"] = 0
+    with pytest.raises(config.ValidationError):
+        config.validate("product", product)

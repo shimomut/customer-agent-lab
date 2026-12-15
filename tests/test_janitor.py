@@ -1,6 +1,7 @@
 """Janitor (D5) safety rules, with a fake S3 client."""
 
 from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 
 import pytest
 
@@ -79,24 +80,69 @@ class FakeCfn:
 
 
 class FakeSageMaker:
-    def __init__(self, clusters):
+    """Clusters plus hosting resources: {kind: [summary + "tags"]}."""
+
+    KEYS: ClassVar[dict[str, tuple[str, str]]] = {
+        "list_clusters": ("ClusterSummaries", "ClusterArn"),
+        "list_inference_components": ("InferenceComponents", "InferenceComponentArn"),
+        "list_endpoints": ("Endpoints", "EndpointArn"),
+        "list_endpoint_configs": ("EndpointConfigs", "EndpointConfigArn"),
+        "list_models": ("Models", "ModelArn"),
+    }
+
+    def __init__(self, clusters, hosting=None):
         self.clusters, self.deleted = clusters, []  # summary + "tags"
+        self.hosting = hosting or {}
+        self.calls: list[str] = []
+
+    def _items(self, op):
+        return self.clusters if op == "list_clusters" else self.hosting.get(op, [])
 
     def get_paginator(self, op):
-        return FakePaginator([{"ClusterSummaries": self.clusters}])
+        return FakePaginator([{self.KEYS[op][0]: self._items(op)}])
 
     def list_tags(self, ResourceArn):
-        c = next(c for c in self.clusters if c["ClusterArn"] == ResourceArn)
-        return {"Tags": [{"Key": k, "Value": v} for k, v in c["tags"].items()]}
+        for op, (_, arn_key) in self.KEYS.items():
+            for c in self._items(op):
+                if c[arn_key] == ResourceArn:
+                    return {"Tags": [{"Key": k, "Value": v} for k, v in c["tags"].items()]}
+        raise KeyError(ResourceArn)
 
     def delete_cluster(self, ClusterName):
         self.deleted.append(ClusterName)
         return {}
 
+    def __getattr__(self, name):
+        if not name.startswith("delete_"):
+            raise AttributeError(name)
+
+        def delete(**kw):
+            value = next(iter(kw.values()))
+            self.calls.append(f"{name}:{value}")
+            if name == "delete_inference_component":  # gone at once
+                ics = self.hosting["list_inference_components"]
+                ics[:] = [i for i in ics if i["InferenceComponentName"] != value]
+            return {}
+
+        return delete
+
+
+class FakeEC2:
+    def __init__(self, instances):
+        self.instances, self.terminated = instances, []
+
+    def get_paginator(self, op):
+        return FakePaginator([{"Reservations": [{"Instances": self.instances}]}])
+
+    def terminate_instances(self, InstanceIds):
+        self.terminated += InstanceIds
+        return {}
+
 
 class FakeSession:
-    def __init__(self, s3, cfn=None, sm=None):
+    def __init__(self, s3, cfn=None, sm=None, ec2=None):
         self.clients = {
+            "ec2": ec2 or FakeEC2([]),
             "s3": s3,
             "cloudformation": cfn or FakeCfn([]),
             "sagemaker": sm or FakeSageMaker([]),
@@ -253,3 +299,112 @@ def test_untagged_stacks_named_for_the_run_are_deleted_first():
     assert janitor.named_for_run(f"cal-{short}-x", "cal", RUN)
     assert not janitor.named_for_run(f"console-cal-hp-a-{short}0-addon", "cal", RUN)
     assert not janitor.named_for_run(f"console-cal-hp-a-{short}", None, RUN)
+
+
+def test_deployments_sharing_an_account_only_touch_their_own_resources():
+    other = "20261201T000000Z-ffffff"
+    cfn = FakeCfn(
+        [
+            _stack("default-old", {"run_id": other}, 48),
+            _stack("perf-old", {"run_id": other, "deployment": "perf"}, 48),
+            _stack("perf-untagged", {"deployment": "perf"}, 48),
+        ]
+    )
+    sm = FakeSageMaker(
+        [
+            _cluster("default-cluster", {"run_id": other}, 48),
+            _cluster("perf-cluster", {"run_id": other, "deployment": "perf"}, 48),
+        ]
+    )
+    s3 = FakeS3(
+        {
+            "cal-default": {"tags": {"run_id": other}, "age_h": 48},
+            "cal-perf": {"tags": {"run_id": other, "deployment": "perf"}, "age_h": 48},
+        }
+    )
+    perf = janitor.run(FakeSession(s3, cfn, sm), "cal", ttl_hours=24, deployment="perf")
+    assert sorted(r["name"] for r in perf["resources"]) == ["cal-perf", "perf-cluster", "perf-old"]
+    assert [s["name"] for s in perf["skipped"]] == ["perf-untagged"]
+
+    cfn.deleted.clear()
+    sm.deleted.clear()
+    default = janitor.run(FakeSession(FakeS3({}), cfn, sm), "cal", ttl_hours=24, dry_run=True)
+    names = sorted(r["name"] for r in default["resources"])
+    assert names == ["default-cluster", "default-old"]
+    assert default["skipped"] == []
+
+
+def test_handler_passes_its_deployment(monkeypatch):
+    import boto3
+
+    s3 = FakeS3({"cal-perf": {"tags": {"run_id": RUN, "deployment": "perf"}, "age_h": 1}})
+    monkeypatch.setenv("CAL_RESOURCE_PREFIX", "cal")
+    monkeypatch.setattr(boto3, "Session", lambda **kw: FakeSession(s3))
+    assert janitor.handler({"run_id": RUN, "dry_run": True}, None)["resources"] == []
+    monkeypatch.setenv("CAL_DEPLOYMENT", "perf")
+    out = janitor.handler({"run_id": RUN, "dry_run": True}, None)
+    assert [r["name"] for r in out["resources"]] == ["cal-perf"]
+    with pytest.raises(ValueError, match="deployment"):
+        janitor.run(FakeSession(s3), "cal", run_id=RUN, deployment="Perf!")
+
+
+def _hosting(name, kind, tags, age_h=1):
+    key = {
+        "ic": ("InferenceComponentName", "InferenceComponentArn"),
+        "ep": ("EndpointName", "EndpointArn"),
+        "epc": ("EndpointConfigName", "EndpointConfigArn"),
+        "model": ("ModelName", "ModelArn"),
+    }[kind]
+    return {
+        key[0]: name,
+        key[1]: f"arn:{kind}/{name}",
+        "CreationTime": NOW - timedelta(hours=age_h),
+        "tags": tags,
+    }
+
+
+def test_gpu_resources_of_the_run_are_removed_in_dependency_order():
+    mine = {"run_id": RUN, "deployment": "perf"}
+    sm = FakeSageMaker(
+        [],
+        {
+            "list_inference_components": [
+                _hosting("ic-a", "ic", mine),
+                _hosting("ic-other", "ic", {"run_id": "20261201T000000Z-ffffff"}),
+            ],
+            "list_endpoints": [_hosting("ep", "ep", mine)],
+            "list_endpoint_configs": [_hosting("epc", "epc", mine)],
+            "list_models": [_hosting("m", "model", mine), _hosting("m-untagged", "model", {})],
+        },
+    )
+    ec2 = FakeEC2(
+        [
+            {
+                "InstanceId": "i-1",
+                "LaunchTime": NOW,
+                "Tags": [{"Key": "run_id", "Value": RUN}, {"Key": "deployment", "Value": "perf"}],
+            },
+            {"InstanceId": "i-2", "LaunchTime": NOW, "Tags": [{"Key": "run_id", "Value": RUN}]},
+        ]
+    )
+    out = janitor.run(FakeSession(FakeS3({}), sm=sm, ec2=ec2), "cal", run_id=RUN, deployment="perf")
+    assert ec2.terminated == ["i-1"]  # i-2 belongs to the default deployment
+    assert sm.calls == [
+        "delete_inference_component:ic-a",
+        "delete_endpoint:ep",
+        "delete_endpoint_config:epc",
+        "delete_model:m",
+    ]
+    kinds = [r["type"] for r in out["resources"]]
+    assert kinds[0] == "ec2-instance" and "sagemaker-endpoint" in kinds
+
+
+def test_platform_account_cleanup_skips_ec2_and_sagemaker(monkeypatch):
+    import boto3
+
+    ec2 = FakeEC2(
+        [{"InstanceId": "i-1", "LaunchTime": NOW, "Tags": [{"Key": "run_id", "Value": RUN}]}]
+    )
+    monkeypatch.setattr(boto3, "Session", lambda **kw: FakeSession(FakeS3({}), ec2=ec2))
+    out = janitor.handler({"run_id": RUN}, None)
+    assert ec2.terminated == [] and out["resources"] == []

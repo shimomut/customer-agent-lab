@@ -32,6 +32,18 @@ class ConsoleApproval:
         return (True, "approved by operator") if answer in ("y", "yes") else (False, "denied")
 
 
+class StandingApproval:
+    """Approval the operator gave before the run (cloud runs have no terminal). Every
+    request is approved and recorded with the operator's statement, so the evidence shows
+    what was approved in advance and what the agent actually asked for."""
+
+    def __init__(self, statement: str) -> None:
+        self.statement = statement.strip()
+
+    def request(self, action: str, reason: str) -> tuple[bool, str]:
+        return True, f"approved in advance by the operator: {self.statement}"
+
+
 class DenyAll:
     def request(self, action: str, reason: str) -> tuple[bool, str]:
         return False, "denied: approvals are disabled for this run"

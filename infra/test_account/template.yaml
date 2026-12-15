@@ -6,6 +6,13 @@ Description: >-
   customer-agent-lab=test-account so the Janitor never touches this stack.
 
 Parameters:
+  NamePrefix:
+    Type: String
+    Default: customer-agent-lab
+    AllowedPattern: "^customer-agent-lab(-[a-z][a-z0-9]{0,11})?$"
+    Description: >-
+      Prefix for role, policy, and budget names. Use customer-agent-lab-<deployment> to
+      install a second copy for a named platform deployment next to an existing one.
   PlatformCustomerRuntimeRoleArn:
     Type: String
     Default: ""
@@ -69,7 +76,7 @@ Resources:
   Guardrails:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      ManagedPolicyName: customer-agent-lab-guardrails
+      ManagedPolicyName: !Sub ${NamePrefix}-guardrails
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -135,7 +142,7 @@ Resources:
   CustomerRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: customer-agent-lab-customer
+      RoleName: !Sub ${NamePrefix}-customer
       Description: Customer-equivalent role for customer-agent-lab runs
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
@@ -273,7 +280,7 @@ Resources:
     Type: AWS::IAM::Role
     Condition: HasJanitorPrincipal
     Properties:
-      RoleName: customer-agent-lab-janitor
+      RoleName: !Sub ${NamePrefix}-janitor
       Description: Deletes resources tagged by customer-agent-lab runs (the Janitor code decides)
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
@@ -293,7 +300,7 @@ Resources:
     Type: AWS::Budgets::Budget
     Properties:
       Budget:
-        BudgetName: customer-agent-lab-monthly
+        BudgetName: !Sub ${NamePrefix}-monthly
         BudgetType: COST
         TimeUnit: MONTHLY
         BudgetLimit: {Amount: !Ref MonthlyBudgetUsd, Unit: USD}
