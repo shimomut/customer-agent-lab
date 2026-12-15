@@ -17,6 +17,7 @@ htmlcov/
 *.pem
 config.local.*
 stages/
+.private-patterns
 
 # Local run output: evidence, reports, recordings
 runs/

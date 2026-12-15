@@ -9,7 +9,8 @@ Never commit, even in samples, tests, comments, or commit messages:
 credentials, account IDs, email addresses, internal domains/URLs/tool names,
 unreleased features or endpoints, non-public stages, or real test results.
 Use placeholders such as `<test-account-id>`. Non-public configuration must be
-loadable from outside the repo (see HANDOFF.md D13).
+loadable from outside the repo (see HANDOFF.md D13). `make identifiers` (also run in CI
+and by the `make hooks` git hooks) flags non-placeholder account IDs and private patterns.
 
 ## Backlog and discussions
 

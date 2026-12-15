@@ -28,7 +28,7 @@ CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROF
 CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION) --stack $(PLATFORM_STACK)
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint format format-check test validate check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
+.PHONY: help install lint format format-check test validate identifiers hooks check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -56,7 +56,13 @@ test: ## Run unit tests
 validate: ## Validate all product definitions and charters
 	$(CLI) validate products/*/
 
-check: lint format-check test validate ## Run everything CI runs
+identifiers: ## Check tracked files for real account IDs and private identifiers
+	python3 scripts/check_identifiers.py
+
+hooks: ## Install the git hooks (identifier check on commit and commit message)
+	git config core.hooksPath scripts/git-hooks
+
+check: lint format-check test validate identifiers ## Run everything CI runs
 
 run: ## Run a charter locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
 	@test -n "$(TARGET_PROFILE)" || { echo "TARGET_PROFILE is required (a dedicated test account profile)"; exit 1; }

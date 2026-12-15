@@ -19,6 +19,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest
       - run: uv run customer-agent-lab validate products/*/
+      - run: python3 scripts/check_identifiers.py
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -32,3 +33,9 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check commit messages for account IDs
+        env:
+          RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || format('{0}..{1}', github.event.before, github.sha) }}
+        run: |
+          case "$RANGE" in 0000000000000000000000000000000000000000..*) RANGE="${RANGE#*..}" ;; esac
+          python3 scripts/check_identifiers.py --commits "$RANGE"

@@ -39,9 +39,16 @@ Requires [uv](https://docs.astral.sh/uv/) (Python 3.12 is installed automaticall
 
 ```bash
 make install   # uv sync + Playwright Chromium
-make check     # lint, format check, tests, validate samples
+make check     # lint, format check, tests, validate samples, identifier check
+make hooks     # git hooks: block real account IDs in commits and commit messages
 make help      # list all targets
 ```
+
+The identifier check (`scripts/check_identifiers.py`) flags 12-digit account IDs other than
+documented placeholders such as `123456789012` and `111122223333`. To also catch private
+names (internal accounts, teams, hosts), list regular expressions, one per line, in a
+gitignored `.private-patterns` file at the repository root, or point `CAL_PRIVATE_PATTERNS`
+at a file elsewhere.
 
 ### Run a charter locally
 
