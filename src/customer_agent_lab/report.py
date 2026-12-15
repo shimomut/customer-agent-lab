@@ -1,7 +1,7 @@
 """Render a human-readable Markdown report from manifest.json and report.json.
 
 Deterministic (no model calls), so it is unit-tested and can be re-run at any time.
-Structure follows HANDOFF.md section 7.
+Structure follows docs/design.md (Report structure).
 """
 
 from __future__ import annotations

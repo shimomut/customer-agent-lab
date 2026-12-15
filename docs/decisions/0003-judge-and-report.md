@@ -27,7 +27,7 @@ whole report against `report.schema.json`. `report.md` is rendered from
 
 ### Confidence and human confirmation
 A single run can produce at most `medium` confidence; `high` is reserved for findings
-that recur across runs or are confirmed by a human (HANDOFF.md 5.3, aggregation in M6).
+that recur across runs or are confirmed by a human (former HANDOFF.md 5.3, aggregation in M6).
 Critical and high findings are listed under `needs_human_confirmation`.
 
 ### Rubrics are files per charter purpose

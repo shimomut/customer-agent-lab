@@ -1,7 +1,8 @@
 # CLAUDE.md
 
-Working rules for Claude Code in this repository. The full design lives in
-[HANDOFF.md](HANDOFF.md) — read it before non-trivial work.
+Working rules for Claude Code in this repository. Read [docs/design.md](docs/design.md)
+(purpose, principles, glossary), [docs/architecture.md](docs/architecture.md), and the ADRs in
+`docs/decisions/` before non-trivial work.
 
 ## This repository will be public
 
@@ -9,7 +10,7 @@ Never commit, even in samples, tests, comments, or commit messages:
 credentials, account IDs, email addresses, internal domains/URLs/tool names,
 unreleased features or endpoints, non-public stages, or real test results.
 Use placeholders such as `<test-account-id>`. Non-public configuration must be
-loadable from outside the repo (see HANDOFF.md D13). `make identifiers` (also run in CI
+loadable from outside the repo (D13). `make identifiers` (also run in CI
 and by the `make hooks` git hooks) flags non-placeholder account IDs and private patterns.
 
 ## Backlog and discussions
@@ -23,10 +24,11 @@ and by the `make hooks` git hooks) flags non-placeholder account IDs and private
 
 ## Decisions
 
-Follow HANDOFF.md §3 (D1–D14) as-is. To change one, propose it with reasoning;
-once accepted, record it as an ADR in `docs/decisions/NNNN-title.md`.
-Answers to HANDOFF.md §10 open questions also go there. Do not implement
-AgentCore features from guesses — check current official docs first.
+Follow the founding decisions D1–D14 in [ADR 0000](docs/decisions/0000-founding-decisions.md)
+and later ADRs as-is. To change one, propose it with reasoning; once accepted, record it as
+an ADR in `docs/decisions/NNNN-title.md`. Answers to open questions about AgentCore go there
+too (see ADR 0004). Do not implement AgentCore features from guesses — check current
+official docs first.
 
 ## Layout
 

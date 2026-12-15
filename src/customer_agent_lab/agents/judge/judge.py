@@ -118,7 +118,7 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
             "evidence": evidence,
             "recommendation": f.recommendation,
             # A single run is never "high" confidence: that needs recurrence across runs
-            # or human confirmation (HANDOFF.md 5.3).
+            # or human confirmation (docs/design.md, Findings and severity).
             "confidence": f.confidence,
         }
         config.validate("finding", finding, source=f"{ev.run_dir.name} {finding['id']}")

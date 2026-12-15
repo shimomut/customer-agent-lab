@@ -13,7 +13,8 @@ Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
 > **Status:** early development (milestones M1-M4: local and AgentCore runs, Judge, reports, console sign-in, and cleanup).
-> See [HANDOFF.md](HANDOFF.md) for the design and roadmap.
+> See [docs/design.md](docs/design.md) for the design, [docs/architecture.md](docs/architecture.md)
+> for how it is built, and [GitHub Issues](https://github.com/shimomut/customer-agent-lab/issues) for the roadmap.
 
 ## Use cases
 

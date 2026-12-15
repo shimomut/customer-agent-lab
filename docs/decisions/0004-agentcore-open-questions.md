@@ -1,4 +1,4 @@
-# 0004: AgentCore open questions (HANDOFF.md §10), verified 2026-12-09
+# 0004: AgentCore open questions (former HANDOFF.md §10), verified 2026-12-09
 
 - Status: accepted (facts as documented on the date above; re-check before relying on them)
 

@@ -6,7 +6,7 @@
 ## Context
 
 M1 needs the Customer Agent to use APIs and a browser locally, with backends that can be
-swapped for AgentCore Code Interpreter and Browser in M3 (HANDOFF.md §9).
+swapped for AgentCore Code Interpreter and Browser in M3 (former HANDOFF.md §9).
 
 ## Decisions
 
@@ -39,7 +39,7 @@ This is defense in depth for a local prototype, not a sandbox.
 The guide reader and browser only open https URLs on `allowed_domains` (subdomains
 included). The browser blocks disallowed top-level and iframe navigations but not
 sub-resources (scripts, images), because product consoles load assets from CDNs.
-Enforced network restriction is an M3/M4 item (HANDOFF.md §10).
+Enforced network restriction is an M3/M4 item (former HANDOFF.md §10, see ADR 0004).
 
 ### Tools run sequentially
 Both agents use Strands' `SequentialToolExecutor`. A customer acts one step at a time,

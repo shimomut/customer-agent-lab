@@ -1,0 +1,120 @@
+# Design
+
+This document explains why customer-agent-lab is built the way it is: its purpose, its core
+principles, and the terms it uses. See [architecture.md](architecture.md) for how it is built,
+[ADR 0000](decisions/0000-founding-decisions.md) for the founding decisions (D1–D14), and
+`docs/decisions/` for every later decision.
+
+## Purpose
+
+customer-agent-lab is **a multi-agent system that uses a product from the customer's point of
+view, with a goal in mind, and independently evaluates the results**. It has two agents
+with separate roles:
+
+- **Customer Agent**: pursues the goal through both APIs and a web browser, and collects evidence.
+- **Judge**: reviews only the evidence, the charter, and the guide, and writes a detailed
+  report with severity ratings.
+
+The two agents never talk to each other. The Customer Agent hands off evidence, and the
+Judge evaluates it (D3). Ordinary code, not an agent, does deterministic work such as cleanup (D5).
+
+The same Customer Agent may run as several parallel sessions, for example one per persona
+or one per repeat. The work is split into more agents only when there is a clear need (D6).
+
+- **Inputs**: a test instruction (a *charter*), the user guide, and access to a test account.
+- **Output**: a detailed report with severity ratings, backed by evidence (screenshots,
+  logs, traces).
+
+The platform is **Amazon Bedrock AgentCore**. The project also aims to give hands-on
+experience with AgentCore's capabilities (Runtime, Browser, Code Interpreter, Memory,
+Gateway, Identity, Policy, Observability, Evaluations).
+
+### Use cases
+
+The first use case is product testing. The same framework is meant to support the others too:
+
+| Use case | Description |
+|---|---|
+| Product testing | Give a persona and a goal; check whether the goal can be achieved |
+| Documentation quality review | Measure how complete the documentation is by whether the goal can be achieved using only the guide |
+| Issue reproduction | Reproduce a reported situation and capture reproduction steps and evidence |
+| Demo video recording | Explore → script → record → edit |
+| Workshop pre-validation | Run through a workshop as an attendee; find where people get stuck and how long it takes |
+| Permission verification | Act as a low-privilege user and confirm that forbidden operations really are forbidden |
+
+Only three things change from one use case to another: **the charter**, **the Judge's
+rubric**, and **the output format**.
+
+## Core principles
+
+### Give a charter, not a step-by-step script (exploratory testing)
+
+Fixed, detailed test steps keep the agent from adapting. A test instruction is therefore a
+**charter**, not a script:
+
+- Persona (for example, an engineer using this service for the first time)
+- What they want to achieve
+- The value the product promises, to check that a customer can actually experience it
+- Focus areas (optional)
+- Rough flow (optional)
+- Constraints (budget, time, forbidden actions)
+- Exit criteria (goal achieved, stuck, budget exhausted)
+
+The agent repeats a loop: plan, try, observe, revise the plan. That is also why there is no
+up-front planner that breaks the charter into detailed test cases (D4).
+
+### Rigor comes from the record, not from the script
+
+- The pass criterion is **whether the goal was achieved**, not whether particular steps were followed.
+- The record also shows where the agent got stuck, how often it had to guess beyond the
+  guide, elapsed time, and cost.
+- Reproduction steps are written afterwards from the execution trace.
+- The same charter runs several times, or with several personas. Issues that recur are
+  high-confidence findings.
+
+### Enforce the customer's point of view by design
+
+Prompt instructions alone are not enough. The boundaries are enforced technically:
+
+- **Network**: traffic goes only to public AWS endpoints and explicitly allowed documentation sites.
+- **Tools**: no internal tools or data sources are registered.
+- **Basis for judgment**: only the provided guide and the actual responses of the UI and
+  APIs. If the agent can proceed only by filling gaps with the model's prior knowledge,
+  that is recorded as a documentation gap.
+- **Permissions**: only the IAM permissions a customer would have.
+
+## Findings and severity
+
+Severity reflects **impact on the goal**. The Judge's rubric
+(`src/customer_agent_lab/agents/judge/rubrics/<purpose>.md`) holds the current severity
+table. The finding format is defined in `schemas/finding.schema.json`.
+
+- The `agent-failure` category separates failures on the agent's side, such as a failed
+  browser action, from product issues.
+- A single run gives at most `medium` confidence. `high` confidence requires a finding to
+  recur across runs or to be confirmed by a human.
+- A human should confirm critical and high findings before they are final, to guard
+  against Judge mistakes.
+
+## Report structure
+
+1. Summary: whether the goal was achieved, counts by severity, elapsed time and cost, number of runs
+2. Run conditions: product, charter and guide versions, models, region, stage
+3. Findings, ordered by severity
+4. Details of each finding
+5. Exploration log: where the agent got stuck, where it guessed, agent-side failures
+6. Appendix: evidence list, links to traces
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| Charter | A test instruction that combines a persona, goal, value, constraints, and exit criteria |
+| Customer Agent | The agent that uses the product from the customer's point of view |
+| Judge | An independent agent that determines findings and severities from the evidence |
+| Janitor | A Lambda function that deletes resources created during tests |
+| Evidence | Screenshots, command output, logs, traces |
+| Manifest | The list of evidence collected in one run |
+| run_id | The ID of one run, used in tags and evidence folders |
+| Stage | The target environment. This repository covers only public endpoints (D13) |
+| Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |

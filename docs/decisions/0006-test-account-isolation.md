@@ -5,7 +5,7 @@
 
 ## Context
 
-HANDOFF.md separates the **platform account** (runtimes, Bedrock calls, evidence bucket)
+The design (former HANDOFF.md §4) separates the **platform account** (runtimes, Bedrock calls, evidence bucket)
 from the **test account** (the customer-equivalent role and whatever the Customer Agent
 creates while using the product). The product itself is an AWS service and belongs to
 neither. Separation keeps agent mistakes away from the platform and lets the test account

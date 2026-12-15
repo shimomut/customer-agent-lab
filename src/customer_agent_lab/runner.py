@@ -1,6 +1,6 @@
 """Run a charter against a product locally and produce an evidence manifest per run.
 
-Flow (HANDOFF.md §4, local variant): load product/charter/guide and record versions →
+Flow (docs/architecture.md, local variant): load product/charter/guide and record versions →
 resolve customer credentials for the test account → Customer Agent explores → build
 the manifest → judge (M2) → clean up what the run created (Janitor, M4).
 """

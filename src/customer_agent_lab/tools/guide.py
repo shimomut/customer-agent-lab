@@ -1,7 +1,7 @@
 """Guide reader: load the product's user guide and let the agent search and read it.
 
 The guide is the Customer Agent's only sanctioned source of knowledge about the
-product (HANDOFF.md §2.3). Every page loaded is snapshotted into the evidence so the
+product (docs/design.md, Core principles). Every page loaded is snapshotted into the evidence so the
 Judge sees exactly what the agent saw.
 """
 

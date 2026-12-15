@@ -1,7 +1,7 @@
 # Architecture
 
-The authoritative design is in [HANDOFF.md](../HANDOFF.md) (§4 architecture, §3
-decisions). This page will track the as-built architecture as milestones land.
+This page describes the architecture as built. See [design.md](design.md) for purpose and
+principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding decisions.
 
 ## Components
 
@@ -20,6 +20,8 @@ decisions). This page will track the as-built architecture as milestones land.
 - M3 (AgentCore): done — see [ADR 0004](decisions/0004-agentcore-open-questions.md), [ADR 0005](decisions/0005-agentcore-deployment.md)
 - M4 (account model, console sign-in, tag enforcement, Janitor): done, same-account mode — see [ADR 0006](decisions/0006-test-account-isolation.md)
 - Real-product runs (separate test account, fixtures, CLI tools, scripts, wait): implemented — see [ADR 0007](decisions/0007-real-product-runs.md)
+- Console test sessions (parallel fixtures, long runs, shared accounts): implemented — see [ADR 0008](decisions/0008-console-test-sessions.md)
+- M5 (scheduled runs), M6 (aggregating repeated runs), M7 (more use cases): not started — #20, #21, #22
 
 ## Customer Agent tools (M1)
 
@@ -46,7 +48,7 @@ Inputs: `manifest.json`, `inputs/charter.yaml`, guide snapshots, evidence files.
 Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 `view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
 (`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
-`report.md` rendered by `report.py` (HANDOFF.md section 7 structure).
+`report.md` rendered by `report.py` ([design.md](design.md#report-structure) structure).
 
 ## Cloud (M3)
 
