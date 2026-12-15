@@ -64,13 +64,32 @@ def _confirm_target(assume_yes: bool):
     return confirm
 
 
+def _check_charter_file(product_dir: Path, path: Path) -> dict:
+    """Validate a charter given by path, including what it refers to in the product."""
+    product = config.load_product(product_dir / "product.yaml")
+    charter = config.load_charter(path)
+    _check_charter_refs(product_dir, product, charter)
+    return charter
+
+
+def _add_charter_args(p: argparse.ArgumentParser) -> None:
+    group = p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--charter", help="charter id (charters/<id>.yaml in the product directory)")
+    group.add_argument(
+        "--charter-file",
+        type=Path,
+        help="run a charter file from anywhere (snapshotted into the run as usual)",
+    )
+
+
 def _run(args: argparse.Namespace) -> int:
     from customer_agent_lab.runner import RunError, RunOptions, run_charter
     from customer_agent_lab.tools.journal import ConsoleApproval, DenyAll
 
     opts = RunOptions(
         product_dir=args.product_dir,
-        charter_id=args.charter,
+        charter_id=args.charter or "",
+        charter_file=args.charter_file,
         runs_root=args.runs_dir,
         target_profile=args.target_profile,
         platform_profile=args.platform_profile,
@@ -88,8 +107,10 @@ def _run(args: argparse.Namespace) -> int:
         cleanup=not args.no_cleanup,
     )
     try:
+        if args.charter_file:
+            _check_charter_file(args.product_dir, args.charter_file)
         run_dirs = run_charter(opts)
-    except (RunError, config.ValidationError, OSError) as e:
+    except (RunError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     for d in run_dirs:
@@ -230,7 +251,14 @@ def _cloud(args: argparse.Namespace) -> int:
             from customer_agent_lab.runner import effective_product
 
             product = config.load_product(args.product_dir / "product.yaml")
-            charter = config.load_charter(args.product_dir / "charters" / f"{args.charter}.yaml")
+            charter_yaml = None
+            if args.charter_file:
+                charter = _check_charter_file(args.product_dir, args.charter_file)
+                charter_yaml = args.charter_file.read_text(encoding="utf-8")
+            else:
+                charter = config.load_charter(
+                    args.product_dir / "charters" / f"{args.charter}.yaml"
+                )
             client.sync_products(session, platform, [args.product_dir])
             # The agent's budget starts after the fixtures are ready.
             timeout = args.timeout_minutes or (
@@ -242,7 +270,7 @@ def _cloud(args: argparse.Namespace) -> int:
                 session,
                 platform,
                 product["id"],
-                args.charter,
+                charter["id"],
                 args.model,
                 timeout,
                 args.runs_dir,
@@ -252,6 +280,7 @@ def _cloud(args: argparse.Namespace) -> int:
                 janitor_target=client.janitor_target(product),
                 mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
                 approval=args.approve,
+                charter_yaml=charter_yaml,
             )
             print(f"run downloaded: {run_dir}")
             if (run_dir / "report.md").exists():
@@ -273,7 +302,7 @@ def _cloud(args: argparse.Namespace) -> int:
             print(
                 f"run downloaded: {client.fetch_run(session, platform, args.run_id, args.runs_dir)}"
             )
-    except (client.CloudError, config.ValidationError, OSError) as e:
+    except (client.CloudError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
@@ -287,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="run a charter locally and collect evidence")
     p_run.add_argument("product_dir", type=Path)
-    p_run.add_argument("--charter", required=True, help="charter id (file name without .yaml)")
+    _add_charter_args(p_run)
     p_run.add_argument(
         "--target-profile",
         required=True,
@@ -345,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sync.add_argument("product_dirs", nargs="+", type=Path)
     p_crun = cloud_sub.add_parser("run", help="run a charter in the cloud and download results")
     p_crun.add_argument("product_dir", type=Path)
-    p_crun.add_argument("--charter", required=True)
+    _add_charter_args(p_crun)
     p_crun.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
     p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
     p_crun.add_argument("--no-judge", action="store_true")

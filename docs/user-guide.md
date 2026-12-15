@@ -116,6 +116,11 @@ Guidelines:
 - `rough_flow` is optional and only a hint. `repeat` runs the charter several times.
   Recurring findings are more trustworthy.
 
+A one-off or generated charter does not have to live in `charters/`.
+`run <product_dir> --charter-file <path>` (and `cloud run`, or `make run CHARTER_FILE=...`)
+runs it against the product. Its rubric and fixtures must still exist in the product
+directory, and the file is snapshotted into the run as usual.
+
 ### Fixtures are shortcuts, not boundaries
 
 A fixture is a CloudFormation stack the harness creates before the agent starts, for a

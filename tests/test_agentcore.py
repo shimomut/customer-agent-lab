@@ -159,6 +159,36 @@ def test_customer_start_returns_run_id(monkeypatch):
     cloud_app.app.complete_async_task(started[0][4])
 
 
+def test_customer_start_accepts_inline_charter(monkeypatch):
+    """cloud run --charter-file (#12) sends the charter text in the payload."""
+    monkeypatch.setenv("CAL_ROLE", "customer")
+    monkeypatch.setenv("CAL_BUCKET", "bucket")
+    started = []
+    monkeypatch.setattr(
+        cloud_app.boto3, "client", lambda name: SimpleNamespace(put_object=lambda **kw: None)
+    )
+    monkeypatch.setattr(
+        cloud_app.threading,
+        "Thread",
+        lambda **kw: SimpleNamespace(start=lambda: started.append(kw["args"])),
+    )
+    text = "id: one-off\npurpose: test\npersona: p\ngoal: g\nexit_criteria: [done]\n"
+    base = {"product_id": "example", "charter_id": "one-off"}
+    out = cloud_app.invoke({**base, "charter_yaml": text})
+    assert out["status"] == "started"
+    assert started[0][6] == text
+    cloud_app.app.complete_async_task(started[0][4])
+
+    for bad, msg in (
+        (text.replace("one-off", "other"), "does not match"),
+        ("id: one-off\n", "charter"),
+        ("a: [", "charter_yaml"),
+        ("", "charter_yaml"),
+    ):
+        res = cloud_app.invoke({**base, "charter_yaml": bad})
+        assert res["status"] == "error" and msg in res["error"], (bad, res)
+
+
 def test_prompt_includes_naming_prefix():
     product = config.load_product(EXAMPLE / "product.yaml")
     charter = config.load_charter(EXAMPLE / "charters" / "first-time-setup.yaml")

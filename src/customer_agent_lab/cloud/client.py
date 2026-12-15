@@ -110,6 +110,7 @@ def cloud_run(
     janitor_target: dict[str, str] | None = None,
     mask_accounts: bool = True,
     approval: str | None = None,
+    charter_yaml: str | None = None,
 ) -> Path:
     """Run a charter in the cloud, judge it, and download the run directory locally."""
     run_id = new_run_id()
@@ -118,6 +119,8 @@ def cloud_run(
         payload["model"] = model
     if approval:
         payload["approval"] = approval
+    if charter_yaml is not None:  # a charter file from outside the product directory
+        payload["charter_yaml"] = charter_yaml
     started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
     log(f"started run {started.get('run_id', run_id)}")
 

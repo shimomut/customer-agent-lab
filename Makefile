@@ -8,6 +8,9 @@
 
 PRODUCT          ?= products/example
 CHARTER          ?= first-time-setup
+# A charter file from anywhere; overrides CHARTER when set.
+CHARTER_FILE     ?=
+CHARTER_ARG      := $(if $(CHARTER_FILE),--charter-file $(CHARTER_FILE),--charter $(CHARTER))
 TARGET_PROFILE   ?=
 PLATFORM_PROFILE ?=
 BEDROCK_REGION   ?= us-west-2
@@ -67,7 +70,7 @@ check: lint format-check test validate identifiers ## Run everything CI runs
 run: ## Run a charter locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
 	@test -n "$(TARGET_PROFILE)" || { echo "TARGET_PROFILE is required (a dedicated test account profile)"; exit 1; }
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLI) run $(PRODUCT) --charter $(CHARTER) \
+	$(CLI) run $(PRODUCT) $(CHARTER_ARG) \
 		--target-profile $(TARGET_PROFILE) \
 		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
 		--bedrock-region $(BEDROCK_REGION) --model $(MODEL) $(ARGS)
@@ -96,7 +99,7 @@ cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter,
 
 cloud-run: ## Run a charter on AgentCore, judge it, and download it (needs MODEL)
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLOUD) run $(PRODUCT) --charter $(CHARTER) --model $(MODEL) $(ARGS)
+	$(CLOUD) run $(PRODUCT) $(CHARTER_ARG) --model $(MODEL) $(ARGS)
 
 cloud-fetch: ## Download a cloud run (RUN_ID=<run_id>)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }

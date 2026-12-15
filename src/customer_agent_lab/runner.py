@@ -71,7 +71,8 @@ class Customer:
 @dataclass
 class RunOptions:
     product_dir: Path
-    charter_id: str
+    charter_id: str = ""  # charters/<id>.yaml in the product directory
+    charter_file: Path | None = None  # or any charter file (takes precedence)
     runs_root: Path = Path("runs")
     target_profile: str | None = None
     platform_profile: str | None = None
@@ -200,12 +201,21 @@ def _frozen_env(session: boto3.Session) -> Callable[[], dict[str, str]]:
     return env
 
 
+def charter_source(product_dir: Path, charter_id: str, charter_file: Path | None) -> Path:
+    """The charter to run: an explicit file, else charters/<id>.yaml in the product."""
+    if charter_file is not None:
+        return charter_file
+    if not charter_id:
+        raise RunError("give a charter id or a charter file")
+    return product_dir / "charters" / f"{charter_id}.yaml"
+
+
 def run_charter(opts: RunOptions) -> list[Path]:
     """Run the charter ``repeat`` times. Returns the run directories."""
     from strands.models import BedrockModel
 
     product_path = opts.product_dir / "product.yaml"
-    charter_path = opts.product_dir / "charters" / f"{opts.charter_id}.yaml"
+    charter_path = charter_source(opts.product_dir, opts.charter_id, opts.charter_file)
     product = config.load_product(product_path)
     charter = config.load_charter(charter_path)
     product = effective_product(product, charter)

@@ -227,3 +227,28 @@ def test_account_ids_kept_when_product_disables_masking(product_dir, tmp_path, m
     )
     [d] = runner.run_charter(opts)
     assert "123456789012" in (d / "journal.jsonl").read_text()
+
+
+def test_run_charter_from_file_outside_product(product_dir, tmp_path, monkeypatch):
+    """--charter-file (#12): a one-off charter runs without copying it into charters/."""
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    other = tmp_path / "elsewhere" / "one-off.yaml"
+    other.parent.mkdir()
+    other.write_text(CHARTER.replace("id: smoke", "id: one-off").replace("repeat: 2", "repeat: 1"))
+    opts = runner.RunOptions(
+        product_dir=product_dir, charter_file=other, runs_root=tmp_path / "runs"
+    )
+    [d] = runner.run_charter(opts)
+    manifest = config.load("manifest", d / "manifest.json")
+    assert manifest["charter"]["id"] == "one-off"
+    assert (d / "inputs" / "charter.yaml").read_bytes() == other.read_bytes()
+    assert not (product_dir / "charters" / "one-off.yaml").exists()
+
+
+def test_charter_source():
+    from pathlib import Path
+
+    assert runner.charter_source(Path("p"), "c", None) == Path("p/charters/c.yaml")
+    assert runner.charter_source(Path("p"), "c", Path("x.yaml")) == Path("x.yaml")
+    with pytest.raises(runner.RunError):
+        runner.charter_source(Path("p"), "", None)
