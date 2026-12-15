@@ -51,6 +51,11 @@ customer-agent-lab new charter my-product first-run
 customer-agent-lab validate my-product
 ```
 
+If you write tests with a coding agent, give it the bundled skill:
+`customer-agent-lab skill --install .claude/skills` (Claude Code), or `customer-agent-lab skill`
+to print it for any agent. It walks through collecting the public guide, writing the files,
+running, and reading the report, and it keeps insider knowledge away from the Customer Agent.
+
 Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`),
 and re-judge or re-render with `judge` and `report`. The commands are the same as below;
 `make` targets need a clone. `uv tool upgrade customer-agent-lab` updates the CLI. See the

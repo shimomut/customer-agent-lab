@@ -7,6 +7,9 @@ record *why* things work this way. The schemas in [`schemas/`](../schemas/) desc
 field. With the `# yaml-language-server: $schema=...` line at the top of a file, editors
 show those descriptions as you type.
 
+Working with a coding agent? `customer-agent-lab skill --install .claude/skills` installs a
+skill that follows this guide.
+
 ## How a run works
 
 1. You give a **product directory** (what the product is and where its guide lives) and a

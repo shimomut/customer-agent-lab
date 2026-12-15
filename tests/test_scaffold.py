@@ -66,3 +66,18 @@ def test_rejects_bad_input(tmp_path, call, match):
 def test_schema_command_prints_the_schema(capsys):
     assert main(["schema", "charter"]) == 0
     assert json.loads(capsys.readouterr().out)["title"] == "Charter"
+
+
+def test_skill_prints_and_installs(tmp_path, capsys):
+    """#4: the agent skill ships with the package."""
+    assert main(["skill"]) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("---\nname: customer-agent-lab\ndescription: ")
+    assert "Never put product insider knowledge" in text
+    for command in ("new product", "validate", "cloud tail", "report.md"):
+        assert command in text
+    skills = tmp_path / ".claude" / "skills"
+    assert main(["skill", "--install", str(skills)]) == 0
+    assert (skills / "customer-agent-lab" / "SKILL.md").read_text() == text
+    assert main(["skill", "--install", str(skills)]) == 1  # no silent overwrite
+    assert main(["skill", "--install", str(skills), "--force"]) == 0

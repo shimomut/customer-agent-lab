@@ -92,6 +92,25 @@ def _add_charter_args(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _skill(args: argparse.Namespace) -> int:
+    from importlib import resources
+
+    text = (
+        resources.files("customer_agent_lab") / "skills" / "customer-agent-lab" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    if args.install is None:
+        print(text, end="")
+        return 0
+    target = args.install / "customer-agent-lab" / "SKILL.md"
+    if target.exists() and not args.force:
+        print(f"error: {target} exists (use --force to overwrite)", file=sys.stderr)
+        return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    print(f"installed {target}")
+    return 0
+
+
 def _new(args: argparse.Namespace) -> int:
     from customer_agent_lab import scaffold
 
@@ -460,6 +479,16 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="point $schema at the installed schema file instead of the published URL",
         )
+    p_skill = sub.add_parser(
+        "skill", help="print the agent skill for writing and running tests, or install it"
+    )
+    p_skill.add_argument(
+        "--install",
+        metavar="SKILLS_DIR",
+        type=Path,
+        help="copy it to SKILLS_DIR/customer-agent-lab/SKILL.md (e.g. .claude/skills)",
+    )
+    p_skill.add_argument("--force", action="store_true", help="overwrite an existing copy")
     sub.add_parser(
         "install-browser",
         help="install the Chromium build Playwright needs for local runs (once per machine)",
@@ -487,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cloud(args)
     if args.command == "new":
         return _new(args)
+    if args.command == "skill":
+        return _skill(args)
     if args.command == "install-browser":
         import subprocess
 
