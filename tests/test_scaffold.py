@@ -64,8 +64,32 @@ def test_skill_prints_and_installs(tmp_path, capsys):
     assert "Never put product insider knowledge" in text
     for command in ("customer-agent-lab new", "lab.yaml", "validate", "cloud tail", "report.md"):
         assert command in text
+    assert "references/user-guide.md`: " in text  # where the references are (ADR 0018)
     skills = tmp_path / ".claude" / "skills"
     assert main(["skill", "--install", str(skills)]) == 0
-    assert (skills / "customer-agent-lab" / "SKILL.md").read_text() == text
+    installed = skills / "customer-agent-lab"
+    assert text.startswith((installed / "SKILL.md").read_text())
+    assert (installed / "references" / "user-guide.md").read_text().startswith("# User guide")
+    assert (installed / "references" / "example" / "first-time-setup" / "lab.yaml").is_file()
     assert main(["skill", "--install", str(skills)]) == 1  # no silent overwrite
     assert main(["skill", "--install", str(skills), "--force"]) == 0
+
+
+def test_skill_check_warns_about_an_old_copy(tmp_path, capsys, monkeypatch):
+    """#42: an installed copy records the CLI version; validate warns when it differs."""
+    skills = tmp_path / ".claude" / "skills"
+    assert main(["skill", "--check", str(skills)]) == 1  # not installed
+    assert main(["skill", "--install", str(skills)]) == 0
+    assert main(["skill", "--check", str(skills)]) == 0
+    (skills / "customer-agent-lab" / "VERSION").write_text("0.0.0 000000000000\n")
+    assert main(["skill", "--check", str(skills)]) == 1
+    assert "--force" in capsys.readouterr().out
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lab.yaml").write_text("product: p\n")
+    main(["validate", str(tmp_path)])
+    assert "warning: the customer-agent-lab skill" in capsys.readouterr().err
+
+
+def test_skill_install_refuses_to_replace_another_directory(tmp_path):
+    (tmp_path / "customer-agent-lab").mkdir()
+    assert main(["skill", "--install", str(tmp_path), "--force"]) == 1

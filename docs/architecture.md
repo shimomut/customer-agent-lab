@@ -31,6 +31,7 @@ In more detail: the resources in each account and the interface each user works 
 - M5 (scheduled runs): implemented, not yet deployed — #20, [ADR 0014](decisions/0014-scheduled-runs.md) (proposed)
 - M6 (aggregating repeated runs): implemented — #21, [ADR 0015](decisions/0015-aggregate-runs.md) (proposed); `aggregate.py`
 - M7 (more use cases): doc-review, reproduce, workshop, permission implemented — #22, [ADR 0016](decisions/0016-more-use-cases.md) (proposed); demo recording not started
+- Coding agents drive the CLI (account confirmation, approvals in advance, detached cloud runs, JSON output, Customer Agent preview, skill references): implemented — #36–#44, [ADR 0018](decisions/0018-coding-agents-drive-the-cli.md) (proposed); `preview.py`, `runlist.py`, `skill.py`
 
 ## Customer Agent tools (M1)
 
@@ -97,6 +98,15 @@ CLI (cloud run) ──upload inputs bundle──▶ s3://<bucket>/runs/<run_id>/
 The customer runtime downloads the inputs bundle and runs from it; there is no product
 copy in the bucket.
 ```
+
+The client drives the run (`cloud/client.py`). `start_run` uploads the inputs, writes
+`runs/<run_id>/client.json` (judge, cleanup, Janitor target, masking), and starts the
+Customer runtime. `finish_run` waits for `manifest.json`, invokes the Judge unless
+`report.json` exists, downloads the run, and invokes the Janitor unless `janitor.json`
+exists. It also writes `janitor.json` to S3, so `finish_run` can be repeated.
+`cloud run` calls both. `cloud run --detach` calls only `start_run`, and `cloud finish`
+calls `finish_run` later. `cloud status` reads the run's objects in S3
+([ADR 0018](decisions/0018-coding-agents-drive-the-cli.md)).
 
 Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: built by the CDK app when
 the sources changed (`make bundle` forces it).

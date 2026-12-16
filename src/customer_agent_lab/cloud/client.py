@@ -1,6 +1,8 @@
 """Client side of a cloud run (M3): upload a test's inputs, invoke the runtimes, fetch results.
 
-Orchestration lives here for now; scheduled runs (M5) will move it into the platform.
+Orchestration lives here. A run can be started and finished in separate commands
+(``start_run``, ``finish_run``, ADR 0018); scheduled runs use the platform's state machine
+(ADR 0014).
 """
 
 from __future__ import annotations
@@ -95,6 +97,126 @@ def _get_json(s3: Any, bucket: str, key: str) -> dict | None:
         raise
 
 
+CLIENT_FILE = "client.json"
+
+
+def _put_json(s3: Any, bucket: str, key: str, data: Any) -> None:
+    s3.put_object(
+        Bucket=bucket,
+        Key=key,
+        Body=json.dumps(data, indent=2, default=str).encode(),
+        ContentType="application/json",
+    )
+
+
+def start_run(
+    session: boto3.Session,
+    platform: Platform,
+    bundle_dir: Path,
+    model: str | None,
+    timeout_minutes: int,
+    judge: bool = True,
+    cleanup: bool = True,
+    janitor_target: dict[str, Any] | None = None,
+    mask_accounts: bool = True,
+    approval: str | None = None,
+    log: Callable[[str], None] = print,
+) -> str:
+    """Upload a bundled test, record what the client must do afterwards in
+    ``runs/<run_id>/client.json`` (for ``finish_run``, ADR 0018), and start the run."""
+    run_id = new_run_id()
+    n = upload_inputs(session, platform, bundle_dir, run_id)
+    log(f"uploaded {n} input file(s) to s3://{platform.bucket}/runs/{run_id}/inputs/")
+    _put_json(
+        session.client("s3"),
+        platform.bucket,
+        f"runs/{run_id}/{CLIENT_FILE}",
+        {
+            "model": model,
+            "timeout_minutes": timeout_minutes,
+            "judge": judge,
+            "cleanup": cleanup,
+            "janitor_target": janitor_target or {},
+            "mask_accounts": mask_accounts,
+            "started_at": time.time(),
+        },
+    )
+    payload: dict[str, Any] = {"run_id": run_id}
+    if model:
+        payload["model"] = model
+    if approval:
+        payload["approval"] = approval
+    started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
+    log(f"started run {started.get('run_id', run_id)}")
+    return run_id
+
+
+def finish_run(
+    session: boto3.Session,
+    platform: Platform,
+    run_id: str,
+    runs_root: Path,
+    log: Callable[[str], None] = print,
+    poll_seconds: int = 15,
+    timeout_minutes: int | None = None,
+    judge: bool | None = None,
+    cleanup: bool | None = None,
+) -> Path:
+    """Wait for a started run, judge it unless it has a report, download it, and run the
+    Janitor. Options default to the run's client.json. Safe to call again."""
+    s3 = session.client("s3")
+    prefix = f"runs/{run_id}/"
+    opts = _get_json(s3, platform.bucket, prefix + CLIENT_FILE) or {}
+    judge = opts.get("judge", True) if judge is None else judge
+    cleanup = opts.get("cleanup", True) if cleanup is None else cleanup
+    model = opts.get("model")
+    minutes = timeout_minutes or opts.get("timeout_minutes") or 60
+    started = opts.get("started_at") if timeout_minutes is None else None
+    deadline = (started or time.time()) + minutes * 60
+    while True:
+        if _get_json(s3, platform.bucket, prefix + "manifest.json") is not None:
+            break
+        error = _get_json(s3, platform.bucket, prefix + "error.json")
+        if error is not None:
+            raise CloudError(f"run {run_id} failed: {error.get('error')}")
+        if time.time() > deadline:
+            raise CloudError(
+                f"run {run_id} did not finish within {minutes} minutes "
+                "(check with `cloud status`; pass --timeout-minutes to wait longer)"
+            )
+        time.sleep(poll_seconds)
+    log(f"evidence ready: s3://{platform.bucket}/{prefix}")
+
+    if judge and _get_json(s3, platform.bucket, prefix + "report.json") is None:
+        verdict = _invoke(
+            session,
+            platform.judge_runtime_arn,
+            {"run_id": run_id, **({"model": model} if model else {})},
+            run_id,
+        )
+        log(
+            f"judged: goal_achieved={verdict.get('goal_achieved')} "
+            f"findings={verdict.get('findings')}"
+        )
+    local = fetch_run(session, platform, run_id, runs_root, log=log)
+    if cleanup and not (local / "janitor.json").exists():
+        event = {"run_id": run_id, **(opts.get("janitor_target") or {})}
+        result = invoke_janitor(session, platform, event)
+        result = endpoints.redact(result, event.get("endpoint_overrides"))
+        if opts.get("mask_accounts", True):
+            result = mask_janitor(result)
+        try:  # lets `cloud status` see the cleanup from any machine
+            _put_json(s3, platform.bucket, prefix + "janitor.json", result)
+        except ClientError as e:
+            log(f"could not record the cleanup in S3: {e}")
+        (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
+        from customer_agent_lab.report import refresh_report
+
+        refresh_report(local)
+        log(f"cleanup: {summarize_janitor(result)}")
+    return local
+
+
 def cloud_run(
     session: boto3.Session,
     platform: Platform,
@@ -111,54 +233,62 @@ def cloud_run(
     approval: str | None = None,
 ) -> Path:
     """Run a bundled test in the cloud, judge it, and download the run directory locally."""
-    run_id = new_run_id()
-    n = upload_inputs(session, platform, bundle_dir, run_id)
-    log(f"uploaded {n} input file(s) to s3://{platform.bucket}/runs/{run_id}/inputs/")
-    payload: dict[str, Any] = {"run_id": run_id}
-    if model:
-        payload["model"] = model
-    if approval:
-        payload["approval"] = approval
-    started = _invoke(session, platform.customer_runtime_arn, payload, run_id)
-    log(f"started run {started.get('run_id', run_id)}")
+    run_id = start_run(
+        session,
+        platform,
+        bundle_dir,
+        model,
+        timeout_minutes,
+        judge=judge,
+        cleanup=cleanup,
+        janitor_target=janitor_target,
+        mask_accounts=mask_accounts,
+        approval=approval,
+        log=log,
+    )
+    return finish_run(session, platform, run_id, runs_root, log=log, poll_seconds=poll_seconds)
 
+
+def run_status(
+    session: boto3.Session, platform: Platform, run_id: str, runs_root: Path
+) -> dict[str, Any]:
+    """Where a cloud run is, from its objects in S3 and the local copy (ADR 0018)."""
     s3 = session.client("s3")
-    deadline = time.monotonic() + timeout_minutes * 60
-    while True:
-        if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
-            break
-        error = _get_json(s3, platform.bucket, f"runs/{run_id}/error.json")
-        if error is not None:
-            raise CloudError(f"run {run_id} failed: {error.get('error')}")
-        if time.monotonic() > deadline:
-            raise CloudError(f"run {run_id} did not finish within {timeout_minutes} minutes")
-        time.sleep(poll_seconds)
-    log(f"evidence ready: s3://{platform.bucket}/runs/{run_id}/")
-
-    if judge:
-        verdict = _invoke(
-            session,
-            platform.judge_runtime_arn,
-            {"run_id": run_id, **({"model": model} if model else {})},
-            run_id,
+    prefix = f"runs/{run_id}/"
+    keys: set[str] = set()
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=platform.bucket, Prefix=prefix):
+        keys |= {o["Key"][len(prefix) :] for o in page.get("Contents", [])}
+    if not keys:
+        raise CloudError(f"no objects found for run {run_id}")
+    out: dict[str, Any] = {"run_id": run_id}
+    if "error.json" in keys:
+        err = _get_json(s3, platform.bucket, prefix + "error.json") or {}
+        out.update(state="failed", error=str(err.get("error"))[:500])
+    elif "report.json" in keys:
+        report = _get_json(s3, platform.bucket, prefix + "report.json") or {}
+        out.update(
+            state="judged",
+            goal_achieved=report.get("goal_achieved"),
+            findings=len(report.get("findings", [])),
         )
-        log(
-            f"judged: goal_achieved={verdict.get('goal_achieved')} "
-            f"findings={verdict.get('findings')}"
-        )
-    local = fetch_run(session, platform, run_id, runs_root, log=log)
-    if cleanup:
-        event = {"run_id": run_id, **(janitor_target or {})}
-        result = invoke_janitor(session, platform, event)
-        result = endpoints.redact(result, event.get("endpoint_overrides"))
-        if mask_accounts:
-            result = mask_janitor(result)
-        (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
-        from customer_agent_lab.report import refresh_report
-
-        refresh_report(local)
-        log(f"cleanup: {summarize_janitor(result)}")
-    return local
+    elif "judge_error.json" in keys:
+        err = _get_json(s3, platform.bucket, prefix + "judge_error.json") or {}
+        out.update(state="judge_failed", error=str(err.get("error"))[:500])
+    elif "manifest.json" in keys:
+        out["state"] = "ran"
+    else:
+        out["state"] = "running"
+    if "progress/journal.jsonl" in keys:
+        body = s3.get_object(Bucket=platform.bucket, Key=prefix + "progress/journal.jsonl")
+        lines = body["Body"].read().decode().splitlines()
+        if lines:
+            last = json.loads(lines[-1])
+            out["journal"] = {"entries": len(lines), "last": last.get("summary", "")[:200]}
+    out["cleaned_up"] = "janitor.json" in keys or (runs_root / run_id / "janitor.json").exists()
+    out["downloaded"] = (runs_root / run_id / "manifest.json").exists()
+    if out["state"] in ("running", "ran") or not out["cleaned_up"]:
+        out["next"] = f"cloud finish {run_id}"
+    return out
 
 
 def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, Any]) -> dict:
@@ -262,7 +392,14 @@ def fetch_run(
     log: Callable[[str], None] = print,
 ) -> Path:
     local = runs_root / run_id
-    count = download_dir(session.client("s3"), platform.bucket, f"runs/{run_id}", local)
+    # client.json holds the unmasked Janitor target; it is not evidence (ADR 0018).
+    count = download_dir(
+        session.client("s3"),
+        platform.bucket,
+        f"runs/{run_id}",
+        local,
+        exclude=frozenset({CLIENT_FILE}),
+    )
     if count == 0:
         raise CloudError(f"no objects found for run {run_id}")
     if not (local / "manifest.json").exists():

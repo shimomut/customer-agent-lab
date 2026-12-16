@@ -16,8 +16,11 @@ def upload_dir(s3: Any, local: Path, bucket: str, prefix: str) -> int:
     return count
 
 
-def download_dir(s3: Any, bucket: str, prefix: str, local: Path) -> int:
-    """Download every object under ``s3://bucket/prefix/`` into ``local``. Returns file count."""
+def download_dir(
+    s3: Any, bucket: str, prefix: str, local: Path, exclude: frozenset[str] = frozenset()
+) -> int:
+    """Download every object under ``s3://bucket/prefix/`` into ``local``, except the
+    relative paths in ``exclude``. Returns file count."""
     prefix = prefix.rstrip("/") + "/"
     count = 0
     paginator = s3.get_paginator("list_objects_v2")
@@ -25,7 +28,7 @@ def download_dir(s3: Any, bucket: str, prefix: str, local: Path) -> int:
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         for obj in page.get("Contents", []):
             rel = obj["Key"][len(prefix) :]
-            if not rel or rel.endswith("/"):
+            if not rel or rel.endswith("/") or rel in exclude:
                 continue
             target = (local / rel).resolve()
             if root not in target.parents:

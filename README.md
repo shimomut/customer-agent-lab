@@ -43,23 +43,37 @@ Requires [uv](https://docs.astral.sh/uv/) (Python 3.12 is installed automaticall
 ### Install without cloning (test authors)
 
 To write and run tests against an already deployed platform, install the CLI and keep
-your tests anywhere, for example in a campaign directory of your own:
+your tests anywhere, for example in a campaign directory of your own. The usual way is to
+let your coding agent write and run the tests:
 
 ```bash
 uv tool install git+https://github.com/shimomut/customer-agent-lab@<version>   # the platform's version
-customer-agent-lab install-browser           # Chromium for local runs, once per machine
+customer-agent-lab install-browser                  # Chromium for local runs, once per machine
+cd my-campaign
+customer-agent-lab skill --install .claude/skills   # Claude Code; `skill` prints it for other agents
+```
+
+Then ask the agent, for example: "Write a customer-agent-lab test for <feature> from its
+public getting-started guide, and run it locally." The skill, which comes with the user
+guide and an example campaign at the CLI's version, walks the agent through collecting the
+public guide, writing the files, showing you what the Customer Agent will see, running,
+and reading the report. It asks you for the test-account profile, the model, and the
+limits. Before each run, it shows you the target account and the plan (`run --check`).
+Only after you confirm does it start the run, with `--confirm-account <id>`. See
+[Working with a coding agent](docs/user-guide.md#working-with-a-coding-agent).
+
+To write tests by hand:
+
+```bash
 customer-agent-lab new my-product --shared   # commented lab.yaml shared by the tests below
 customer-agent-lab new my-product/first-run  # a test: its charter
 customer-agent-lab validate my-product
 customer-agent-lab show my-product/first-run # merged settings, and where each came from
+customer-agent-lab show my-product/first-run --as customer-agent   # what the agent will see
 ```
 
-If you write tests with a coding agent, give it the bundled skill:
-`customer-agent-lab skill --install .claude/skills` (Claude Code), or `customer-agent-lab skill`
-to print it for any agent. It walks through collecting the public guide, writing the files,
-running, and reading the report, and it keeps insider knowledge away from the Customer Agent.
-
-Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`),
+Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`, or
+`cloud run --detach` with `cloud status` and `cloud finish`), list local runs with `runs`,
 and re-judge or re-render with `judge` and `report`. The commands are the same as below;
 `make` targets need a clone. Install the CLI at the version of the deployed platform
 (ask its operator): the CLI and the runtimes exchange payloads, and newer options need a
@@ -103,7 +117,10 @@ The profiles, region, and model can be defaults in a `lab.yaml` (`run:` section)
 test, for example in your campaign directory. Or put `TARGET_PROFILE`, `PLATFORM_PROFILE`,
 and `MODEL` in a gitignored `local.mk` and run `make run` (`make runs` lists past runs).
 
-The CLI shows the target identity and asks for confirmation before starting. Evidence
+The CLI shows the target identity and asks for confirmation before starting. Without a
+terminal (a coding agent), `--check` prints the identity and the plan, and
+`--confirm-account <account-id>` starts the run only in that account. `--approve
+"<statement>"` approves the charter's `require_approval` actions in advance. Evidence
 is written to `runs/<run_id>/` (`manifest.json`, `evidence/`, `journal.jsonl`), which
 is gitignored. After the run, the Judge writes `report.json` and `report.md` to the
 same directory (skip with `--no-judge`; re-judge with `customer-agent-lab judge

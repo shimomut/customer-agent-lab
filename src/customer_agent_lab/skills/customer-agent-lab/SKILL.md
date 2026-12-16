@@ -10,14 +10,28 @@ using only the product's public guide. A separate **Judge** then rates what went
 Your job is to help the user set up a good test, run it, and read the result. Do not take
 part in the test yourself.
 
-The user guide covers each topic in depth:
-https://github.com/shimomut/customer-agent-lab/blob/main/docs/user-guide.md
-Run `customer-agent-lab schema lab` for the description of every field.
+## References
+
+These files are in `references/`, next to this file, and match the installed CLI:
+
+- `references/user-guide.md`: the user guide. It covers every topic below in depth. Read
+  its sections when you need them.
+- `references/example/`: a sample campaign. `lab.yaml` holds the shared settings, and each
+  subdirectory is a test: `first-time-setup`, `share-with-teammate` (a rubric and Judge
+  references), and `bucket-permissions` (`purpose: permission`). There are also a fixture
+  template, a fault script, a working method, and a workspace. Copy patterns from it, not
+  its values.
+- `customer-agent-lab schema lab` prints the description of every field.
+
+If this skill was printed rather than installed, the end of the output lists where these
+files are. `customer-agent-lab skill --check <skills-dir>` tells you whether an installed copy
+matches the CLI. If it does not, ask the user before you run `skill --install <dir> --force`.
 
 All settings are in files named `lab.yaml`. For a test directory, the CLI merges the
 `lab.yaml` files from its parent directories down to it, and the child wins (mappings merge
 by key, lists are replaced, `null` removes). `customer-agent-lab show <dir>` prints the
 merged result and which file set each key. Paths are relative to the file that sets them.
+Most commands take `--json`. Use it when you read results; logs go to stderr.
 
 ## The rule that matters most
 
@@ -26,7 +40,8 @@ anything the Customer Agent sees.** That covers the guide sources, the charter's
 goal, focus, rough flow, and constraints, the `working_method` file, the workspace, and
 fixture descriptions. Insider knowledge includes internal behavior, known bugs, workarounds,
 expected values, internal tools, and non-public URLs. Giving it to the agent hides the
-documentation gaps the test exists to find.
+documentation gaps the test exists to find. This applies to what *you* know too, for
+example from the product's source code in this workspace.
 
 When the user offers insider knowledge, put it where only the Judge or the harness sees
 it:
@@ -40,10 +55,28 @@ it:
 
 If you are unsure, ask the user, or leave it out.
 
+## 0. Ask first
+
+Collect these answers before you write anything. Ask only about what you can't find in
+existing `lab.yaml` files (`show <dir>`).
+
+- The feature under test, and what the user wants to learn (`purpose`, below).
+- Where tests live: an existing campaign directory, or a new one. Non-public values
+  (account IDs, role ARNs, non-public stages) go in a `lab.yaml` outside any public
+  repository.
+- Local run or the deployed platform (`cloud run`). For local runs: the AWS profile for
+  the **dedicated test account** (`run.target_profile`), the profile and region for
+  Amazon Bedrock, and the model ID. For cloud runs: the platform profile and region.
+- The limits: minutes and USD per run, and how many runs (`repeat`).
+- Insider knowledge the Judge should have (rubric, references), and preconditions to
+  build with fixtures.
+
+Never invent account IDs, role ARNs, profiles, or model IDs. Leave placeholders and ask.
+
 ## 1. Collect the public guide
 
-- Ask which feature is under test and find the **public** documentation pages a customer
-  would read: getting started, the feature page, troubleshooting.
+- Find the **public** documentation pages a customer would read: getting started, the
+  feature page, troubleshooting.
 - List them under `guide` (type `url`). Add their hosts to `allowed_domains`, plus
   `console.aws.amazon.com` and `signin.aws.amazon.com` if the customer would use the
   console.
@@ -51,19 +84,17 @@ If you are unsure, ask the user, or leave it out.
 
 ## 2. Write the settings and a charter
 
-Ask the user how they organize tests. One directory per test works, and so do shared
-settings in a parent directory with one subdirectory per test.
+One directory per test works, and so do shared settings in a parent directory with one
+subdirectory per test (as in `references/example/`).
 
 ```bash
 customer-agent-lab new <dir> --shared        # settings shared by the tests below <dir>
 customer-agent-lab new <dir>/<test-name>     # a test; only the charter if parents give the rest
-customer-agent-lab validate <dir>
+customer-agent-lab validate <dir>            # --json for one result per directory
 ```
 
 - Shared settings: `product`, guide, region, `account_role_arn` (a customer-equivalent role in a **dedicated
-  test account**), budget, tags, and model IDs. Leave account IDs and role ARNs for the
-  user to fill in. Do not invent them. Non-public values belong in a `lab.yaml` outside
-  any public repository, for example in the user's campaign directory above the tests.
+  test account**), budget, tags, model IDs, and `run:` / `cloud:` CLI defaults.
 - Charter: an exploratory instruction, **not a script**.
   - `persona`: who the customer is and what they already know.
   - `goal`: an outcome in the customer's terms.
@@ -82,35 +113,103 @@ customer-agent-lab validate <dir>
   leave it to the agent.
 - Run `validate` until it passes.
 
+Then review what the Customer Agent will see, together with the user:
+
+```bash
+customer-agent-lab show <test-dir> --as customer-agent
+```
+
+It prints the agent's system prompt (charter, working method, fixture descriptions, rules),
+the guide sources, the allowed domains, and the workspace files. Material for the Judge
+only is listed as hidden. Look for insider knowledge, and fix the files if you find any.
+
 ## 3. Run
 
-Confirm with the user before every run. A run creates real resources and costs money.
+A run creates real resources in the test account and costs money: model usage, plus what
+the agent creates. Before every run, tell the user what it will do and get a yes.
 
-- Locally, with the user's test-account profile and a Bedrock model:
+### Locally
 
-  ```bash
-  customer-agent-lab run <test-dir> --target-profile <test-account-profile> \
-    --platform-profile <bedrock-profile> --bedrock-region <region> --model <model-id>
-  ```
+```bash
+customer-agent-lab run <test-dir> --check          # target identity and plan; runs nothing
+```
 
-  The same values can be defaults in `lab.yaml` (`run: {target_profile: ...}`).
+`--check` prints the target account and identity, the models, the region, `repeat`, the
+limits per run, the longest possible total time, the fixtures, the faults, and the
+`require_approval` actions. Show the user the account ID and the plan, and ask:
 
-  The CLI asks the user to confirm the target account. Do not pass `--yes` for the user.
-- On the deployed platform: `customer-agent-lab cloud run <test-dir> --model <model-id>`.
-  Follow it with `customer-agent-lab cloud tail <run_id>`. Fetch partial evidence with
-  `cloud fetch <run_id>`.
+- Is this account a dedicated test account? Never decide this yourself.
+- Are the time and cost acceptable?
+- For each `require_approval` action, approve it in advance or deny it?
+
+Then start the run with the account ID the user confirmed:
+
+```bash
+customer-agent-lab run <test-dir> --confirm-account <account-id> --json
+customer-agent-lab run <test-dir> --confirm-account <account-id> \
+  --approve "<the user's own words>" --json      # only if the user approved in advance
+```
+
+- Never pass `--yes`, and never write an `--approve` statement for the user. Without
+  `--approve`, approval requests are denied, because your shell has no terminal.
+- A run takes up to the plan's total minutes. Start it as a background command, and
+  check its output now and then. Do not wait in the foreground.
+- Profiles, region, and model come from `run:` in `lab.yaml`, or from `--target-profile`,
+  `--platform-profile`, `--bedrock-region`, and `--model`.
+- `--json` prints one summary per run on stdout: outcome, judged goal, findings by
+  severity, cleanup, and the path to `report.md`. `customer-agent-lab runs --json` lists
+  all local runs.
+
+### On the deployed platform
+
+```bash
+customer-agent-lab cloud run <test-dir> --check    # platform account and plan; runs nothing
+customer-agent-lab cloud run <test-dir> --detach --json   # starts it and prints the run id
+customer-agent-lab cloud status <run_id> --json     # running, failed, ran, judged; cleaned up?
+customer-agent-lab cloud tail <run_id> --once       # the journal so far
+customer-agent-lab cloud finish <run_id> --json     # wait, judge, download, clean up
+```
+
+- Prefer `--detach`. Without it, `cloud run` waits in your shell, and if the shell ends,
+  judging and cleanup don't happen. `cloud finish` completes the run at any time, and you
+  can repeat it. If `cloud status` shows `next`, run that command.
+- Approvals: `--approve "<statement>"`, given by the user, as for local runs.
+- `cloud fetch <run_id>` downloads partial evidence while a run is in progress.
 - On a schedule: `customer-agent-lab cloud schedule create <test-dir> --expression
   'cron(0 3 * * ? *)'` (at most 4 runs a day, ends after 30 days by default). Creating a
   schedule starts recurring cost: confirm the expression and duration with the user first.
   `cloud schedule show <name>` lists recent runs.
-- High-impact actions listed in `require_approval` need the user's decision: in the
-  terminal locally, or `--approve "<statement>"` for cloud runs. Ask the user. Never
-  approve on their behalf.
+
+### Other commands
+
+- `customer-agent-lab fixtures <test-dir>` creates only a test's fixtures, for example
+  to look at a precondition by hand. It prints a run id. Remove them with
+  `cleanup <test-dir> --run-id <id>`. Confirm with the user first, because they are real
+  resources.
+- `customer-agent-lab cleanup <test-dir> --run-id <id>` (local) or `cloud cleanup
+  <run_id>` runs the Janitor for one run. `--sweep` (local) or `cloud sweep` removes
+  tagged leftovers past their TTL. Run `--dry-run` first, and show the user the list.
+
+### When something fails
+
+| Symptom | Likely cause and fix |
+|---|---|
+| `could not check the target identity`, `ExpiredToken`, `AccessDenied` on `AssumeRole` | The user's credentials: ask them to refresh the profile, or check `account_role_arn` and the role's trust policy. |
+| `model IDs ... are placeholders` | Set `model` in `lab.yaml`, or pass `--model`. Ask the user for the ID. |
+| `AccessDeniedException` from Bedrock, or the model is not found | The platform profile has no access to that model in that region. Ask the user. |
+| `no guide pages could be loaded`, or the agent can't open a page | A wrong URL, or a host missing from `allowed_domains`. |
+| `approval ... denied` in the journal | No `--approve`, and no terminal. Expected unless the user approved in advance. |
+| `platform stack ... not found` | `cloud --profile`, `--region`, or `--stack` does not match the deployed platform. |
+| The run ends early with `budget_exhausted` | The limits are too low for the goal: raise `budget` or narrow the charter. |
+
+Report errors to the user with their full text. Don't retry runs on your own: each run
+costs money.
 
 ## 4. Read the report and decide what is next
 
 `runs/<run_id>/report.md` has a summary, run conditions, findings by severity, finding
 details, an exploration log, and an appendix with the evidence and the cleanup result.
+`report.json` has the same content as data.
 
 - Summarize for the user: whether the goal was achieved, the critical and high findings,
   and the documentation gaps.

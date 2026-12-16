@@ -210,12 +210,14 @@ def test_cloud_run_uploads_inputs_before_starting(tmp_path, monkeypatch):
         raise client.CloudError("stop here")
 
     monkeypatch.setattr(client, "_invoke", fake_invoke)
-    session = SimpleNamespace(client=lambda name: SimpleNamespace())
+    s3 = SimpleNamespace(put_object=lambda **kw: calls.append(("put", kw["Key"])))
+    session = SimpleNamespace(client=lambda name: s3)
     platform = client.Platform("bucket", "arn:c", "arn:j")
     with pytest.raises(client.CloudError, match="stop here"):
         client.cloud_run(session, platform, bundle, None, 10, tmp_path, log=lambda m: None)
     assert calls[0] == ("upload", bundle, f"runs/{RUN_ID}/inputs")
-    assert calls[1] == ("invoke", {"run_id": RUN_ID})
+    assert calls[1] == ("put", f"runs/{RUN_ID}/client.json")  # for `cloud finish` (ADR 0018)
+    assert calls[2] == ("invoke", {"run_id": RUN_ID})
 
 
 def test_prompt_includes_naming_prefix():

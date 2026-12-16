@@ -128,7 +128,7 @@ test-account-deploy: ## Deploy infra/test_account into TEST_PROFILE's account (T
 			$(if $(DEPLOYMENT),NamePrefix=customer-agent-lab-$(DEPLOYMENT)) $(TEST_STACK_ARGS))
 
 runs: ## List local runs with their outcome
-	@$(UV) run python scripts/list_runs.py runs
+	@$(UV) run customer-agent-lab runs
 
 clean: ## Remove caches and build artifacts
 	rm -rf .pytest_cache .ruff_cache dist build

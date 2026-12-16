@@ -7,8 +7,34 @@ record *why* things work this way. The schema [`schemas/lab.schema.json`](../sch
 describes every field. With the `# yaml-language-server: $schema=...` line at the top of a file, editors
 show those descriptions as you type.
 
-Working with a coding agent? `customer-agent-lab skill --install .claude/skills` installs a
-skill that follows this guide.
+## Working with a coding agent
+
+Most test authors don't write these files by hand. They ask the coding agent on their
+machine to do it ([ADR 0018](decisions/0018-coding-agents-drive-the-cli.md)):
+
+```bash
+customer-agent-lab skill --install .claude/skills   # Claude Code; `skill` prints it for others
+```
+
+Then ask, for example, "Write a customer-agent-lab test for <feature>, using its public
+getting-started guide, and run it locally." The skill has the agent ask you for what only
+you can give, such as the test-account profile, the model, and the limits. It keeps
+insider knowledge away from the Customer Agent. It ships with this guide and an example
+campaign as references, at the version of the installed CLI.
+
+The agent works without a terminal, so the CLI asks for your decisions as options:
+
+- `run <test> --check` prints the target account and the plan (models, limits, longest
+  total time, approvals) without running anything. After you confirm the account, the
+  agent runs `run <test> --confirm-account <account-id>`. `--yes` is for people.
+- `--approve "<statement>"` approves the charter's `require_approval` actions in advance,
+  in your words. Without it, approval requests are denied when there is no terminal.
+- `cloud run --detach` starts a cloud run and returns. `cloud status` and `cloud finish`
+  pick it up later, so judging and cleanup do not depend on the agent's session.
+- `--json` on `validate`, `show`, `run`, `cloud run`, `cloud status`, `cloud finish`, and
+  `runs` gives results as data.
+- `skill --check .claude/skills` and `validate` warn when the installed skill is older
+  than the CLI. Update it with `skill --install .claude/skills --force`.
 
 ## How a run works
 
@@ -393,6 +419,11 @@ have hides exactly the documentation gaps the agent exists to find.
 | Fixture descriptions and outputs | |
 | Names of faults it may trigger (`agent_can_trigger`) | Fault scripts, descriptions, and results |
 
+To see exactly what the Customer Agent will get, run
+`customer-agent-lab show <test> --as customer-agent`. It prints the agent's system prompt,
+built by the same code as a run, plus the guide sources, the allowed domains, and the
+workspace files, and it lists what stays hidden. Review it before the first run.
+
 What goes where is decided by the key, not the folder. A file named by `rubric`,
 `references`, or a fault `script` may not also be given to the agent (as a guide file, the
 working method, or inside the workspace); `validate` and `run` reject that.
@@ -431,6 +462,8 @@ Notes:
   as limits of this run, not as product bugs.
 - A single run gives at most `medium` confidence. Re-run (`repeat`, `--repeat`) to see
   whether a finding recurs.
+- `customer-agent-lab runs` lists local runs with their outcome, findings by severity,
+  and cleanup result (`--json` for data).
 - `customer-agent-lab judge runs/<run_id>` re-judges a run with the inputs it ran with.
   To try a changed rubric, edit `runs/<run_id>/inputs/rubric.md` there, or run again.
   `report` re-renders `report.md` without a model.
@@ -464,7 +497,13 @@ customer-agent-lab aggregate runs/<new_1> runs/<new_2> --baseline <earlier>/aggr
 ## Following a cloud run
 
 `cloud run <test_dir>` uploads the run's inputs (the merged settings and the files they
-name) and prints the run id. `customer-agent-lab cloud tail <run_id>` follows the
+name) and prints the run id. It then waits for the run, judges it, downloads it, and cleans
+up. With `--detach`, it returns right after the start. `cloud status <run_id>` then shows
+where the run is: `running`, `failed`, `ran`, `judge_failed`, or `judged`, and whether it
+has been cleaned up. `cloud finish <run_id>` does the rest: it waits, judges unless a
+report exists, downloads, and runs the Janitor. You can repeat it, for example after an
+interrupted `cloud run`. `cloud run --check` prints the platform account and the run plan
+without starting anything. `customer-agent-lab cloud tail <run_id>` follows the
 journal while the run is in progress and prints the S3 path of each new screenshot.
 Evidence files reach S3 within about a minute of capture. `cloud fetch <run_id>` downloads
 the run: when it has finished, everything; while it is in progress, what has been uploaded

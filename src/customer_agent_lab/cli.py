@@ -12,18 +12,18 @@ from typing import Any
 from customer_agent_lab import config
 
 
-def _validate(roots: list[Path]) -> list[str]:
+def _validate(roots: list[Path], quiet: bool = False) -> list[dict[str, Any]]:
     """Check every lab.yaml under the given directories, and fully check each directory
-    whose merged settings make a complete test. Returns error messages."""
+    whose merged settings make a complete test. Returns one result per directory."""
     import tempfile
 
     from customer_agent_lab import lab
 
-    problems: list[str] = []
+    results: list[dict[str, Any]] = []
     for root in roots:
         dirs = lab.find_dirs(root)
         if not dirs:
-            problems.append(f"{root}: not a directory")
+            results.append({"dir": str(root), "ok": False, "error": f"{root}: not a directory"})
             continue
         for d in dirs:
             try:
@@ -35,15 +35,20 @@ def _validate(roots: list[Path]) -> list[str]:
                         bundle = Path(tmp) / "inputs"
                         lab.bundle(found, bundle)
                         lab.check_bundle(bundle, lab.read_bundle(bundle))
-                    print(f"ok      {d} (test {found.name})")
+                    results.append({"dir": str(d), "ok": True, "kind": "test", "name": found.name})
+                    if not quiet:
+                        print(f"ok      {d} (test {found.name})")
                 elif (d / lab.FILE_NAME).is_file():
-                    print(f"ok      {d / lab.FILE_NAME} (shared settings)")
+                    results.append({"dir": str(d), "ok": True, "kind": "shared"})
+                    if not quiet:
+                        print(f"ok      {d / lab.FILE_NAME} (shared settings)")
                 else:
                     raise lab.LabError(f"not a test; missing: {found.missing()}")
             except (OSError, config.ValidationError, ValueError) as e:
-                problems.append(str(e) if isinstance(e, config.ValidationError) else f"{d}: {e}")
+                msg = str(e) if isinstance(e, config.ValidationError) else f"{d}: {e}"
+                results.append({"dir": str(d), "ok": False, "error": msg})
                 print(f"FAILED  {d}", file=sys.stderr)
-    return problems
+    return results
 
 
 # CLI defaults from lab.yaml (ADR 0013): (section, key) per option attribute.
@@ -108,7 +113,7 @@ def _target_settings(directory: Path) -> dict:
     return settings
 
 
-def _confirm_target(assume_yes: bool):
+def _confirm_target(assume_yes: bool, account: str | None = None):
     def confirm(identity) -> bool:
         print(
             f"Target account: {identity.account}\nIdentity:       {identity.arn}\n"
@@ -116,10 +121,23 @@ def _confirm_target(assume_yes: bool):
             "This must be a dedicated test account.",
             file=sys.stderr,
         )
+        if account is not None:  # ADR 0018: the user confirmed this account by its ID
+            if account.strip() == identity.account:
+                return True
+            print(
+                f"Refusing to run: the target is account {identity.account}, "
+                f"not {account} (--confirm-account).",
+                file=sys.stderr,
+            )
+            return False
         if assume_yes:
             return True
         if not sys.stdin.isatty():
-            print("Refusing to run without --yes when stdin is not a terminal.", file=sys.stderr)
+            print(
+                "Refusing to run without a terminal. Check the target with --check, then "
+                "pass --confirm-account <account-id> once the user has confirmed it.",
+                file=sys.stderr,
+            )
             return False
         return input("Continue? [y/N] ").strip().lower() in ("y", "yes")
 
@@ -137,22 +155,32 @@ def test_account_template() -> Path:
 
 
 def _skill(args: argparse.Namespace) -> int:
-    from importlib import resources
+    from customer_agent_lab import skill
 
-    text = (
-        resources.files("customer_agent_lab") / "skills" / "customer-agent-lab" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    if args.install is None:
-        print(text, end="")
-        return 0
-    target = args.install / "customer-agent-lab" / "SKILL.md"
-    if target.exists() and not args.force:
-        print(f"error: {target} exists (use --force to overwrite)", file=sys.stderr)
+    try:
+        if args.check is not None:
+            problem = skill.check(args.check)
+            print(problem or f"up to date: {args.check / skill.NAME} ({skill.fingerprint()})")
+            return 1 if problem else 0
+        if args.install is None:
+            print(skill.text() + skill.reference_listing(), end="")
+            return 0
+        target = skill.install(args.install, force=args.force)
+    except skill.SkillError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 1
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
-    print(f"installed {target}")
+    print(f"installed {target} (SKILL.md, references/, {skill.VERSION_FILE})")
     return 0
+
+
+def _warn_stale_skills() -> None:
+    from customer_agent_lab import skill
+
+    try:
+        for problem in skill.stale_copies():
+            print(f"warning: {problem}", file=sys.stderr)
+    except (skill.SkillError, OSError):
+        pass  # a warning only
 
 
 def _new(args: argparse.Namespace) -> int:
@@ -200,10 +228,43 @@ def _show(args: argparse.Namespace) -> int:
     from customer_agent_lab import lab
 
     try:
-        print(lab.show(lab.load(args.dir)), end="")
-    except (config.ValidationError, ValueError) as e:
+        if args.as_ == "customer-agent":
+            from customer_agent_lab import preview
+
+            view = preview.customer_view(args.dir)
+            print(json.dumps(view, indent=2) if args.json else preview.render(view), end="")
+            return 0
+        found = lab.load(args.dir)
+        if args.json:
+            info = {
+                "dir": str(found.dir),
+                "files": [str(f) for f in found.files],
+                "complete": found.is_test,
+                "name": found.name if found.is_test else None,
+                "missing": found.missing(),
+                "settings": found.settings,
+                "origins": {k: [str(f) for f in v] for k, v in found.origins.items()},
+            }
+            print(json.dumps(info, indent=2, default=str))
+        else:
+            print(lab.show(found), end="")
+    except (config.ValidationError, ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _runs(args: argparse.Namespace) -> int:
+    from customer_agent_lab import runlist
+
+    runs = runlist.list_runs(args.runs_dir)
+    if args.json:
+        print(json.dumps(runs, indent=2))
+    elif not runs:
+        print(f"no runs in {args.runs_dir}")
+    else:
+        for r in runs:
+            print(runlist.line(r))
     return 0
 
 
@@ -214,13 +275,108 @@ def _print_merged(test_dir: Path) -> None:
         print(f"settings: {f}", file=sys.stderr)
 
 
+def _plan(product: dict[str, Any], charter: dict[str, Any], bundle: Path, args) -> dict:
+    """What a run will do and what it may cost, for the user to confirm (ADR 0018)."""
+    from customer_agent_lab import fixtures
+    from customer_agent_lab.runner import resolve_models
+
+    budget = product["budget"]
+    repeat = getattr(args, "repeat", None) or charter.get("repeat", 1)
+    setup = fixtures.setup_minutes(product, charter, bundle)
+    return {
+        "test": charter["id"],
+        "purpose": charter.get("purpose"),
+        "region": product["target"]["regions"][0],
+        "models": resolve_models(product, args.model),
+        "repeat": repeat,
+        "per_run": {
+            "max_minutes": budget["max_minutes_per_run"],
+            "max_usd_for_resources": budget["max_usd_per_run"],
+            "fixture_setup_minutes_at_most": setup,
+        },
+        "at_most_minutes_total": repeat * (budget["max_minutes_per_run"] + setup),
+        "fixtures": charter.get("fixtures", []),
+        "faults": [f["name"] for f in charter.get("faults", [])],
+        "require_approval": (charter.get("constraints") or {}).get("require_approval", []),
+        "note": "max_usd is the agent's instruction, not enforced; model usage is extra",
+    }
+
+
+def _run_check(args: argparse.Namespace) -> int:
+    """Print the target identity and the run plan without running (ADR 0018)."""
+    from customer_agent_lab.runner import (
+        RunError,
+        apply_target,
+        local_customer,
+        prepare,
+        target_role_arn,
+    )
+
+    try:
+        prepared = prepare(args.test_dir)
+    except (RunError, config.ValidationError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    try:
+        product, charter = prepared.product, prepared.charter
+        try:
+            plan = _plan(product, charter, prepared.bundle_dir, args)
+            role_arn = target_role_arn(product)
+        except (RunError, ValueError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        region = product["target"]["regions"][0]
+        try:
+            customer = apply_target(
+                local_customer(args.target_profile, role_arn, region),
+                product,
+                prepared.bundle_dir,
+            )
+            assert customer.session is not None
+            ident = customer.session().client("sts").get_caller_identity()
+        except Exception as e:  # credentials, role assumption, STS
+            print(f"error: could not check the target identity: {e}", file=sys.stderr)
+            return 1
+    finally:
+        prepared.close()
+    info = {"target": {"account": ident["Account"], "arn": ident["Arn"]}, "plan": plan}
+    if args.json:
+        print(json.dumps(info, indent=2))
+    else:
+        import yaml
+
+        print(yaml.safe_dump(info, sort_keys=False, allow_unicode=True), end="")
+        print(
+            f"\nTo run: confirm with the user that {ident['Account']} is a dedicated test "
+            f"account, then add --confirm-account {ident['Account']}."
+        )
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     from customer_agent_lab.runner import RunError, RunOptions, run_test
-    from customer_agent_lab.tools.journal import ConsoleApproval, DenyAll
+    from customer_agent_lab.tools.journal import ConsoleApproval, DenyAll, StandingApproval
 
     if not args.target_profile:
         print("error: give --target-profile, or run.target_profile in lab.yaml", file=sys.stderr)
         return 1
+    if args.check:
+        return _run_check(args)
+    if args.approve is not None and not args.approve.strip():
+        print("error: --approve needs a statement", file=sys.stderr)
+        return 1
+    if args.no_approvals:
+        approvals: Any = DenyAll()
+    elif args.approve:
+        approvals = StandingApproval(args.approve)
+    else:
+        approvals = ConsoleApproval()
+        if not sys.stdin.isatty():
+            print(
+                "note: no terminal, so approval requests will be denied "
+                '(give approvals in advance with --approve "<statement>")',
+                file=sys.stderr,
+            )
     opts = RunOptions(
         test_dir=args.test_dir,
         runs_root=args.runs_dir,
@@ -232,8 +388,8 @@ def _run(args: argparse.Namespace) -> int:
         max_turns=args.max_turns,
         headless=not args.headed,
         record_video=args.record_video,
-        approvals=DenyAll() if args.no_approvals else ConsoleApproval(),
-        confirm_target=_confirm_target(args.yes),
+        approvals=approvals,
+        confirm_target=_confirm_target(args.yes, args.confirm_account),
         judge=not args.no_judge,
         on_judge_error=lambda d, e: print(f"judge failed for {d}: {e}", file=sys.stderr),
         console_signin=not args.no_console,
@@ -241,10 +397,21 @@ def _run(args: argparse.Namespace) -> int:
     )
     try:
         _print_merged(args.test_dir)
-        run_dirs = run_test(opts)
+        if args.json:  # keep stdout for the JSON result; the agent's stream goes to stderr
+            import contextlib
+
+            with contextlib.redirect_stdout(sys.stderr):
+                run_dirs = run_test(opts)
+        else:
+            run_dirs = run_test(opts)
     except (RunError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    if args.json:
+        from customer_agent_lab import runlist
+
+        print(json.dumps([runlist.summarize(d) for d in run_dirs], indent=2))
+        return 0
     for d in run_dirs:
         print(f"\nrun complete: {d}/manifest.json")
         if (d / "report.md").exists():
@@ -457,25 +624,60 @@ def _cloud(args: argparse.Namespace) -> int:
                     + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
                     + 15
                 )
-                run_dir = client.cloud_run(
+                if args.check:
+                    ident = session.client("sts").get_caller_identity()
+                    info = {
+                        "platform": {"account": ident["Account"], "stack": args.stack},
+                        "plan": _plan(product, charter, prepared.bundle_dir, args),
+                        "timeout_minutes": timeout,
+                    }
+                    print(json.dumps(info, indent=2))
+                    return 0
+                log = lambda m: print(m, file=sys.stderr)  # noqa: E731
+                run_id = client.start_run(
                     session,
                     platform,
                     prepared.bundle_dir,
                     args.model,
                     timeout,
-                    args.runs_dir,
                     judge=not args.no_judge,
-                    log=lambda m: print(m, file=sys.stderr),
                     cleanup=not args.no_cleanup,
                     janitor_target=client.janitor_target(product),
                     mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
                     approval=args.approve,
+                    log=log,
                 )
             finally:
                 prepared.close()
-            print(f"run downloaded: {run_dir}")
-            if (run_dir / "report.md").exists():
-                print(f"report:         {run_dir}/report.md")
+            if args.detach:
+                if args.json:
+                    print(json.dumps({"run_id": run_id, "state": "running"}))
+                else:
+                    print(f"run id: {run_id}")
+                    print(f"follow: customer-agent-lab cloud status {run_id}")
+                    print(f"finish: customer-agent-lab cloud finish {run_id}")
+                return 0
+            run_dir = client.finish_run(session, platform, run_id, args.runs_dir, log=log)
+            _print_cloud_result(run_dir, args.json)
+        elif args.cloud_command == "finish":
+            run_dir = client.finish_run(
+                session,
+                platform,
+                args.run_id,
+                args.runs_dir,
+                log=lambda m: print(m, file=sys.stderr),
+                timeout_minutes=args.timeout_minutes,
+                judge=False if args.no_judge else None,
+                cleanup=False if args.no_cleanup else None,
+            )
+            _print_cloud_result(run_dir, args.json)
+        elif args.cloud_command == "status":
+            info = client.run_status(session, platform, args.run_id, args.runs_dir)
+            if args.json:
+                print(json.dumps(info, indent=2))
+            else:
+                for key, value in info.items():
+                    print(f"{key + ':':<12} {value}")
         elif args.cloud_command in ("cleanup", "sweep"):
             event: dict = {"dry_run": args.dry_run}
             if args.lab_dir:
@@ -506,6 +708,17 @@ def _cloud(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def _print_cloud_result(run_dir: Path, as_json: bool) -> None:
+    if as_json:
+        from customer_agent_lab import runlist
+
+        print(json.dumps(runlist.summarize(run_dir), indent=2))
+        return
+    print(f"run downloaded: {run_dir}")
+    if (run_dir / "report.md").exists():
+        print(f"report:         {run_dir}/report.md")
 
 
 def _cloud_schedule(args: argparse.Namespace, session: Any, platform: Any) -> None:
@@ -571,11 +784,22 @@ def main(argv: list[str] | None = None) -> int:
         "validate", help="check lab.yaml files and every complete test under the directories"
     )
     p_validate.add_argument("dirs", nargs="+", type=Path)
+    p_validate.add_argument("--json", action="store_true", help="print the results as JSON")
 
     p_show = sub.add_parser(
         "show", help="print the merged settings for a directory and where each key came from"
     )
     p_show.add_argument("dir", type=Path)
+    p_show.add_argument(
+        "--as",
+        dest="as_",
+        choices=["customer-agent"],
+        help="only what the Customer Agent will see (review it for insider knowledge)",
+    )
+    p_show.add_argument("--json", action="store_true", help="print as JSON")
+    p_runs = sub.add_parser("runs", help="list local runs with their outcome and findings")
+    p_runs.add_argument("--runs-dir", type=Path, help="default: runs_dir in lab.yaml, else ./runs")
+    p_runs.add_argument("--json", action="store_true", help="print as JSON")
 
     p_run = sub.add_parser("run", help="run a test locally and collect evidence")
     p_run.add_argument(
@@ -599,6 +823,25 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--record-video", action="store_true", help="record browser video")
     p_run.add_argument("--no-approvals", action="store_true", help="deny all approval requests")
     p_run.add_argument("--yes", action="store_true", help="skip the target-account confirmation")
+    p_run.add_argument(
+        "--check",
+        action="store_true",
+        help="print the target identity and the run plan, and exit without running",
+    )
+    p_run.add_argument(
+        "--confirm-account",
+        metavar="ACCOUNT_ID",
+        help="run only if the target identity is in this account (no terminal needed)",
+    )
+    p_run.add_argument(
+        "--approve",
+        metavar="STATEMENT",
+        help="approve the charter's require_approval actions in advance; every request is "
+        "approved and recorded with this statement",
+    )
+    p_run.add_argument(
+        "--json", action="store_true", help="print the result as JSON (progress on stderr)"
+    )
     p_run.add_argument("--no-judge", action="store_true", help="collect evidence only")
     p_run.add_argument("--no-console", action="store_true", help="no console sign-in tool")
     p_run.add_argument("--no-cleanup", action="store_true", help="skip the Janitor after runs")
@@ -659,6 +902,24 @@ def main(argv: list[str] | None = None) -> int:
         help="approve the charter's require_approval actions in advance (cloud runs have no "
         "terminal); every request is approved and recorded with this statement",
     )
+    p_crun.add_argument(
+        "--detach", action="store_true", help="start the run and exit (then: status, finish)"
+    )
+    p_crun.add_argument(
+        "--check", action="store_true", help="print the platform account and the plan; no run"
+    )
+    p_crun.add_argument("--json", action="store_true", help="print the result as JSON")
+    p_cstatus = cloud_sub.add_parser("status", help="where a cloud run is (from S3)")
+    p_cstatus.add_argument("run_id")
+    p_cstatus.add_argument("--json", action="store_true")
+    p_cfinish = cloud_sub.add_parser(
+        "finish", help="wait for a started run, judge, download, and clean up (repeatable)"
+    )
+    p_cfinish.add_argument("run_id")
+    p_cfinish.add_argument("--timeout-minutes", type=int, help="default: the run's own timeout")
+    p_cfinish.add_argument("--no-judge", action="store_true")
+    p_cfinish.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
+    p_cfinish.add_argument("--json", action="store_true")
     p_cclean = cloud_sub.add_parser("cleanup", help="invoke the Janitor for one run")
     p_cclean.add_argument("run_id")
     p_sweep = cloud_sub.add_parser("sweep", help="invoke the Janitor's TTL sweep")
@@ -737,6 +998,12 @@ def main(argv: list[str] | None = None) -> int:
         help="copy it to SKILLS_DIR/customer-agent-lab/SKILL.md (e.g. .claude/skills)",
     )
     p_skill.add_argument("--force", action="store_true", help="overwrite an existing copy")
+    p_skill.add_argument(
+        "--check",
+        metavar="SKILLS_DIR",
+        type=Path,
+        help="exit 1 if the copy in SKILLS_DIR differs from this CLI's skill",
+    )
     sub.add_parser(
         "install-browser",
         help="install the Chromium build Playwright needs for local runs (once per machine)",
@@ -744,7 +1011,7 @@ def main(argv: list[str] | None = None) -> int:
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     args = parser.parse_args(argv)
-    if args.command in ("run", "fixtures", "cleanup", "judge", "aggregate", "cloud"):
+    if args.command in ("run", "fixtures", "cleanup", "judge", "aggregate", "cloud", "runs"):
         try:
             _apply_defaults(args)
         except (config.ValidationError, ValueError) as e:
@@ -752,10 +1019,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if args.command == "validate":
-        problems = _validate(args.dirs)
-        for msg in problems:
-            print(msg, file=sys.stderr)
+        results = _validate(args.dirs, quiet=args.json)
+        problems = [r["error"] for r in results if not r["ok"]]
+        if args.json:
+            print(json.dumps(results, indent=2))
+        else:
+            for msg in problems:
+                print(msg, file=sys.stderr)
+        _warn_stale_skills()
         return 1 if problems else 0
+    if args.command == "runs":
+        return _runs(args)
     if args.command == "run":
         return _run(args)
     if args.command == "judge":
