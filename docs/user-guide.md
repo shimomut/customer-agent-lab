@@ -371,6 +371,28 @@ Notes:
 - Review evidence before sharing it. Account IDs are masked by default and credentials
   always are, but screenshots can still show names you consider private.
 
+## Aggregating repeated runs
+
+One run gives at most `medium` confidence. Run a test several times (`--repeat N`, or a
+schedule), then group the findings by problem
+([ADR 0015](decisions/0015-aggregate-runs.md)):
+
+```bash
+customer-agent-lab aggregate runs/<run_id_1> runs/<run_id_2> runs/<run_id_3>
+customer-agent-lab aggregate runs/<new_1> runs/<new_2> --baseline <earlier>/aggregate.json
+```
+
+- A model (default: the runs' Judge model, `--model` to change it) groups findings that
+  describe the same problem. It sees only the findings in `report.json`. `--no-model`
+  groups by exact category and title instead.
+- Each problem shows the runs it appeared in (`2/3`) and its highest severity. A problem
+  found in 2 or more runs gets `high` confidence.
+- With `--baseline`, each problem is `new` or `still_open`, and earlier problems that did
+  not show up are listed as *not seen*. Not seeing a problem is not proof it is fixed.
+- Output: `aggregate.json` and `aggregate.md` in `runs/aggregates/<test>-<time>/` (or
+  `--out`). All runs must be judged runs of the same test. Fetch cloud runs first
+  (`cloud fetch`).
+
 ## Following a cloud run
 
 `cloud run <test_dir>` uploads the run's inputs (the merged settings and the files they

@@ -114,7 +114,11 @@ details, an exploration log, and an appendix with the evidence and the cleanup r
 - `agent-failure` findings are limits of the run, not product bugs. If they dominate,
   improve the charter or the working method, not the product verdict.
 - A single run gives at most medium confidence. Suggest a re-run (`--repeat N`) when a
-  finding needs confirmation, or after the user changes the charter.
+  finding needs confirmation, or after the user changes the charter. Then
+  `customer-agent-lab aggregate runs/<id> runs/<id> ...` groups the findings: problems
+  seen in 2 or more runs get high confidence. `--baseline <aggregate.json>` marks them
+  new or still open against an earlier set. Problems that were not seen are not proof
+  of a fix.
 - Re-judge a run with `customer-agent-lab judge runs/<run_id>`. It uses the inputs the run
   recorded in `runs/<run_id>/inputs/`.
 - Check the *Cleanup* section. Leftovers need the user to check the test account.

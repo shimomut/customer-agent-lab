@@ -54,6 +54,7 @@ uv run customer-agent-lab new <dir> [--shared]   # scaffold a commented lab.yaml
 uv run customer-agent-lab show <dir>             # merged settings and where each came from
 uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
+uv run customer-agent-lab aggregate runs/<id>... # group findings of repeated runs (ADR 0015)
 uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)
 make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
 make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-run --product <dir>")

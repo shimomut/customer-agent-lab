@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/customer-agent-lab/schemas/aggregate.schema.json",
+  "title": "Aggregate of repeated runs",
+  "description": "Findings of several judged runs of one test, grouped by problem, with recurrence counts and an optional diff against an earlier aggregate (ADR 0015).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["test", "aggregated_at", "grouping", "runs", "groups"],
+  "properties": {
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "product"],
+      "properties": {
+        "name": { "type": "string" },
+        "product": { "type": "string" }
+      }
+    },
+    "aggregated_at": { "type": "string" },
+    "grouping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method"],
+      "description": "How findings were grouped: by a model (which one) or by exact category and title.",
+      "properties": {
+        "method": { "enum": ["model", "title"] },
+        "model": { "type": "string" }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregated_at", "runs"],
+      "description": "The earlier aggregate this one is compared with.",
+      "properties": {
+        "aggregated_at": { "type": "string" },
+        "runs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "goal_achieved", "findings"],
+        "properties": {
+          "run_id": { "type": "string" },
+          "started_at": { "type": "string" },
+          "settings_sha256": { "type": "string", "description": "sha256 of the run's merged settings (manifest test.sha256)." },
+          "outcome": { "type": "string" },
+          "goal_achieved": { "type": "string" },
+          "findings": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "category", "severity", "confidence", "runs", "findings"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^G-\\d{3,}$" },
+          "title": { "type": "string" },
+          "category": { "enum": ["bug", "documentation", "ux", "security", "cost", "agent-failure"] },
+          "severity": { "enum": ["critical", "high", "medium", "low", "info"], "description": "The highest severity among the group's findings." },
+          "confidence": { "enum": ["high", "medium", "low"], "description": "high when the group appears in 2 or more runs (ADR 0003); otherwise the best of its findings, at most medium." },
+          "runs": { "type": "array", "items": { "type": "string" }, "description": "Runs the problem appeared in." },
+          "findings": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["run_id", "id"],
+              "properties": {
+                "run_id": { "type": "string" },
+                "id": { "type": "string" }
+              }
+            }
+          },
+          "status": { "enum": ["new", "still_open"], "description": "Against the baseline, when one is given." },
+          "baseline_group": { "type": "string", "description": "The matching group in the baseline." }
+        }
+      }
+    },
+    "not_seen": {
+      "type": "array",
+      "description": "Baseline groups that no finding in these runs matches. Not proof that the problem is fixed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "category": { "type": "string" },
+          "severity": { "type": "string" }
+        }
+      }
+    }
+  }
+}
