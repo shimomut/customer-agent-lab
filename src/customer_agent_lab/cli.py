@@ -263,7 +263,7 @@ def _cleanup(args: argparse.Namespace) -> int:
     from customer_agent_lab.lambdas import janitor
     from customer_agent_lab.runner import (
         RunError,
-        endpoint_overrides,
+        apply_target,
         local_customer,
         target_role_arn,
     )
@@ -280,9 +280,11 @@ def _cleanup(args: argparse.Namespace) -> int:
     region = product["target"]["regions"][0]
     dep = os.environ.get("CAL_DEPLOYMENT") or None  # same scope as that deployment's Janitor
     try:
-        customer = local_customer(
-            args.target_profile, target_role_arn(product), region
-        ).with_endpoints(endpoint_overrides(product))
+        customer = apply_target(
+            local_customer(args.target_profile, target_role_arn(product), region),
+            product,
+            Path(args.test_dir),
+        )
         session = customer.session()
         if args.sweep:
             result = janitor.run(
@@ -308,7 +310,7 @@ def _fixtures(args: argparse.Namespace) -> int:
     from customer_agent_lab.evidence import new_run_id, utcnow
     from customer_agent_lab.runner import (
         RunError,
-        endpoint_overrides,
+        apply_target,
         local_customer,
         target_role_arn,
     )
@@ -329,9 +331,11 @@ def _fixtures(args: argparse.Namespace) -> int:
     run_id = new_run_id()
     print(f"run id: {run_id} (clean up with: cleanup {args.test_dir} --run-id {run_id})")
     try:
-        customer = local_customer(
-            args.target_profile, target_role_arn(product), region
-        ).with_endpoints(endpoint_overrides(product))
+        customer = apply_target(
+            local_customer(args.target_profile, target_role_arn(product), region),
+            product,
+            Path(args.test_dir),
+        )
         env = fixtures.prepare(
             customer.session(),
             product,

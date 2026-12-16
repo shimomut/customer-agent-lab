@@ -28,7 +28,7 @@ from customer_agent_lab import config, faults, lab
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
-from customer_agent_lab.lambdas import endpoints
+from customer_agent_lab.lambdas import endpoints, service_models
 from customer_agent_lab.tools.api_exec import LocalSubprocessRunner, make_api_tool, make_file_tool
 from customer_agent_lab.tools.browser import PlaywrightBrowser, make_browser_tool
 from customer_agent_lab.tools.console import (
@@ -70,17 +70,40 @@ class Customer:
     env: Callable[[], dict[str, str]] | None = None
     session: Callable[[], boto3.Session] | None = None
     # AWS_ENDPOINT_URL_<SERVICE> for commands in the test account (#26); set by
-    # with_endpoints, also when env is None (the backend's own identity).
+    # with_target, also when env is None (the backend's own identity).
     endpoint_env: dict[str, str] = field(default_factory=dict)
+    # target.service_models on this machine (#28); commands get it as AWS_DATA_PATH.
+    models_dir: Path | None = None
 
-    def with_endpoints(self, overrides: dict[str, str]) -> Customer:
-        """This customer with ``target.endpoint_overrides`` applied to its commands and
-        boto3 clients."""
-        if not overrides:
+    def with_target(self, overrides: dict[str, str], models_dir: Path | None = None) -> Customer:
+        """This customer with ``target.endpoint_overrides`` and ``target.service_models``
+        applied to its commands and boto3 clients."""
+        if not overrides and models_dir is None:
             return self
+        if models_dir is not None:
+            service_models.check(models_dir)
         session = self.session
-        wrapped = (lambda: endpoints.wrap(session(), overrides)) if session else None
-        return Customer(self.env, wrapped, endpoints.env_vars(overrides))
+
+        def wrapped() -> Any:
+            assert session is not None
+            s = session()
+            if models_dir is not None:
+                service_models.add_to_session(s, models_dir)
+            return endpoints.wrap(s, overrides)
+
+        return Customer(
+            self.env,
+            wrapped if session else None,
+            endpoints.env_vars(overrides),
+            models_dir,
+        )
+
+    def command_env(self) -> dict[str, str]:
+        """Variables for commands run on this machine (local CLI, fault scripts)."""
+        env = dict(self.endpoint_env)
+        if self.models_dir is not None:
+            env[service_models.DATA_PATH_ENV] = str(self.models_dir)
+        return env
 
 
 @dataclass
@@ -166,6 +189,17 @@ def max_turns(
 def endpoint_overrides(product: dict[str, Any]) -> dict[str, str]:
     """``target.endpoint_overrides`` (#26), checked: service name -> https URL."""
     return endpoints.check(product["target"].get("endpoint_overrides"))
+
+
+def models_dir(product: dict[str, Any], base: Path) -> Path | None:
+    """``target.service_models`` (#28) as an absolute path; relative ones are in ``base``
+    (the inputs bundle)."""
+    rel = product["target"].get("service_models")
+    return (Path(base) / rel).resolve() if rel else None
+
+
+def apply_target(customer: Customer, product: dict[str, Any], base: Path) -> Customer:
+    return customer.with_target(endpoint_overrides(product), models_dir(product, base))
 
 
 def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, str]:
@@ -262,8 +296,8 @@ def _run_prepared(opts: RunOptions, prepared: Prepared) -> list[Path]:
     if faults.charter_faults(charter) and not role_arn:
         raise RunError("faults need target.account_role_arn (a separate test account)")
     if opts.backend == "local":
-        customer = local_customer(opts.target_profile, role_arn, region).with_endpoints(
-            endpoint_overrides(product)
+        customer = apply_target(
+            local_customer(opts.target_profile, role_arn, region), product, prepared.bundle_dir
         )
         assert customer.session is not None
         ident = customer.session().client("sts").get_caller_identity()
@@ -427,8 +461,11 @@ def _run_once(
 ) -> Path:
     run_id = opts.run_id or new_run_id()
     if customer is None:  # agentcore: one role session per run, named after it
-        customer = agentcore_customer(role_arn, run_id, opts.agentcore_region or region)
-        customer = customer.with_endpoints(endpoint_overrides(prepared.product))
+        customer = apply_target(
+            agentcore_customer(role_arn, run_id, opts.agentcore_region or region),
+            prepared.product,
+            prepared.bundle_dir,
+        )
     overrides = endpoint_overrides(prepared.product)
     masker = Masker()
     for value, placeholder in endpoints.mask_pairs(overrides):  # never in evidence or prompts
@@ -569,6 +606,16 @@ def _run_once(
             "stage": product["target"].get("stage", "prod"),
             "backend": opts.backend,
             **({"endpoint_overrides": sorted(overrides)} if overrides else {}),
+            **(
+                {
+                    "service_models": [
+                        {k: m[k] for k in ("service", "api_version", "sha256")}
+                        for m in service_models.check(customer.models_dir)
+                    ]
+                }
+                if customer.models_dir is not None
+                else {}
+            ),
             "repeat_index": repeat_index,
         },
         "started_at": started_at,
@@ -613,7 +660,7 @@ def _fault_controller(
         customer.env,
         {
             **faults.context_env(run_id, region, config.run_tags(product, run_id), environment),
-            **customer.endpoint_env,
+            **customer.command_env(),
         },
         opts.approvals,
     )
@@ -685,7 +732,7 @@ def _make_backend(
             video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
         )
         env = customer.env
-        runner = LocalSubprocessRunner(store.workspace_dir, env, region, customer.endpoint_env)
+        runner = LocalSubprocessRunner(store.workspace_dir, env, region, customer.command_env())
         signin = CredentialsSigninProvider(env) if opts.console_signin else None
         return Backend("local", runner, browser, None, [browser.close], signin)
 
@@ -708,6 +755,7 @@ def _make_backend(
         credentials=customer.env,
         cli_tools=cli_tools,
         extra_env=customer.endpoint_env,
+        service_models=service_models.files(customer.models_dir) if customer.models_dir else None,
     )
     browser = AgentCoreBrowser(
         allowed,

@@ -168,14 +168,16 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
 
 
 def janitor_target(product: dict[str, Any]) -> dict[str, Any]:
-    """Janitor event fields for a test's target: its region, cross-account its account, and
-    its endpoint overrides (#26)."""
+    """Janitor event fields for a test's target: its region, cross-account its account, its
+    endpoint overrides (#26), and whether it uses service models (#28)."""
     target: dict[str, Any] = {"region": product["target"]["regions"][0]}
     role_arn = product["target"].get("account_role_arn") or ""
     if role_arn.startswith("arn:") and "<" not in role_arn:
         target["account_id"] = role_arn.split(":")[4]
     if overrides := product["target"].get("endpoint_overrides"):
         target["endpoint_overrides"] = overrides
+    if product["target"].get("service_models"):
+        target["service_models"] = True  # the Janitor loads them from the run's inputs (#28)
     return target
 
 

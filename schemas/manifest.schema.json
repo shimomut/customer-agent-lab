@@ -48,6 +48,20 @@
           "items": { "type": "string" },
           "description": "Services whose endpoint target.endpoint_overrides replaced (#26). Only the names: the URLs are never recorded here or in the report."
         },
+        "service_models": {
+          "type": "array",
+          "description": "Service models from target.service_models that the run used (#28). The model files stay in the run's inputs.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["service", "api_version", "sha256"],
+            "properties": {
+              "service": { "type": "string" },
+              "api_version": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
         "repeat_index": { "type": "integer", "minimum": 1 }
       }
     },

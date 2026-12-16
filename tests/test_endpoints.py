@@ -65,13 +65,13 @@ def test_session_wrapper_overrides_only_listed_services():
 def test_customer_with_endpoints_applies_to_commands_and_sessions():
     base = FakeBoto()
     customer = Customer(lambda: {"AWS_ACCESS_KEY_ID": "k"}, lambda: base)
-    assert customer.with_endpoints({}) is customer
-    wrapped = customer.with_endpoints({"eks": URL})
+    assert customer.with_target({}) is customer
+    wrapped = customer.with_target({"eks": URL})
     assert wrapped.endpoint_env == {"AWS_ENDPOINT_URL_EKS": URL}
     wrapped.session().client("eks")
     assert base.calls == [("eks", {"endpoint_url": URL})]
     # Same-account AgentCore (no credentials) still gets the variables.
-    assert Customer().with_endpoints({"eks": URL}).endpoint_env == {"AWS_ENDPOINT_URL_EKS": URL}
+    assert Customer().with_target({"eks": URL}).endpoint_env == {"AWS_ENDPOINT_URL_EKS": URL}
 
 
 def test_cli_backends_get_the_endpoint_variables(tmp_path):

@@ -21,6 +21,8 @@ from customer_agent_lab.tools.browser import ACTION_TIMEOUT_MS, PlaywrightBrowse
 from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, CliTool, install_script, resolve_tools
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
+# Where target.service_models go in the sandbox, relative to its working directory (#28).
+SERVICE_MODELS_DIR = ".cal-service-models"
 
 
 def build_shell_command(
@@ -76,6 +78,7 @@ class CodeInterpreterRunner:
         credentials: Callable[[], dict[str, str]] | None = None,
         cli_tools: list[str | CliTool] | None = None,
         extra_env: dict[str, str] | None = None,
+        service_models: dict[str, bytes] | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -86,7 +89,8 @@ class CodeInterpreterRunner:
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
         self.credentials = credentials
-        self.extra_env = extra_env or {}
+        self.extra_env = dict(extra_env or {})
+        self.service_models = service_models or {}
         self.cli_tools = resolve_tools(cli_tools)
         self._started = False
 
@@ -100,6 +104,8 @@ class CodeInterpreterRunner:
             self._started = True
             if self.cli_tools:
                 self._install_tools()
+            if self.service_models:
+                self._install_service_models()
 
     def _install_tools(self) -> None:
         script = install_script(self.cli_tools)
@@ -110,6 +116,18 @@ class CodeInterpreterRunner:
         if exit_code != 0:
             names = ", ".join(t.name for t in self.cli_tools)
             raise RuntimeError(f"installing {names} failed: {stderr[-300:]}")
+
+    def _install_service_models(self) -> None:
+        """Write target.service_models into the sandbox and point AWS_DATA_PATH at them
+        (#28). writeFiles paths are relative to the session's working directory."""
+        for rel, data in self.service_models.items():
+            self._write(f"{SERVICE_MODELS_DIR}/{rel}", data)
+        response = self.client.invoke("executeCommand", {"command": "pwd"})
+        stdout, stderr, exit_code = parse_command_result(response)
+        cwd = stdout.strip()
+        if exit_code != 0 or not cwd.startswith("/"):
+            raise RuntimeError(f"could not locate the service models: {stderr[-300:]}")
+        self.extra_env["AWS_DATA_PATH"] = f"{cwd}/{SERVICE_MODELS_DIR}"
 
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
         self._ensure()
@@ -136,6 +154,9 @@ class CodeInterpreterRunner:
 
     def write_file(self, path: str, data: bytes) -> None:
         self._ensure()
+        self._write(path, data)
+
+    def _write(self, path: str, data: bytes) -> None:
         try:
             content: dict[str, Any] = {"path": path, "text": data.decode("utf-8")}
         except UnicodeDecodeError:

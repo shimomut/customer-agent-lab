@@ -45,6 +45,7 @@ BUNDLE_RUBRIC = "rubric.md"
 BUNDLE_REFERENCES = "references"
 BUNDLE_FIXTURES = "fixtures"
 BUNDLE_FAULTS = "faults"
+BUNDLE_SERVICE_MODELS = "service_models"  # = lambdas.service_models.BUNDLE_DIR
 
 DEFAULT_PURPOSE = "test"
 
@@ -184,6 +185,9 @@ def resolve_paths(data: dict[str, Any], base: Path) -> dict[str, Any]:
             out[key] = _abs(base, out[key])
     if isinstance(out.get("references"), list):
         out["references"] = [_abs(base, r) if isinstance(r, str) else r for r in out["references"]]
+    target = out.get("target")
+    if isinstance(target, dict) and isinstance(target.get("service_models"), str):
+        target["service_models"] = _abs(base, target["service_models"])
     for section, key in (("fixtures", "parameters_file"), ("faults", "script")):
         for spec in (out.get(section) or {}).values():
             if isinstance(spec, dict) and isinstance(spec.get(key), str):
@@ -238,6 +242,8 @@ def test_settings(lab: Lab) -> dict[str, Any]:
 def agent_paths(settings: dict[str, Any]) -> list[Path]:
     out = [Path(s["value"]) for s in settings.get("guide", []) if s.get("type") == "file"]
     out += [Path(settings[k]) for k in ("working_method", "workspace") if settings.get(k)]
+    if models := settings.get("target", {}).get("service_models"):
+        out.append(Path(models))  # the agent's CLI loads them (help, errors)
     return out
 
 
@@ -303,13 +309,18 @@ class _Copier:
         self.files.append({"path": rel, "source": self.label(path), "sha256": _sha256(target)})
         return rel
 
-    def tree(self, src: str, rel: str, what: str) -> str:
+    def tree(self, src: str, rel: str, what: str, hash_files: bool = False) -> str:
         path = Path(src)
         if not path.is_dir():
             raise LabError(f"{what} not found: {path}")
         shutil.copytree(path, self.dest / rel, dirs_exist_ok=False)
         self.used.add(rel)
         self.files.append({"path": rel + "/", "source": self.label(path) + "/"})
+        if hash_files:
+            for f in sorted((self.dest / rel).rglob("*")):
+                if f.is_file():
+                    sub = f.relative_to(self.dest).as_posix()
+                    self.files.append({"path": sub, "sha256": _sha256(f)})
         return rel
 
 
@@ -338,6 +349,10 @@ def bundle(lab: Lab, dest: Path) -> dict[str, Any]:
     if settings.get("workspace"):
         ws = settings["workspace"]  # the agent sees the files under the folder's own name
         settings["workspace"] = c.tree(ws, f"{BUNDLE_WORKSPACE}/{Path(ws).name}", "workspace")
+    if models := settings["target"].get("service_models"):
+        settings["target"]["service_models"] = c.tree(
+            models, BUNDLE_SERVICE_MODELS, "target.service_models", hash_files=True
+        )
     if settings.get("rubric"):
         settings["rubric"] = c.file(settings["rubric"], BUNDLE_RUBRIC, "rubric")
     if settings.get("references"):
@@ -393,9 +408,9 @@ def copy_bundle(src: Path, dest: Path) -> None:
 
 def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     """What the schema cannot check: reference sizes, fault scripts, fixture dependencies,
-    CLI tool definitions, endpoint overrides. Raises ValueError."""
+    CLI tool definitions, endpoint overrides, service models. Raises ValueError."""
     from customer_agent_lab import faults, fixtures, references
-    from customer_agent_lab.lambdas import endpoints
+    from customer_agent_lab.lambdas import endpoints, service_models
     from customer_agent_lab.tools.sandbox_tools import resolve_tools
 
     product, charter = product_view(settings), charter_view(settings)
@@ -404,7 +419,9 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     resolve_tools(product["target"].get("cli_tools", []))
     try:
         endpoints.check(product["target"].get("endpoint_overrides"))
-    except endpoints.EndpointError as e:
+        if models := product["target"].get("service_models"):
+            service_models.check(directory / models)
+    except (endpoints.EndpointError, service_models.ServiceModelError) as e:
         raise LabError(str(e)) from e
     used = set(charter["fixtures"])
     for name, deps in fixtures.dependencies(directory, product["fixtures"]).items():

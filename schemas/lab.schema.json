@@ -100,6 +100,14 @@
           "pattern": "^[a-z][a-z0-9]{0,15}$",
           "description": "Names of resources the agent creates must start with '<prefix>-'. The customer role's permissions are scoped to this prefix."
         },
+        "service_models": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Directory of service models (API definitions) that the public SDK and CLI do not ship yet, in the botocore layout <service>/<api-version>/service-2.json (plus optional paginators-1.json and other botocore data files). Path relative to the lab.yaml that sets it. Applied to the agent's aws CLI and fault scripts (AWS_DATA_PATH) and to the harness's clients in the test account (fixtures, Janitor). The models are copied into the run's inputs with their sha256; reports name only the services and API versions. Set it in a parent lab.yaml outside the repository (D13); never commit an unreleased model.",
+          "examples": [
+            "./models"
+          ]
+        },
         "endpoint_overrides": {
           "type": "object",
           "propertyNames": {

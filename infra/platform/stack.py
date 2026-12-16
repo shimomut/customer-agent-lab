@@ -267,6 +267,18 @@ class PlatformStack(Stack):
                 resources=prefix_arns,
             )
         )
+        # target.service_models of a run (#28): only the run's sources.json and model files,
+        # without ListBucket.
+        janitor_fn.add_environment("CAL_BUCKET", bucket.bucket_name)
+        janitor_fn.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["s3:GetObject"],
+                resources=[
+                    bucket.arn_for_objects("runs/*/inputs/sources.json"),
+                    bucket.arn_for_objects("runs/*/inputs/service_models/*"),
+                ],
+            )
+        )
         # TTL sweeps: the platform account, and each configured test account.
         sweeps = [("JanitorSweep", {})] + [
             (f"JanitorSweep{t['account_id']}", {"account_id": t["account_id"]}) for t in targets

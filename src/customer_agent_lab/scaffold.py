@@ -66,6 +66,9 @@ target:
   # outside the repository (D13).
   # endpoint_overrides:
   #   <service>: https://<endpoint>
+  # Service models for APIs the public SDK/CLI does not ship yet, in the botocore layout
+  # <service>/<api-version>/service-2.json. Outside the repository too.
+  # service_models: ./models
 
 # Hosts the guide reader and the browser may open (subdomains included).
 allowed_domains:

@@ -321,3 +321,40 @@ def test_faults_need_a_test_account(product_dir, tmp_path):
     opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "r")
     with pytest.raises(runner.RunError, match="faults need"):
         runner.run_test(opts)
+
+
+def test_endpoint_overrides_and_service_models_in_a_run(product_dir, tmp_path, monkeypatch):
+    """#26/#28: the manifest names the services only; endpoint URLs never reach evidence."""
+    from test_service_models import write_models
+
+    from customer_agent_lab.lambdas import service_models
+
+    write_models(product_dir / "models")
+    (product_dir / "lab.yaml").write_text(
+        PRODUCT.replace(
+            "  regions: [us-west-2]\n",
+            "  regions: [us-west-2]\n  service_models: models\n"
+            "  endpoint_overrides: {calfake: 'https://calfake.example.com'}\n",
+        )
+        + CHARTER.replace("repeat: 2", "repeat: 1")
+    )
+    monkeypatch.setattr(service_models, "add_to_session", lambda session, d: session)
+    url_agent = FakeAgent.__call__
+
+    def call(self, prompt, limits):
+        self.tools["record_note"](kind="observation", detail="error at https://calfake.example.com")
+        return url_agent(self, prompt, limits)
+
+    monkeypatch.setattr(FakeAgent, "__call__", call)
+    monkeypatch.setattr(runner, "judge_and_report", lambda *a: None)
+    (d,) = runner.run_test(runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs"))
+    manifest = config.load("manifest", d / "manifest.json")
+    assert manifest["conditions"]["endpoint_overrides"] == ["calfake"]
+    assert [(m["service"], m["api_version"]) for m in manifest["conditions"]["service_models"]] == [
+        ("calfake", "2026-01-01")
+    ]
+    assert (d / "inputs" / "service_models" / "calfake" / "2026-01-01" / "service-2.json").is_file()
+    for name in ("manifest.json", "journal.jsonl"):
+        text = (d / name).read_text()
+        assert "calfake.example.com" not in text
+    assert "<endpoint:calfake>" in (d / "manifest.json").read_text()

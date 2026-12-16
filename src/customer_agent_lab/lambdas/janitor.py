@@ -32,9 +32,10 @@ import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
-from customer_agent_lab.lambdas import endpoints
+from customer_agent_lab.lambdas import endpoints, service_models
 
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 DEPLOYMENT_RE = re.compile(r"^[a-z][a-z0-9]{0,11}$")
@@ -550,6 +551,28 @@ def run(
     }
 
 
+def _load_run_models(boto3: Any, session: Any, run_id: str) -> None:
+    """Load the run's target.service_models (#28) from its inputs in the platform bucket,
+    so the Janitor can delete resources of a service the SDK does not ship yet. The keys
+    come from the run's sources.json, under the run's own prefix only."""
+    if not RUN_ID_RE.match(run_id):
+        raise ValueError("invalid run_id")
+    bucket = os.environ["CAL_BUCKET"]
+    prefix = f"runs/{run_id}/inputs/"
+    s3 = boto3.client("s3")
+    sources = json.loads(s3.get_object(Bucket=bucket, Key=prefix + "sources.json")["Body"].read())
+    models = f"{service_models.BUNDLE_DIR}/"
+    keys = [
+        f["path"][len(models) :]
+        for f in sources.get("files", [])
+        if f.get("path", "").startswith(models) and not f["path"].endswith("/")
+    ]
+    dest = service_models.fetch(
+        s3, bucket, prefix + models, keys, Path(f"/tmp/cal-models/{run_id}")
+    )
+    service_models.add_to_session(session, dest)
+
+
 def _target_session(boto3: Any, account_id: str | None) -> Any:
     if not account_id:
         return boto3.Session()
@@ -581,10 +604,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     deployment = os.environ.get("CAL_DEPLOYMENT") or None
     dry_run = bool(event.get("dry_run", False))
     region = event.get("region") or os.environ.get("AWS_REGION")
-    session = endpoints.wrap(
-        _target_session(boto3, event.get("account_id")),
-        endpoints.check(event.get("endpoint_overrides")),
-    )
+    session = _target_session(boto3, event.get("account_id"))
+    if event.get("service_models") and event.get("run_id"):
+        _load_run_models(boto3, session, str(event["run_id"]))
+    session = endpoints.wrap(session, endpoints.check(event.get("endpoint_overrides")))
     kw: dict[str, Any] = {"dry_run": dry_run, "region": region, "deployment": deployment}
     if not event.get("account_id"):
         kw["types"] = PLATFORM_ACCOUNT_TYPES

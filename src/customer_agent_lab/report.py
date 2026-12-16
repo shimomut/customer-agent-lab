@@ -106,6 +106,8 @@ def render(
     w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
     if overridden := cond.get("endpoint_overrides"):
         w(f"- Endpoint overrides: {', '.join(overridden)}")
+    if models := cond.get("service_models"):
+        w("- Service models: " + ", ".join(f"{m['service']} ({m['api_version']})" for m in models))
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")
 

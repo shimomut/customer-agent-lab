@@ -165,6 +165,27 @@ Other options:
   sweep does not know a test's overrides, so resources that only the override endpoint
   can see are cleaned by the run's own cleanup, by `cleanup <test_dir> --sweep`, or by
   `cloud cleanup <run_id> --lab <test_dir>`.
+- `target.service_models`: service models (API definitions) for an API that the public
+  SDK and CLI do not ship yet. The directory uses the botocore layout
+  `<service>/<api-version>/service-2.json`, plus optional botocore data files such as
+  `paginators-1.json` and `waiters-2.json`. Like `endpoint_overrides`, set it in a
+  parent `lab.yaml` outside the repository, and never commit an unreleased model:
+
+  ```yaml
+  target:
+    service_models: ./models        # relative to the lab.yaml that sets it
+    endpoint_overrides:
+      <service>: https://<endpoint>
+  ```
+
+  The models are copied into the run's inputs with their sha256. The agent's `aws` CLI
+  and fault scripts get `AWS_DATA_PATH`, so `aws <service> help` and the new commands
+  work. Fixtures and the Janitor load the models for their clients too. On AgentCore the
+  models are written into the sandbox, and the Janitor Lambda reads them from the run's
+  inputs. The report and manifest name only the services and API versions. Without an
+  `endpoint-rule-set-1.json`, the SDK and CLI call
+  `https://<endpointPrefix>.<region>.amazonaws.com`; for any other endpoint, add an
+  `endpoint_overrides` entry. The scheduled TTL sweep does not load a test's models.
 - `workspace`: a directory whose files are copied into the agent's working directory, for
   the persona's own tools (for example a load generator).
 - `working_method`: a Markdown file with how the persona works, added to the agent's
