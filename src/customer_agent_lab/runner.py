@@ -28,6 +28,7 @@ from customer_agent_lab import config, faults, lab
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
+from customer_agent_lab.lambdas import endpoints
 from customer_agent_lab.tools.api_exec import LocalSubprocessRunner, make_api_tool, make_file_tool
 from customer_agent_lab.tools.browser import PlaywrightBrowser, make_browser_tool
 from customer_agent_lab.tools.console import (
@@ -68,6 +69,18 @@ class Customer:
 
     env: Callable[[], dict[str, str]] | None = None
     session: Callable[[], boto3.Session] | None = None
+    # AWS_ENDPOINT_URL_<SERVICE> for commands in the test account (#26); set by
+    # with_endpoints, also when env is None (the backend's own identity).
+    endpoint_env: dict[str, str] = field(default_factory=dict)
+
+    def with_endpoints(self, overrides: dict[str, str]) -> Customer:
+        """This customer with ``target.endpoint_overrides`` applied to its commands and
+        boto3 clients."""
+        if not overrides:
+            return self
+        session = self.session
+        wrapped = (lambda: endpoints.wrap(session(), overrides)) if session else None
+        return Customer(self.env, wrapped, endpoints.env_vars(overrides))
 
 
 @dataclass
@@ -148,6 +161,11 @@ def max_turns(
     """Turn cap: budget.max_turns of the test, else the option."""
     default = ((product or {}).get("budget") or {}).get("max_turns_per_run", opts.max_turns)
     return charter.get("budget", {}).get("max_turns", default)
+
+
+def endpoint_overrides(product: dict[str, Any]) -> dict[str, str]:
+    """``target.endpoint_overrides`` (#26), checked: service name -> https URL."""
+    return endpoints.check(product["target"].get("endpoint_overrides"))
 
 
 def resolve_models(product: dict[str, Any], override: str | None) -> dict[str, str]:
@@ -244,7 +262,9 @@ def _run_prepared(opts: RunOptions, prepared: Prepared) -> list[Path]:
     if faults.charter_faults(charter) and not role_arn:
         raise RunError("faults need target.account_role_arn (a separate test account)")
     if opts.backend == "local":
-        customer = local_customer(opts.target_profile, role_arn, region)
+        customer = local_customer(opts.target_profile, role_arn, region).with_endpoints(
+            endpoint_overrides(product)
+        )
         assert customer.session is not None
         ident = customer.session().client("sts").get_caller_identity()
         identity = TargetIdentity(ident["Account"], ident["Arn"])
@@ -372,6 +392,7 @@ def cleanup_run(
             )
         except Exception as e:  # report; never fail the run over cleanup
             result = {"error": f"{type(e).__name__}: {e}"}
+    result = endpoints.redact(result, product["target"].get("endpoint_overrides"))
     if mask_account_ids(product):
         from customer_agent_lab.cloud.client import mask_janitor
 
@@ -407,7 +428,11 @@ def _run_once(
     run_id = opts.run_id or new_run_id()
     if customer is None:  # agentcore: one role session per run, named after it
         customer = agentcore_customer(role_arn, run_id, opts.agentcore_region or region)
+        customer = customer.with_endpoints(endpoint_overrides(prepared.product))
+    overrides = endpoint_overrides(prepared.product)
     masker = Masker()
+    for value, placeholder in endpoints.mask_pairs(overrides):  # never in evidence or prompts
+        masker.add(value, placeholder)
     store = EvidenceStore(opts.runs_root, run_id, masker)
     # The inputs bundle (ADR 0013): merged settings and every file they name, including the
     # Judge-only rubric and references. The Judge reads only this copy.
@@ -543,6 +568,7 @@ def _run_once(
             "region": region,
             "stage": product["target"].get("stage", "prod"),
             "backend": opts.backend,
+            **({"endpoint_overrides": sorted(overrides)} if overrides else {}),
             "repeat_index": repeat_index,
         },
         "started_at": started_at,
@@ -585,7 +611,10 @@ def _fault_controller(
         charter,
         store,
         customer.env,
-        faults.context_env(run_id, region, config.run_tags(product, run_id), environment),
+        {
+            **faults.context_env(run_id, region, config.run_tags(product, run_id), environment),
+            **customer.endpoint_env,
+        },
         opts.approvals,
     )
 
@@ -656,7 +685,7 @@ def _make_backend(
             video_dir=store.run_dir / "evidence" / "video" if opts.record_video else None,
         )
         env = customer.env
-        runner = LocalSubprocessRunner(store.workspace_dir, env, region)
+        runner = LocalSubprocessRunner(store.workspace_dir, env, region, customer.endpoint_env)
         signin = CredentialsSigninProvider(env) if opts.console_signin else None
         return Backend("local", runner, browser, None, [browser.close], signin)
 
@@ -678,6 +707,7 @@ def _make_backend(
         session_timeout_seconds=session_seconds,
         credentials=customer.env,
         cli_tools=cli_tools,
+        extra_env=customer.endpoint_env,
     )
     browser = AgentCoreBrowser(
         allowed,

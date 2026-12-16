@@ -148,6 +148,23 @@ Other options:
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.
+- `target.endpoint_overrides`: points services at a non-public endpoint, to test a
+  feature before launch. Keys are service names as in the AWS CLI; values are https URLs.
+  Set this in a parent `lab.yaml` outside the repository, never in a shared test:
+
+  ```yaml
+  target:
+    endpoint_overrides:
+      <service>: https://<endpoint>
+  ```
+
+  The agent's CLI and fault scripts get `AWS_ENDPOINT_URL_<SERVICE>`. Fixtures and the
+  Janitor use the endpoint for that service's clients. Platform clients (Bedrock, run
+  storage) never use it. The report and manifest name only the overridden services. The
+  URLs and hosts are masked in evidence and in what the model sees. The scheduled TTL
+  sweep does not know a test's overrides, so resources that only the override endpoint
+  can see are cleaned by the run's own cleanup, by `cleanup <test_dir> --sweep`, or by
+  `cloud cleanup <run_id> --lab <test_dir>`.
 - `workspace`: a directory whose files are copied into the agent's working directory, for
   the persona's own tools (for example a load generator).
 - `working_method`: a Markdown file with how the persona works, added to the agent's

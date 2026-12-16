@@ -20,6 +20,7 @@ from botocore.exceptions import ClientError
 
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import new_run_id
+from customer_agent_lab.lambdas import endpoints
 
 STACK_NAME = "CustomerAgentLabPlatform"
 
@@ -98,7 +99,7 @@ def cloud_run(
     log: Callable[[str], None] = print,
     poll_seconds: int = 15,
     cleanup: bool = True,
-    janitor_target: dict[str, str] | None = None,
+    janitor_target: dict[str, Any] | None = None,
     mask_accounts: bool = True,
     approval: str | None = None,
 ) -> Path:
@@ -140,7 +141,9 @@ def cloud_run(
         )
     local = fetch_run(session, platform, run_id, runs_root, log=log)
     if cleanup:
-        result = invoke_janitor(session, platform, {"run_id": run_id, **(janitor_target or {})})
+        event = {"run_id": run_id, **(janitor_target or {})}
+        result = invoke_janitor(session, platform, event)
+        result = endpoints.redact(result, event.get("endpoint_overrides"))
         if mask_accounts:
             result = mask_janitor(result)
         (local / "janitor.json").write_text(json.dumps(result, indent=2, default=str))
@@ -164,12 +167,15 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
     return data
 
 
-def janitor_target(product: dict[str, Any]) -> dict[str, str]:
-    """Janitor event fields for a test's target: its region and, cross-account, its account."""
-    target = {"region": product["target"]["regions"][0]}
+def janitor_target(product: dict[str, Any]) -> dict[str, Any]:
+    """Janitor event fields for a test's target: its region, cross-account its account, and
+    its endpoint overrides (#26)."""
+    target: dict[str, Any] = {"region": product["target"]["regions"][0]}
     role_arn = product["target"].get("account_role_arn") or ""
     if role_arn.startswith("arn:") and "<" not in role_arn:
         target["account_id"] = role_arn.split(":")[4]
+    if overrides := product["target"].get("endpoint_overrides"):
+        target["endpoint_overrides"] = overrides
     return target
 
 

@@ -104,6 +104,8 @@ def render(
             )
         )
     w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
+    if overridden := cond.get("endpoint_overrides"):
+        w(f"- Endpoint overrides: {', '.join(overridden)}")
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")
 

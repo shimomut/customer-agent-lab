@@ -76,7 +76,8 @@ up-front planner that breaks the charter into detailed test cases (D4).
 
 Prompt instructions alone are not enough. The boundaries are enforced technically:
 
-- **Network**: traffic goes only to public AWS endpoints and explicitly allowed documentation sites.
+- **Network**: traffic goes only to public AWS endpoints (or a stage endpoint configured outside the
+  repository, D13) and explicitly allowed documentation sites.
 - **Tools**: no internal tools or data sources are registered.
 - **Basis for judgment**: only the provided guide and the actual responses of the UI and
   APIs. If the agent can proceed only by filling gaps with the model's prior knowledge,
@@ -121,7 +122,7 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 | Evidence | Screenshots, command output, logs, traces |
 | Manifest | The list of evidence collected in one run |
 | run_id | The ID of one run, used in tags and evidence folders |
-| Stage | The target environment. This repository covers only public endpoints (D13) |
+| Stage | The target environment. This repository covers only public endpoints; `target.endpoint_overrides`, set outside the repository, points services elsewhere (D13) |
 | Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |
 | Fault | A condition the harness injects during a run, hidden from the Customer Agent (ADR 0011) |
 | Run inputs | The merged settings and every file they name, copied into `runs/<run_id>/inputs/` |

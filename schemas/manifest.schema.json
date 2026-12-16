@@ -43,6 +43,11 @@
         "region": { "type": "string" },
         "stage": { "type": "string" },
         "backend": { "enum": ["local", "agentcore"] },
+        "endpoint_overrides": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Services whose endpoint target.endpoint_overrides replaced (#26). Only the names: the URLs are never recorded here or in the report."
+        },
         "repeat_index": { "type": "integer", "minimum": 1 }
       }
     },

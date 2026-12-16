@@ -102,11 +102,19 @@
         },
         "endpoint_overrides": {
           "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
           "additionalProperties": {
             "type": "string",
-            "format": "uri"
+            "pattern": "^https://.+"
           },
-          "description": "Reserved for non-public stages (D13): service name to endpoint URL. Not used by the public code; keep it empty here."
+          "description": "Service name (as in the AWS CLI, e.g. sagemaker) to an https endpoint URL, for testing a non-public stage. Applied to the agent's CLI and fault scripts (AWS_ENDPOINT_URL_<SERVICE>) and to the harness's clients in the test account (fixtures, Janitor), never to platform clients. Reports record only the service names, and the URLs are masked in evidence. Set it in a parent lab.yaml outside the repository (D13); never commit a non-public endpoint.",
+          "examples": [
+            {
+              "<service>": "https://<endpoint>"
+            }
+          ]
         },
         "cli_tools": {
           "type": "array",

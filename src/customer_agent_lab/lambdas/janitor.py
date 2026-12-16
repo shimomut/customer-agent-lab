@@ -34,6 +34,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from customer_agent_lab.lambdas import endpoints
+
 RUN_ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 DEPLOYMENT_RE = re.compile(r"^[a-z][a-z0-9]{0,11}$")
 DEFAULT_TTL_HOURS = 24
@@ -579,7 +581,10 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     deployment = os.environ.get("CAL_DEPLOYMENT") or None
     dry_run = bool(event.get("dry_run", False))
     region = event.get("region") or os.environ.get("AWS_REGION")
-    session = _target_session(boto3, event.get("account_id"))
+    session = endpoints.wrap(
+        _target_session(boto3, event.get("account_id")),
+        endpoints.check(event.get("endpoint_overrides")),
+    )
     kw: dict[str, Any] = {"dry_run": dry_run, "region": region, "deployment": deployment}
     if not event.get("account_id"):
         kw["types"] = PLATFORM_ACCOUNT_TYPES

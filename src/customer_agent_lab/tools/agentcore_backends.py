@@ -75,6 +75,7 @@ class CodeInterpreterRunner:
         client: Any = None,
         credentials: Callable[[], dict[str, str]] | None = None,
         cli_tools: list[str | CliTool] | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -85,6 +86,7 @@ class CodeInterpreterRunner:
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
         self.credentials = credentials
+        self.extra_env = extra_env or {}
         self.cli_tools = resolve_tools(cli_tools)
         self._started = False
 
@@ -115,7 +117,8 @@ class CodeInterpreterRunner:
             argv,
             self.command_region,
             timeout_seconds,
-            extra_env=self.credentials() if self.credentials else None,
+            extra_env={**self.extra_env, **(self.credentials() if self.credentials else {})}
+            or None,
             path_prefix=TOOLS_DIR if self.cli_tools else None,
         )
         start = time.monotonic()

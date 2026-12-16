@@ -261,7 +261,12 @@ def _cleanup(args: argparse.Namespace) -> int:
 
     from customer_agent_lab.cloud.client import summarize_janitor
     from customer_agent_lab.lambdas import janitor
-    from customer_agent_lab.runner import RunError, local_customer, target_role_arn
+    from customer_agent_lab.runner import (
+        RunError,
+        endpoint_overrides,
+        local_customer,
+        target_role_arn,
+    )
 
     try:
         product = _target_settings(args.test_dir)
@@ -275,7 +280,9 @@ def _cleanup(args: argparse.Namespace) -> int:
     region = product["target"]["regions"][0]
     dep = os.environ.get("CAL_DEPLOYMENT") or None  # same scope as that deployment's Janitor
     try:
-        customer = local_customer(args.target_profile, target_role_arn(product), region)
+        customer = local_customer(
+            args.target_profile, target_role_arn(product), region
+        ).with_endpoints(endpoint_overrides(product))
         session = customer.session()
         if args.sweep:
             result = janitor.run(
@@ -299,7 +306,12 @@ def _fixtures(args: argparse.Namespace) -> int:
 
     from customer_agent_lab import fixtures
     from customer_agent_lab.evidence import new_run_id, utcnow
-    from customer_agent_lab.runner import RunError, local_customer, target_role_arn
+    from customer_agent_lab.runner import (
+        RunError,
+        endpoint_overrides,
+        local_customer,
+        target_role_arn,
+    )
 
     try:
         product = _target_settings(args.test_dir)
@@ -317,7 +329,9 @@ def _fixtures(args: argparse.Namespace) -> int:
     run_id = new_run_id()
     print(f"run id: {run_id} (clean up with: cleanup {args.test_dir} --run-id {run_id})")
     try:
-        customer = local_customer(args.target_profile, target_role_arn(product), region)
+        customer = local_customer(
+            args.target_profile, target_role_arn(product), region
+        ).with_endpoints(endpoint_overrides(product))
         env = fixtures.prepare(
             customer.session(),
             product,

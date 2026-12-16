@@ -62,6 +62,10 @@ target:
   resource_name_prefix: cal
   # CLI tools besides the AWS CLI: kubectl, helm, or your own definition (ADR 0010).
   # cli_tools: [kubectl]
+  # Non-public stage endpoints (service -> https URL). Set these only in a lab.yaml
+  # outside the repository (D13).
+  # endpoint_overrides:
+  #   <service>: https://<endpoint>
 
 # Hosts the guide reader and the browser may open (subdomains included).
 allowed_domains:

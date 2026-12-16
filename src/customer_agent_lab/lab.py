@@ -393,14 +393,19 @@ def copy_bundle(src: Path, dest: Path) -> None:
 
 def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     """What the schema cannot check: reference sizes, fault scripts, fixture dependencies,
-    CLI tool definitions. Raises ValueError."""
+    CLI tool definitions, endpoint overrides. Raises ValueError."""
     from customer_agent_lab import faults, fixtures, references
+    from customer_agent_lab.lambdas import endpoints
     from customer_agent_lab.tools.sandbox_tools import resolve_tools
 
     product, charter = product_view(settings), charter_view(settings)
     references.resolve(directory, product, charter)
     faults.check(directory, product, charter)
     resolve_tools(product["target"].get("cli_tools", []))
+    try:
+        endpoints.check(product["target"].get("endpoint_overrides"))
+    except endpoints.EndpointError as e:
+        raise LabError(str(e)) from e
     used = set(charter["fixtures"])
     for name, deps in fixtures.dependencies(directory, product["fixtures"]).items():
         if extra := sorted(deps - used):

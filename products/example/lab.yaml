@@ -29,6 +29,10 @@ target:
   #     file_options: [--config]
   # Let the agent run its own bash/python scripts (AgentCore backend only, ADR 0007).
   # allow_scripts: true
+  # Non-public stage endpoints for the service under test (D13). Set these only in a
+  # lab.yaml outside the repository; reports name only the services.
+  # endpoint_overrides:
+  #   <service>: https://<endpoint>
 allowed_domains:
   - docs.aws.amazon.com
   - console.aws.amazon.com
