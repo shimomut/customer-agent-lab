@@ -21,6 +21,7 @@ NOTE_LABELS = {
     "agent_failure": "Agent-side failure",
     "observation": "Observation",
     "progress": "Progress",
+    "section": "Workshop section",
 }
 
 
@@ -111,6 +112,9 @@ def render(
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")
 
+    if assessment := report.get("assessment"):
+        _render_assessment(w, assessment)
+
     # 3. Findings list
     w("## 3. Findings")
     w("")
@@ -198,6 +202,75 @@ def render(
     if janitor is not None:
         _render_cleanup(w, janitor)
     return "\n".join(out)
+
+
+def _seqs(evidence: list[int] | None) -> str:
+    return ", ".join(f"#{n}" for n in evidence or [])
+
+
+def _render_assessment(w: Any, a: dict[str, Any]) -> None:
+    """The purpose-specific assessment (ADR 0016)."""
+    purpose = a["purpose"]
+    if purpose == "doc-review":
+        steps = a["doc_coverage"]
+        covered = sum(1 for x in steps if x["status"] == "covered")
+        w("## Documentation coverage")
+        w("")
+        w(f"The guide covered {covered} of {len(steps)} step(s) the goal needed.")
+        w("")
+        w("| # | Step | Guide | Reference | Evidence |")
+        w("|---|---|---|---|---|")
+        for n, x in enumerate(steps, 1):
+            w(
+                f"| {n} | {_cell(x['step'])} | {x['status']} | "
+                f"{_cell(x.get('guide_reference', ''))} | {_seqs(x.get('evidence'))} |"
+            )
+    elif purpose == "reproduce":
+        r = a["reproduction"]
+        w("## Reproduction")
+        w("")
+        w(f"- Reproduced: **{r['reproduced']}** ({_seqs(r.get('evidence')) or 'no evidence'})")
+        if r.get("conditions"):
+            w(f"- Conditions: {r['conditions']}")
+        if r.get("differences"):
+            w(f"- Differences from the report: {r['differences']}")
+        if r.get("steps"):
+            w("- Steps:")
+            for n, step in enumerate(r["steps"], 1):
+                w(f"  {n}. {step}")
+    elif purpose == "workshop":
+        ws = a["workshop"]
+        w("## Workshop")
+        w("")
+        if "total_minutes" in ws:
+            w(f"Total time from the first section: {ws['total_minutes']} minutes.")
+            w("")
+        w("| Section | Outcome | Minutes | Stuck points | Evidence |")
+        w("|---|---|---|---|---|")
+        for x in ws["sections"]:
+            minutes = x.get("minutes", "")
+            stuck = "; ".join(x.get("stuck_points") or [])
+            w(
+                f"| {_cell(x['name'])} | {x['outcome']} | {minutes} | {_cell(stuck)} | "
+                f"{_seqs(x.get('evidence'))} |"
+            )
+    elif purpose == "permission":
+        checks = a["permission_checks"]
+        gaps = [c for c in checks if c["expected"] == "denied" and c["observed"] == "allowed"]
+        w("## Permission checks")
+        w("")
+        if gaps:
+            w(f"**{len(gaps)} action(s) expected to be denied were allowed.**")
+            w("")
+        w("| Action | Expected | Observed | Probe | Evidence |")
+        w("|---|---|---|---|---|")
+        for c in checks:
+            mark = " (gap)" if c in gaps else ""
+            w(
+                f"| {_cell(c['action'])} | {c['expected']} | {c['observed']}{mark} | "
+                f"{_cell(c.get('probe', ''))} | {_seqs(c.get('evidence'))} |"
+            )
+    w("")
 
 
 def _render_cleanup(w: Any, janitor: dict[str, Any]) -> None:

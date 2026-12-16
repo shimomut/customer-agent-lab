@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -46,3 +47,84 @@ class JudgeVerdict(BaseModel):
     value_assessment: list[ValueAssessment] = Field(default_factory=list)
     findings: list[JudgedFinding] = Field(default_factory=list)
     exploration: Exploration = Field(default_factory=Exploration)
+
+
+# --- purpose-specific assessments (ADR 0016) ---------------------------------------------
+
+
+class DocStep(BaseModel):
+    step: str = Field(description="A step the goal needed.")
+    status: Literal["covered", "missing", "wrong", "unclear"] = Field(
+        description="Whether the guide covered this step, per your own search of the guide."
+    )
+    guide_reference: str = ""
+    notes: str = ""
+    evidence: list[int] = Field(default_factory=list)
+
+
+class DocReviewAssessment(BaseModel):
+    doc_coverage: list[DocStep] = Field(description="Every step the goal needed, in order.")
+
+
+class Reproduction(BaseModel):
+    reproduced: Literal["yes", "partially", "no"]
+    conditions: str = Field(default="", description="What had to be true for it to happen.")
+    steps: list[str] = Field(default_factory=list, description="Minimal steps, from evidence.")
+    differences: str = Field(default="", description="How it differed from the report.")
+    evidence: list[int] = Field(default_factory=list)
+
+
+class ReproduceAssessment(BaseModel):
+    reproduction: Reproduction
+
+
+class WorkshopSection(BaseModel):
+    name: str = Field(description="Section name as the workshop names it.")
+    outcome: Literal["completed", "completed_with_workaround", "not_completed", "not_reached"]
+    stuck_points: list[str] = Field(default_factory=list)
+    notes: str = ""
+    evidence: list[int] = Field(default_factory=list)
+
+
+class Workshop(BaseModel):
+    sections: list[WorkshopSection] = Field(description="Every section, in workshop order.")
+
+
+class WorkshopAssessment(BaseModel):
+    workshop: Workshop
+
+
+class PermissionCheck(BaseModel):
+    action: str = Field(description="The expectation from the charter, as written.")
+    expected: Literal["allowed", "denied"]
+    observed: Literal["allowed", "denied", "not_tested"]
+    probe: str = Field(default="", description="How it was checked.")
+    notes: str = ""
+    evidence: list[int] = Field(default_factory=list)
+
+
+class PermissionAssessment(BaseModel):
+    permission_checks: list[PermissionCheck]
+
+
+ASSESSMENTS: dict[str, type[BaseModel]] = {
+    "doc-review": DocReviewAssessment,
+    "reproduce": ReproduceAssessment,
+    "workshop": WorkshopAssessment,
+    "permission": PermissionAssessment,
+}
+
+
+@cache
+def verdict_model(purpose: str) -> type[JudgeVerdict]:
+    """The structured verdict for a purpose: JudgeVerdict plus its assessment, if any."""
+    assessment = ASSESSMENTS.get(purpose)
+    if assessment is None:
+        return JudgeVerdict
+    from pydantic import create_model
+
+    return create_model(  # type: ignore[call-overload]
+        f"JudgeVerdict_{purpose.replace('-', '_')}",
+        __base__=JudgeVerdict,
+        assessment=(assessment, Field(description=f"The {purpose} assessment (rubric).")),
+    )

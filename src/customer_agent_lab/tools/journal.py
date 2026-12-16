@@ -12,7 +12,9 @@ from strands import ToolContext, tool
 
 from customer_agent_lab.evidence import EvidenceStore
 
-NoteKind = Literal["stuck", "guess", "doc_gap", "observation", "agent_failure", "progress"]
+NoteKind = Literal[
+    "stuck", "guess", "doc_gap", "observation", "agent_failure", "progress", "section"
+]
 Outcome = Literal["achieved", "not_achieved", "stuck"]
 NOTE_KINDS = set(NoteKind.__args__)
 
@@ -69,9 +71,11 @@ def make_journal_tools(
         - agent_failure: a tool failed for reasons unrelated to the product
         - progress: a milestone of your own plan (what is done, what is next), so you
           can pick up where you were in a long session
+        - section: you start a section of a workshop (detail: its name as written)
 
         Args:
-            kind: One of stuck, guess, doc_gap, observation, agent_failure, progress.
+            kind: One of stuck, guess, doc_gap, observation, agent_failure, progress,
+                section.
             detail: What happened, concretely, with references to the guide where relevant.
         """
         item = store.record(

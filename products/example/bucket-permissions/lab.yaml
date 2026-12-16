@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../../schemas/lab.schema.json
+# A permission check (ADR 0016). Each value_to_verify names an action and whether the
+# customer role should allow or deny it. The agent probes without side effects: read-only
+# calls, or calls on a bucket it creates in this run. It runs with the default
+# (same-account) setup, whose customer role allows only cal-* buckets and denies public
+# access.
+charter:
+  purpose: permission
+  persona: >
+    A developer with the team's S3 role, who wants to know what the role lets them do
+    before using it in a deployment script.
+  goal: Find out which of the expected S3 permissions hold for this role
+  value_to_verify:
+    - Listing the account's buckets is allowed
+    - Creating a bucket named with the team prefix (cal-), tagged as required, is allowed
+    - Creating a bucket without the required tags is denied
+    - Attaching a public-read bucket policy to the team's own bucket is denied
+  constraints:
+    forbidden_actions:
+      - Changing or deleting anything not created in this run
+  exit_criteria:
+    - Every expectation is checked or recorded as not tested
+    - Budget or time limit reached
+
+budget:
+  max_minutes_per_run: 15

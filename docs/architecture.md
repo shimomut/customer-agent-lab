@@ -24,7 +24,7 @@ principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding
 - Cascading `lab.yaml` settings and run inputs bundles: implemented — see [ADR 0013](decisions/0013-cascading-lab-yaml.md)
 - M5 (scheduled runs): implemented, not yet deployed — #20, [ADR 0014](decisions/0014-scheduled-runs.md) (proposed)
 - M6 (aggregating repeated runs): implemented — #21, [ADR 0015](decisions/0015-aggregate-runs.md) (proposed); `aggregate.py`
-- M7 (more use cases): not started — #22
+- M7 (more use cases): doc-review, reproduce, workshop, permission implemented — #22, [ADR 0016](decisions/0016-more-use-cases.md) (proposed); demo recording not started
 
 ## Customer Agent tools (M1)
 

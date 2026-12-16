@@ -43,7 +43,9 @@ The first use case is product testing. The same framework is meant to support th
 | Permission verification | Act as a low-privilege user and confirm that forbidden operations really are forbidden |
 
 Only three things change from one use case to another: **the charter**, **the Judge's
-rubric**, and **the output format**.
+rubric**, and **the output format**. `charter.purpose` selects the rubric and the output format: all
+of them except demo video recording have built-in ones
+([ADR 0016](decisions/0016-more-use-cases.md)).
 
 ## Core principles
 

@@ -57,12 +57,7 @@ def build_system_prompt(
             "\n# Files you brought\nThese are in your working directory (your own tools; "
             "read them before use):\n" + _bullets(workspace_files) + "\n"
         )
-    opening = f"You are a customer trying out {product['name']}."
-    if charter.get("purpose") == "reproduce":
-        opening = (
-            f"You are reproducing a reported issue with {product['name']}, as the person "
-            "described below."
-        )
+    opening, purpose_text = purpose_prompt(charter.get("purpose", "test"), product["name"])
     console_text = ""
     if console:
         console_text = (
@@ -86,7 +81,7 @@ def build_system_prompt(
 
 # Rough flow (a hint, not a script; adapt as you go)
 {_bullets(charter.get("rough_flow"), "(not given)")}
-{_environment(environment)}{files_text}
+{_environment(environment)}{files_text}{purpose_text}
 # How to work
 Repeat: plan the next small step, try it, observe the result, revise your plan.
 - Your only sources of truth are the user guide (search_guide, read_guide_section,
@@ -119,6 +114,49 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 Stop as soon as any of these is true, by calling finish:
 {_bullets(charter["exit_criteria"])}
 """
+
+
+def purpose_prompt(purpose: str, product: str) -> tuple[str, str]:
+    """The opening line and an extra instruction section for a purpose (ADR 0016)."""
+    if purpose == "reproduce":
+        return (
+            f"You are reproducing a reported issue with {product}, as the person described below.",
+            "",
+        )
+    if purpose == "doc-review":
+        return (
+            f"You are a customer trying out {product} with nothing but its guide.",
+            "\n# This is a documentation review\n"
+            "- Do each step the way the guide says. When the guide does not tell you what "
+            'to do next, call record_note with kind="doc_gap" before you try anything '
+            "else, and say what you looked for.\n"
+            "- When the guide says something that turns out not to be true, record an "
+            "observation that quotes the guide.\n",
+        )
+    if purpose == "workshop":
+        return (
+            f"You are attending a workshop on {product}, as the attendee described below.",
+            "\n# This is a workshop\n"
+            "- Follow the workshop's sections in their order, as an attendee would. Do not "
+            "skip ahead.\n"
+            '- When you start a section, call record_note with kind="section" and the '
+            "section's name as the workshop writes it.\n"
+            "- If a section cannot be completed, record why, then go on with the next one "
+            "if it does not depend on it.\n",
+        )
+    if purpose == "permission":
+        return (
+            f"You are a user of {product} with the limited permissions described below.",
+            "\n# This is a permission check\n"
+            "- Each item under what the product promises says that an action is allowed or "
+            "denied for you. Check each one and record what you observed.\n"
+            "- Check without side effects: use read-only calls, --dry-run where the "
+            "command has it (a DryRunOperation response means allowed), or resources you "
+            "created in this run. Never try an action on anything you did not create.\n"
+            "- If an item cannot be checked that way, record it as not tested instead of "
+            "trying it.\n",
+        )
+    return f"You are a customer trying out {product}.", ""
 
 
 def build_task(charter: dict[str, Any]) -> str:
