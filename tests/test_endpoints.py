@@ -26,9 +26,16 @@ def test_check_accepts_https_and_rejects_the_rest():
 
 
 def test_env_var_names_follow_the_sdk_convention():
-    assert endpoints.env_vars({"sagemaker": URL, "bedrock-agentcore": URL}) == {
+    # Named after the serviceId, not the CLI name (logs -> CloudWatch Logs).
+    assert endpoints.env_vars({"sagemaker": URL, "bedrock-agentcore": URL, "logs": URL}) == {
         "AWS_ENDPOINT_URL_SAGEMAKER": URL,
         "AWS_ENDPOINT_URL_BEDROCK_AGENTCORE": URL,
+        "AWS_ENDPOINT_URL_CLOUDWATCH_LOGS": URL,
+    }
+    assert endpoints.env_var("elbv2") == "AWS_ENDPOINT_URL_ELASTIC_LOAD_BALANCING_V2"
+    # A model the SDK does not ship (#28) gives its own serviceId.
+    assert endpoints.env_vars({"newsvc": URL}, {"newsvc": "New Service"}) == {
+        "AWS_ENDPOINT_URL_NEW_SERVICE": URL
     }
 
 

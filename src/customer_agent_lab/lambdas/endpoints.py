@@ -8,7 +8,7 @@ data) are never affected, so the overrides are not set in the process environmen
 
 Endpoint URLs are not recorded in reports or manifests, only the service names.
 
-Standard library only (ADR 0006): the Janitor Lambda imports this module.
+Standard library and boto3 only (ADR 0006): the Janitor Lambda imports this module.
 """
 
 from __future__ import annotations
@@ -37,13 +37,28 @@ def check(overrides: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
-def env_var(service: str) -> str:
-    """The AWS SDK/CLI service-specific variable, e.g. ``AWS_ENDPOINT_URL_SAGEMAKER``."""
-    return "AWS_ENDPOINT_URL_" + service.upper().replace("-", "_")
+def env_var(service: str, service_id: str | None = None) -> str:
+    """The SDK/CLI service-specific variable, e.g. ``AWS_ENDPOINT_URL_CLOUDWATCH_LOGS`` for
+    ``logs``. It is named after the model's serviceId, not the CLI name: pass
+    ``service_id`` for a model the SDK does not ship (#28); otherwise botocore's own
+    name mapping is used."""
+    if service_id:
+        return "AWS_ENDPOINT_URL_" + service_id.replace(" ", "_").replace("-", "_").upper()
+    try:
+        from botocore import utils
+    except ImportError:  # pragma: no cover - boto3 is always present where this runs
+        hyphenized = service
+    else:
+        name = utils.SERVICE_NAME_ALIASES.get(service, service)
+        hyphenized = utils.CLIENT_NAME_TO_HYPHENIZED_SERVICE_ID_OVERRIDES.get(name, name)
+    return "AWS_ENDPOINT_URL_" + hyphenized.replace("-", "_").upper()
 
 
-def env_vars(overrides: dict[str, str]) -> dict[str, str]:
-    return {env_var(service): url for service, url in overrides.items()}
+def env_vars(
+    overrides: dict[str, str], service_ids: dict[str, str] | None = None
+) -> dict[str, str]:
+    ids = service_ids or {}
+    return {env_var(service, ids.get(service)): url for service, url in overrides.items()}
 
 
 def mask_pairs(overrides: dict[str, str]) -> list[tuple[str, str]]:
