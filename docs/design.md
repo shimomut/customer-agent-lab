@@ -126,5 +126,6 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 | Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |
 | Fault | A condition the harness injects during a run, hidden from the Customer Agent (ADR 0011) |
 | Run inputs | The merged settings and every file they name, copied into `runs/<run_id>/inputs/` |
+| Aggregate | Findings of repeated runs of one test, grouped by problem with recurrence counts (ADR 0015) |
 | Platform, Deployment | The deployed AgentCore stack; a named copy of it (ADR 0005, 0012) |
 | Platform account, Test account | Where the platform runs; where the customer acts (ADR 0006, 0007) |

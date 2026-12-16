@@ -58,6 +58,7 @@ _DEFAULTS: dict[str, dict[str, tuple[str, str]]] = {
     "fixtures": {"target_profile": ("run", "target_profile")},
     "cleanup": {"target_profile": ("run", "target_profile")},
     "judge": {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")},
+    "aggregate": {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")},
     "cloud": {
         "profile": ("cloud", "profile"),
         "region": ("cloud", "region"),
@@ -383,6 +384,41 @@ def _judge(args: argparse.Namespace) -> int:
     return status
 
 
+def _aggregate(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime
+
+    from customer_agent_lab import aggregate
+
+    try:
+        runs = aggregate.load_runs(args.run_dirs)
+        baseline = config.load("aggregate", args.baseline) if args.baseline else None
+        if args.no_model:
+            grouper, grouping = aggregate.group_by_title, {"method": "title"}
+        else:
+            import boto3
+
+            from customer_agent_lab.models import bedrock_model
+
+            first = config.load("manifest", args.run_dirs[0] / "manifest.json")
+            model_id = args.model or first["conditions"]["models"].get("judge")
+            if not model_id:
+                raise aggregate.AggregateError("no judge model recorded; pass --model")
+            session = boto3.Session(
+                profile_name=args.platform_profile, region_name=args.bedrock_region
+            )
+            grouper = aggregate.model_grouper(bedrock_model(model_id, boto_session=session))
+            grouping = {"method": "model", "model": model_id}
+        agg = aggregate.aggregate(runs, grouper, grouping, baseline)
+        out = args.out or (
+            args.runs_dir / "aggregates" / f"{runs.test['name']}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+        )
+        print(f"aggregate: {aggregate.write(agg, out)}")
+    except (aggregate.AggregateError, config.ValidationError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _report(args: argparse.Namespace) -> int:
     from customer_agent_lab.report import write_report
 
@@ -589,6 +625,19 @@ def main(argv: list[str] | None = None) -> int:
     p_judge.add_argument("--platform-profile", help="AWS profile used to call Amazon Bedrock")
     p_judge.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
 
+    p_agg = sub.add_parser(
+        "aggregate", help="group the findings of repeated runs of one test (ADR 0015)"
+    )
+    p_agg.add_argument("run_dirs", nargs="+", type=Path)
+    p_agg.add_argument("--baseline", type=Path, help="an earlier aggregate.json to compare with")
+    p_agg.add_argument("--out", type=Path, help="output directory (default: runs/aggregates/...)")
+    p_agg.add_argument("--model", help="model for grouping (default: the runs' Judge model)")
+    p_agg.add_argument(
+        "--no-model", action="store_true", help="group by category and title (no model call)"
+    )
+    p_agg.add_argument("--platform-profile")
+    p_agg.add_argument("--bedrock-region")
+    p_agg.add_argument("--runs-dir", type=Path)
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
 
@@ -695,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     args = parser.parse_args(argv)
-    if args.command in ("run", "fixtures", "cleanup", "judge", "cloud"):
+    if args.command in ("run", "fixtures", "cleanup", "judge", "aggregate", "cloud"):
         try:
             _apply_defaults(args)
         except (config.ValidationError, ValueError) as e:
@@ -713,6 +762,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "aggregate":
+        return _aggregate(args)
     if args.command == "fixtures":
         return _fixtures(args)
     if args.command == "cleanup":
