@@ -10,6 +10,11 @@ driver"). It is taken from the Amazon Linux 2023 package, pinned by SHA-256, int
 native/lib/; the app puts that directory on LD_LIBRARY_PATH.
 
 Also writes build/lambda/: just the package's lambdas (standard library + boto3 only).
+
+``--if-stale`` builds only when the sources changed since the last build: the CDK app runs
+it on every synth, so ``cdk deploy`` alone deploys current code (ADR 0014). The stamp
+``build/bundle.sha256`` holds the sha256 of the inputs (src/, schemas/, uv.lock,
+pyproject.toml, this script).
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "runtime"
 LAMBDA_OUT = ROOT / "build" / "lambda"
+STAMP = ROOT / "build" / "bundle.sha256"
 PYTHON_VERSION = "3.12"
 PLATFORM = "aarch64-manylinux_2_28"
 LIBATOMIC_SHA256 = "a2c3b88d9a2b5d98d12dd6315d3f79824d37670d4452aa558a2188044f363c81"
@@ -53,7 +59,44 @@ def run(*cmd: str) -> None:
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
-def main() -> int:
+def source_digest() -> str:
+    """sha256 over every file that goes into the bundles, by path and content."""
+    h = hashlib.sha256()
+    files = [ROOT / "uv.lock", ROOT / "pyproject.toml", Path(__file__).resolve()]
+    for top in (ROOT / "src" / "customer_agent_lab", ROOT / "schemas"):
+        files += [
+            p
+            for p in top.rglob("*")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
+        ]
+    for f in sorted(set(files)):
+        h.update(f.relative_to(ROOT).as_posix().encode() + b"\0")
+        h.update(hashlib.sha256(f.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def is_current(digest: str) -> bool:
+    return (
+        STAMP.is_file()
+        and STAMP.read_text().strip() == digest
+        and (OUT / "main.py").is_file()
+        and (LAMBDA_OUT / "customer_agent_lab").is_dir()
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    digest = source_digest()
+    if "--if-stale" in argv and is_current(digest):
+        print(f"bundle: up to date ({OUT})")
+        return 0
+    STAMP.unlink(missing_ok=True)
+    build()
+    STAMP.write_text(digest + "\n")
+    return 0
+
+
+def build() -> None:
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
@@ -99,7 +142,6 @@ def main() -> int:
     size = sum(p.stat().st_size for p in OUT.rglob("*") if p.is_file())
     print(f"bundle: {OUT} ({size / 1e6:.0f} MB uncompressed; limit 750 MB)")
     build_lambda()
-    return 0
 
 
 def add_libatomic(dest: Path) -> None:

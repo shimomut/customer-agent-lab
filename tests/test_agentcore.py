@@ -340,3 +340,29 @@ def test_progress_once_copies_journal_and_evidence(tmp_path):
     assert s3.uploads == [f"{prefix}/evidence/0001-screenshot.png"]
     beat = json.loads(s3.puts[f"{prefix}/progress/heartbeat.json"])
     assert beat["evidence_uploaded"] == 1
+
+
+def test_judge_async_mode_returns_at_once_and_records_failures(monkeypatch):
+    """ADR 0014: scheduled runs start the Judge without waiting for it."""
+    monkeypatch.setenv("CAL_ROLE", "judge")
+    monkeypatch.setenv("CAL_BUCKET", "bucket")
+    started, puts = [], []
+    monkeypatch.setattr(
+        cloud_app.threading,
+        "Thread",
+        lambda **kw: SimpleNamespace(start=lambda: started.append(kw["args"])),
+    )
+    assert cloud_app.invoke({"run_id": RUN_ID, "async": True}) == {
+        "run_id": RUN_ID,
+        "status": "judging",
+    }
+    payload, task_id = started[0]
+
+    def failing_judge(p):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(cloud_app, "_judge", failing_judge)
+    monkeypatch.setattr(cloud_app, "_put_json", lambda s3, bucket, key, data: puts.append(key))
+    monkeypatch.setattr(cloud_app.boto3, "client", lambda name: SimpleNamespace())
+    cloud_app._judge_in_background(payload, task_id)
+    assert puts == [f"runs/{RUN_ID}/judge_error.json"]

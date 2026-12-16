@@ -94,6 +94,10 @@ Confirm with the user before every run. A run creates real resources and costs m
 - On the deployed platform: `customer-agent-lab cloud run <test-dir> --model <model-id>`.
   Follow it with `customer-agent-lab cloud tail <run_id>`. Fetch partial evidence with
   `cloud fetch <run_id>`.
+- On a schedule: `customer-agent-lab cloud schedule create <test-dir> --expression
+  'cron(0 3 * * ? *)'` (at most 4 runs a day, ends after 30 days by default). Creating a
+  schedule starts recurring cost: confirm the expression and duration with the user first.
+  `cloud schedule show <name>` lists recent runs.
 - High-impact actions listed in `require_approval` need the user's decision: in the
   terminal locally, or `--approve "<statement>"` for cloud runs. Ask the user. Never
   approve on their behalf.

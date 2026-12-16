@@ -380,6 +380,30 @@ Evidence files reach S3 within about a minute of capture. `cloud fetch <run_id>`
 the run: when it has finished, everything; while it is in progress, what has been uploaded
 so far.
 
+## Scheduled runs
+
+Run a test on a schedule on the deployed platform, without anyone at a terminal
+([ADR 0014](decisions/0014-scheduled-runs.md)):
+
+```bash
+customer-agent-lab cloud schedule create my-product/first-time-setup \
+  --expression 'cron(0 3 * * ? *)' --timezone UTC --days 30
+customer-agent-lab cloud schedule show first-time-setup   # recent runs
+customer-agent-lab cloud fetch <run_id>                     # download one
+customer-agent-lab cloud schedule delete first-time-setup
+```
+
+- The test is snapshotted when you create the schedule. Later edits change nothing until
+  you run `create --replace`.
+- Limits: `rate()` of 6 hours or longer, or `cron()` with one minute and at most 4 hours;
+  at most 30 days by default and 90 at most (`--days`); at most 10 schedules per platform;
+  at most 2 scheduled runs in progress (more are skipped and recorded as `skipped`).
+- Nobody can approve during a scheduled run. `require_approval` actions and high-impact
+  faults are denied unless you pass `--approve STATEMENT`, which is recorded in every
+  run.
+- `cloud.schedule` in `lab.yaml` can hold `expression`, `days`, and `timezone` defaults.
+  Creating the schedule is still an explicit command.
+
 ## Cleanup
 
 After each run, the Janitor deletes resources tagged with the run's `run_id`, including

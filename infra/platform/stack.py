@@ -27,6 +27,9 @@ from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_scheduler as scheduler
+from aws_cdk import aws_stepfunctions as sfn
+from aws_cdk import aws_stepfunctions_tasks as sfn_tasks
 from constructs import Construct
 
 BUNDLE_DIR = Path(__file__).resolve().parents[2] / "build" / "runtime"
@@ -51,6 +54,8 @@ def deployment_names(deployment: str = "") -> dict[str, str]:
         "judge_runtime": f"cal_judge{under}",
         "sandbox": f"cal_customer_sandbox{under}",
         "browser": f"cal_customer_browser{under}",
+        "scheduled_run": f"CustomerAgentLabScheduledRun{dash}",
+        "schedule_group": f"customer-agent-lab{dash}",
     }
 
 
@@ -358,6 +363,126 @@ class PlatformStack(Stack):
         bucket.grant_read_write(customer_rt, "runs/*")
         bucket.grant_read(judge_rt, "runs/*")
         bucket.grant_put(judge_rt, "runs/*/report.*")
+        bucket.grant_put(judge_rt, "runs/*/judge_error.json")  # async judging (ADR 0014)
+
+        # --- Scheduled runs (ADR 0014) ---------------------------------------------------
+        sm_name = names["scheduled_run"]
+        sm_arn = f"arn:{self.partition}:states:{self.region}:{self.account}:stateMachine:{sm_name}"
+        orchestrator_fn = lambda_fn(
+            "ScheduledRunFunction",
+            "customer_agent_lab.lambdas.scheduled_run.handler",
+            None,
+            description="Steps of a scheduled cloud run (see scheduled_run.py)",
+            timeout=Duration.minutes(15),
+            memory_size=256,
+            environment={
+                "CAL_BUCKET": bucket.bucket_name,
+                "CAL_CUSTOMER_RUNTIME_ARN": customer_rt.agent_runtime_arn,
+                "CAL_JUDGE_RUNTIME_ARN": judge_rt.agent_runtime_arn,
+                "CAL_JANITOR_FUNCTION": janitor_fn.function_name,
+            },
+        )
+        bucket.grant_read(orchestrator_fn, "schedules/*")
+        bucket.grant_put(orchestrator_fn, "schedules/*/runs/*")
+        bucket.grant_read_write(orchestrator_fn, "runs/*")
+        janitor_fn.grant_invoke(orchestrator_fn)
+        orchestrator_fn.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                resources=[
+                    customer_rt.agent_runtime_arn,
+                    f"{customer_rt.agent_runtime_arn}/*",
+                    judge_rt.agent_runtime_arn,
+                    f"{judge_rt.agent_runtime_arn}/*",
+                ],
+            )
+        )
+        # By name, not by reference: the state machine refers to this function (no cycle).
+        orchestrator_fn.add_to_role_policy(
+            iam.PolicyStatement(actions=["states:ListExecutions"], resources=[sm_arn])
+        )
+
+        def step(action: str) -> sfn_tasks.LambdaInvoke:
+            payload = {"action": action, "state": sfn.JsonPath.object_at("$")}
+            if action == "start":
+                payload["state"] = {
+                    "schedule": sfn.JsonPath.string_at("$.schedule"),
+                    "state_machine_arn": sfn.JsonPath.string_at("$$.StateMachine.Id"),
+                }
+            return sfn_tasks.LambdaInvoke(
+                self,
+                f"Step-{action}",
+                lambda_function=orchestrator_fn,
+                payload=sfn.TaskInput.from_object(payload),
+                payload_response_only=True,
+                retry_on_service_exceptions=True,
+            )
+
+        record = step("record")
+        cleanup = step("cleanup").next(record)
+        done = sfn.Succeed(self, "Done")
+        record.next(done)
+
+        def catch(task: sfn_tasks.LambdaInvoke) -> sfn_tasks.LambdaInvoke:
+            task.add_catch(cleanup, result_path="$.error")
+            return task
+
+        poll_judge = catch(step("poll_judge"))
+        wait_judge = sfn.Wait(
+            self, "WaitForJudge", time=sfn.WaitTime.duration(Duration.seconds(60))
+        )
+        judge = catch(step("judge"))
+        judge.next(wait_judge)
+        wait_judge.next(poll_judge)
+        poll_judge.next(
+            sfn.Choice(self, "Judged?")
+            .when(sfn.Condition.string_equals("$.status", "judging"), wait_judge)
+            .otherwise(cleanup)
+        )
+        poll_run = catch(step("poll_run"))
+        wait_run = sfn.Wait(self, "WaitForRun", time=sfn.WaitTime.duration(Duration.minutes(2)))
+        wait_run.next(poll_run)
+        poll_run.next(
+            sfn.Choice(self, "Ran?")
+            .when(sfn.Condition.string_equals("$.status", "running"), wait_run)
+            .when(sfn.Condition.string_equals("$.status", "ran"), judge)
+            .otherwise(cleanup)
+        )
+        start = catch(step("start"))
+        start.next(
+            sfn.Choice(self, "Started?")
+            .when(sfn.Condition.string_equals("$.status", "skipped"), record)
+            .otherwise(wait_run)
+        )
+        state_machine = sfn.StateMachine(
+            self,
+            "ScheduledRun",
+            state_machine_name=sm_name,
+            definition_body=sfn.DefinitionBody.from_chainable(start),
+            timeout=Duration.hours(10),  # runtime lifetime (8 h) + judging + cleanup
+            logs=sfn.LogOptions(
+                destination=logs.LogGroup(
+                    self,
+                    "ScheduledRunLogs",
+                    retention=logs.RetentionDays.ONE_MONTH,
+                    removal_policy=RemovalPolicy.DESTROY,
+                ),
+                level=sfn.LogLevel.ERROR,
+            ),
+        )
+        schedule_group = scheduler.CfnScheduleGroup(
+            self, "ScheduleGroup", name=names["schedule_group"]
+        )
+        scheduler_role = iam.Role(
+            self,
+            "SchedulerRole",
+            description="Lets EventBridge Scheduler start scheduled runs, nothing else",
+            assumed_by=iam.ServicePrincipal(
+                "scheduler.amazonaws.com",
+                conditions={"StringEquals": {"aws:SourceAccount": self.account}},
+            ),
+        )
+        state_machine.grant_start_execution(scheduler_role)
 
         CfnOutput(self, "BucketName", value=bucket.bucket_name)
         CfnOutput(self, "CustomerRuntimeArn", value=customer_rt.agent_runtime_arn)
@@ -367,6 +492,9 @@ class PlatformStack(Stack):
         CfnOutput(self, "CustomerRoleArn", value=customer_role.role_arn)
         CfnOutput(self, "SigninFunctionName", value=signin_fn.function_name)
         CfnOutput(self, "JanitorFunctionName", value=janitor_fn.function_name)
+        CfnOutput(self, "ScheduledRunStateMachineArn", value=state_machine.state_machine_arn)
+        CfnOutput(self, "ScheduleGroupName", value=schedule_group.ref)
+        CfnOutput(self, "SchedulerRoleArn", value=scheduler_role.role_arn)
         # Principals a test-account stack must trust (infra/test_account).
         CfnOutput(self, "CustomerRuntimeRoleArn", value=customer_rt.role.role_arn)
         CfnOutput(self, "JanitorRoleArn", value=janitor_fn.role.role_arn)

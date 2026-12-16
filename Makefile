@@ -82,16 +82,16 @@ report: ## Re-render report.md from report.json without a model (RUN=..., defaul
 	@test -n "$(RUN)" || { echo "no runs found; set RUN=runs/<run_id>"; exit 1; }
 	$(CLI) report $(RUN)
 
-bundle: ## Build the AgentCore Runtime code bundle (Linux arm64) into build/runtime
+bundle: ## Build the AgentCore Runtime code bundle (Linux arm64) into build/runtime (cdk does this too)
 	$(UV) run python scripts/build_runtime_bundle.py
 
-cdk-synth: bundle ## Synthesize the platform stack
+cdk-synth: ## Synthesize the platform stack
 	$(CDK) synth --quiet
 
-cdk-diff: bundle ## Show what cdk-deploy would change
+cdk-diff: ## Show what cdk-deploy would change
 	$(CDK) diff
 
-cdk-deploy: bundle ## Deploy the platform stack (S3, runtimes, code interpreter, browser, Lambdas)
+cdk-deploy: ## Deploy the platform stack (S3, runtimes, code interpreter, browser, Lambdas)
 	$(CDK) deploy --require-approval broadening
 
 cloud-run: ## Run a test on AgentCore, judge it, and download it (needs MODEL)
