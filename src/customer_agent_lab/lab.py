@@ -406,6 +406,13 @@ def copy_bundle(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest, dirs_exist_ok=True)
 
 
+def has_builtin_rubric(purpose: str) -> bool:
+    from importlib import resources
+
+    rubric = resources.files("customer_agent_lab.agents.judge") / "rubrics" / f"{purpose}.md"
+    return rubric.is_file()
+
+
 def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     """What the schema cannot check: reference sizes, fault scripts, fixture dependencies,
     CLI tool definitions, endpoint overrides, service models. Raises ValueError."""
@@ -414,6 +421,16 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     from customer_agent_lab.tools.sandbox_tools import resolve_tools
 
     product, charter = product_view(settings), charter_view(settings)
+    if not settings.get("rubric") and not has_builtin_rubric(charter["purpose"]):
+        raise LabError(
+            f"purpose {charter['purpose']} has no built-in Judge rubric"
+            + (
+                " (demo recording needs its own design, ADR 0016)"
+                if charter["purpose"] == "demo"
+                else ""
+            )
+            + "; set rubric to a file of your own"
+        )
     references.resolve(directory, product, charter)
     faults.check(directory, product, charter)
     resolve_tools(product["target"].get("cli_tools", []))

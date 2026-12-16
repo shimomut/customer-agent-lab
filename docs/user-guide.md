@@ -246,6 +246,25 @@ Guidelines:
 A one-off or generated test is just another directory with a `lab.yaml` that holds the
 charter. Put it under the directory whose settings it should inherit.
 
+### Purpose: what kind of run this is
+
+`charter.purpose` (default `test`) picks the Customer Agent's opening, the Judge's
+rubric, and an extra section in the report
+([ADR 0016](decisions/0016-more-use-cases.md)):
+
+| Purpose | The agent | The report adds |
+|---|---|---|
+| `test` | tries to reach the goal as a customer | (findings only) |
+| `doc-review` | uses only the guide and records a `doc_gap` note wherever it falls short | *Documentation coverage*: each step the goal needed, and whether the guide covered it |
+| `reproduce` | reproduces the situation the charter describes | *Reproduction*: reproduced or not, conditions, minimal steps |
+| `workshop` | attends the workshop in order, with a `section` note at each section | *Workshop*: outcome, stuck points, and minutes per section |
+| `permission` | checks each `value_to_verify` ("listing buckets is allowed", "deleting other teams' buckets is denied") with probes that do no harm | *Permission checks*: expected and observed, with gaps first |
+
+For `permission`, write each expectation in `value_to_verify` as an action and the
+expected result. The agent probes with read-only calls, `--dry-run`, or resources it
+created, never anything else. An allowed action is still real, so keep the test account
+dedicated. `demo` has no built-in rubric yet: set `rubric` to your own file to use it.
+
 ### Fixtures are shortcuts, not boundaries
 
 A fixture is a CloudFormation stack the harness creates before the agent starts, for a

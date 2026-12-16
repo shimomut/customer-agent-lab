@@ -17,7 +17,7 @@ from strands.models import Model
 from strands.tools.executors import SequentialToolExecutor
 
 from customer_agent_lab import config, lab, references
-from customer_agent_lab.agents.judge.models import SEVERITY_ORDER, JudgeVerdict
+from customer_agent_lab.agents.judge.models import SEVERITY_ORDER, JudgeVerdict, verdict_model
 from customer_agent_lab.agents.judge.tools import RunEvidence, make_judge_tools
 from customer_agent_lab.evidence import utcnow
 
@@ -120,6 +120,7 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
    (the customer did not cause them, and did not see these items). Do not report a fault
    itself as a product bug. Judge how the product and the guide helped the customer
    notice the condition and recover from it.
+8. If the rubric has an Assessment section, fill in assessment exactly as it describes.
 """
 
 
@@ -160,6 +161,68 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
     return findings
 
 
+def _minutes(start: str, end: str) -> float:
+    from datetime import datetime
+
+    a = datetime.fromisoformat(start.replace("Z", "+00:00"))
+    b = datetime.fromisoformat(end.replace("Z", "+00:00"))
+    return round(max((b - a).total_seconds(), 0) / 60, 1)
+
+
+def _norm(text: str) -> str:
+    return " ".join("".join(c if c.isalnum() else " " for c in text.lower()).split())
+
+
+def section_times(manifest: dict[str, Any]) -> list[tuple[str, float]]:
+    """(section name, minutes) from the agent's ``section`` notes: each section lasts until
+    the next one starts, the last until the run ended (ADR 0016)."""
+    marks = [
+        (i["data"].get("detail", ""), i["recorded_at"])
+        for i in manifest["items"]
+        if i["kind"] == "note" and i["data"].get("kind") == "section"
+    ]
+    out = []
+    for n, (name, at) in enumerate(marks):
+        end = marks[n + 1][1] if n + 1 < len(marks) else manifest["ended_at"]
+        out.append((name, _minutes(at, end)))
+    return out
+
+
+def to_assessment(purpose: str, data: dict[str, Any], ev: RunEvidence) -> dict[str, Any]:
+    """The verdict's assessment for report.json: evidence numbers that exist only, and for
+    workshops the minutes per section from the section notes (code, not the model)."""
+
+    def clean(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            return {
+                k: [s for s in v if s in ev.items] if k == "evidence" else clean(v)
+                for k, v in obj.items()
+            }
+        if isinstance(obj, list):
+            return [clean(x) for x in obj]
+        return obj
+
+    data = clean(data)
+    if purpose == "workshop":
+        times = section_times(ev.manifest)
+        for section in data["workshop"]["sections"]:
+            key = _norm(section["name"])
+            match = next(
+                (m for name, m in times if key and (key in _norm(name) or _norm(name) in key)),
+                None,
+            )
+            if match is not None:
+                section["minutes"] = match
+        if times:
+            first = next(
+                i["recorded_at"]
+                for i in ev.manifest["items"]
+                if i["kind"] == "note" and i["data"].get("kind") == "section"
+            )
+            data["workshop"]["total_minutes"] = _minutes(first, ev.manifest["ended_at"])
+    return {"purpose": purpose, **data}
+
+
 def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
     """Judge one run and write report.json. Returns the report."""
     manifest = config.load("manifest", run_dir / "manifest.json")
@@ -180,7 +243,7 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
     result = agent(
         "Evaluate this run. The runner recorded this outcome reported by the customer "
         f"agent (a claim, not a fact): {manifest['outcome']}",
-        structured_output_model=JudgeVerdict,
+        structured_output_model=verdict_model(charter["purpose"]),
         limits={"turns": 60},
     )
     verdict = result.structured_output
@@ -211,6 +274,8 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
         ],
         "exploration": verdict.exploration.model_dump(),
     }
+    if (assessment := getattr(verdict, "assessment", None)) is not None:
+        report["assessment"] = to_assessment(charter["purpose"], assessment.model_dump(), ev)
     config.validate("report", report, source=f"{run_dir.name}/report.json")
     (run_dir / "report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

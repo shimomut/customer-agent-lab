@@ -5,60 +5,381 @@
   "description": "The Judge's verdict for one run. Each entry in findings must also validate against finding.schema.json.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["run_id", "judged_at", "judge", "goal_achieved", "goal_assessment", "findings", "needs_human_confirmation"],
+  "required": [
+    "run_id",
+    "judged_at",
+    "judge",
+    "goal_achieved",
+    "goal_assessment",
+    "findings",
+    "needs_human_confirmation"
+  ],
   "properties": {
-    "run_id": { "type": "string" },
-    "judged_at": { "type": "string" },
+    "run_id": {
+      "type": "string"
+    },
+    "judged_at": {
+      "type": "string"
+    },
     "judge": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["model", "rubric"],
+      "required": [
+        "model",
+        "rubric"
+      ],
       "properties": {
-        "model": { "type": "string" },
-        "rubric": { "type": "string", "description": "Rubric used, with its source: built-in, product, or charter." },
+        "model": {
+          "type": "string"
+        },
+        "rubric": {
+          "type": "string",
+          "description": "Rubric used, with its source: built-in, product, or charter."
+        },
         "references": {
           "type": "array",
           "description": "Judge-only reference files used (ADR 0009).",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "sha256"],
-            "properties": { "name": { "type": "string" }, "sha256": { "type": "string" } }
+            "required": [
+              "name",
+              "sha256"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            }
           }
         },
-        "usage": { "type": "object", "additionalProperties": { "type": "integer" } }
+        "usage": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
       }
     },
-    "goal_achieved": { "enum": ["yes", "partially", "no"] },
-    "goal_assessment": { "type": "string" },
+    "goal_achieved": {
+      "enum": [
+        "yes",
+        "partially",
+        "no"
+      ]
+    },
+    "goal_assessment": {
+      "type": "string"
+    },
     "value_assessment": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["value", "experienced", "notes"],
+        "required": [
+          "value",
+          "experienced",
+          "notes"
+        ],
         "properties": {
-          "value": { "type": "string" },
-          "experienced": { "enum": ["yes", "partially", "no", "not_tested"] },
-          "notes": { "type": "string" }
+          "value": {
+            "type": "string"
+          },
+          "experienced": {
+            "enum": [
+              "yes",
+              "partially",
+              "no",
+              "not_tested"
+            ]
+          },
+          "notes": {
+            "type": "string"
+          }
         }
       }
     },
-    "findings": { "type": "array", "items": { "type": "object" } },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
     "needs_human_confirmation": {
       "type": "array",
       "description": "IDs of critical/high findings that a human must confirm before they are final.",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "exploration": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "stuck_points": { "type": "array", "items": { "type": "string" } },
-        "guesses_beyond_guide": { "type": "array", "items": { "type": "string" } },
-        "agent_failures": { "type": "array", "items": { "type": "string" } },
-        "focus_coverage": { "type": "string" }
+        "stuck_points": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "guesses_beyond_guide": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agent_failures": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "focus_coverage": {
+          "type": "string"
+        }
       }
+    },
+    "assessment": {
+      "description": "Purpose-specific assessment (ADR 0016). Absent for purpose test.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purpose",
+            "doc_coverage"
+          ],
+          "properties": {
+            "purpose": {
+              "const": "doc-review"
+            },
+            "doc_coverage": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "step",
+                  "status"
+                ],
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "description": "A step the goal needed."
+                  },
+                  "status": {
+                    "enum": [
+                      "covered",
+                      "missing",
+                      "wrong",
+                      "unclear"
+                    ]
+                  },
+                  "guide_reference": {
+                    "type": "string"
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "description": "Evidence item numbers."
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purpose",
+            "reproduction"
+          ],
+          "properties": {
+            "purpose": {
+              "const": "reproduce"
+            },
+            "reproduction": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reproduced"
+              ],
+              "properties": {
+                "reproduced": {
+                  "enum": [
+                    "yes",
+                    "partially",
+                    "no"
+                  ]
+                },
+                "conditions": {
+                  "type": "string",
+                  "description": "What had to be true for it to happen."
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Minimal steps that reproduce it."
+                },
+                "differences": {
+                  "type": "string",
+                  "description": "How it differed from the report."
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "description": "Evidence item numbers."
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purpose",
+            "workshop"
+          ],
+          "properties": {
+            "purpose": {
+              "const": "workshop"
+            },
+            "workshop": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sections"
+              ],
+              "properties": {
+                "sections": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "outcome"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "outcome": {
+                        "enum": [
+                          "completed",
+                          "completed_with_workaround",
+                          "not_completed",
+                          "not_reached"
+                        ]
+                      },
+                      "minutes": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "From the agent's section notes (code, not the model)."
+                      },
+                      "stuck_points": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "notes": {
+                        "type": "string"
+                      },
+                      "evidence": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "description": "Evidence item numbers."
+                      }
+                    }
+                  }
+                },
+                "total_minutes": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purpose",
+            "permission_checks"
+          ],
+          "properties": {
+            "purpose": {
+              "const": "permission"
+            },
+            "permission_checks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "expected",
+                  "observed"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "expected": {
+                    "enum": [
+                      "allowed",
+                      "denied"
+                    ]
+                  },
+                  "observed": {
+                    "enum": [
+                      "allowed",
+                      "denied",
+                      "not_tested"
+                    ]
+                  },
+                  "probe": {
+                    "type": "string",
+                    "description": "How it was checked (read-only, dry run, own resource)."
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "description": "Evidence item numbers."
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

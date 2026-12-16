@@ -27,3 +27,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0013](0013-cascading-lab-yaml.md) | One cascading settings file (`lab.yaml`) instead of products and charters | accepted |
 | [0014](0014-scheduled-runs.md) | Scheduled cloud runs and a one-step platform deploy (M5) | proposed |
 | [0015](0015-aggregate-runs.md) | Aggregating repeated runs (M6) | proposed |
+| [0016](0016-more-use-cases.md) | More use cases: documentation review, reproduction, workshops, permissions (M7) | proposed |
