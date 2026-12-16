@@ -33,10 +33,8 @@ def test_env_var_names_follow_the_sdk_convention():
         "AWS_ENDPOINT_URL_CLOUDWATCH_LOGS": URL,
     }
     assert endpoints.env_var("elbv2") == "AWS_ENDPOINT_URL_ELASTIC_LOAD_BALANCING_V2"
-    # A model the SDK does not ship (#28) gives its own serviceId.
-    assert endpoints.env_vars({"newsvc": URL}, {"newsvc": "New Service"}) == {
-        "AWS_ENDPOINT_URL_NEW_SERVICE": URL
-    }
+    # A model the SDK does not ship (#28): the client name, whatever its serviceId.
+    assert endpoints.env_var("newsvc") == "AWS_ENDPOINT_URL_NEWSVC"
 
 
 class FakeBoto:

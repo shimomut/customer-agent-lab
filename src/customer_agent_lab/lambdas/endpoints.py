@@ -37,13 +37,11 @@ def check(overrides: dict[str, Any] | None) -> dict[str, str]:
     return out
 
 
-def env_var(service: str, service_id: str | None = None) -> str:
+def env_var(service: str) -> str:
     """The SDK/CLI service-specific variable, e.g. ``AWS_ENDPOINT_URL_CLOUDWATCH_LOGS`` for
-    ``logs``. It is named after the model's serviceId, not the CLI name: pass
-    ``service_id`` for a model the SDK does not ship (#28); otherwise botocore's own
-    name mapping is used."""
-    if service_id:
-        return "AWS_ENDPOINT_URL_" + service_id.replace(" ", "_").replace("-", "_").upper()
+    ``logs``. botocore derives it from the client name through its own static mapping,
+    without loading the model, so a model the SDK does not ship (#28) uses its client
+    name (checked with AWS CLI v2)."""
     try:
         from botocore import utils
     except ImportError:  # pragma: no cover - boto3 is always present where this runs
@@ -54,11 +52,8 @@ def env_var(service: str, service_id: str | None = None) -> str:
     return "AWS_ENDPOINT_URL_" + hyphenized.replace("-", "_").upper()
 
 
-def env_vars(
-    overrides: dict[str, str], service_ids: dict[str, str] | None = None
-) -> dict[str, str]:
-    ids = service_ids or {}
-    return {env_var(service, ids.get(service)): url for service, url in overrides.items()}
+def env_vars(overrides: dict[str, str]) -> dict[str, str]:
+    return {env_var(service): url for service, url in overrides.items()}
 
 
 def mask_pairs(overrides: dict[str, str]) -> list[tuple[str, str]]:
