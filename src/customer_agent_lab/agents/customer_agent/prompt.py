@@ -51,6 +51,11 @@ def build_system_prompt(
             "\n- You can also write and run small scripts (run_script), as a customer "
             "would, e.g. to poll a status over time or summarize long output."
         )
+    if product["target"].get("node_commands"):
+        script_text += (
+            "\n- Where the guide has you open a shell on a node (aws ssm start-session), "
+            "run each command with run_on_node instead; every call is its own session."
+        )
     files_text = ""
     if workspace_files:
         files_text = (

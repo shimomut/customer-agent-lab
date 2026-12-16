@@ -152,6 +152,88 @@
           "type": "boolean",
           "default": false,
           "description": "Let the Customer Agent run its own bash/python scripts in the sandbox (AgentCore backend only; ADR 0007)."
+        },
+        "node_commands": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "document",
+            "allowed_commands"
+          ],
+          "description": "Let the Customer Agent run commands on instances and cluster nodes through Session Manager with run_on_node (ADR 0017). Each call starts one session with this InteractiveCommands Session document and passes the command as its command parameter. The harness allows one plain command per call, from allowed_commands only.",
+          "properties": {
+            "document": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{3,128}$",
+              "description": "Name of an InteractiveCommands Session document in the test account with one String parameter named command (see the user guide)."
+            },
+            "allowed_commands": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"
+              },
+              "description": "Programs the agent may run on a node (the first word of the command). Shells, su/sudo, env/printenv, and remote shells are never allowed."
+            },
+            "denied_options": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Options rejected for every program."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 900,
+              "default": 120,
+              "description": "Time limit for one session."
+            },
+            "plugin": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "url",
+                "sha256"
+              ],
+              "description": "Where the AgentCore sandbox downloads the Session Manager plugin (Linux arm64), verified with SHA-256. Required on the agentcore backend; locally the operator's installed plugin is used.",
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Version, for the record. The url and sha256 pin what is installed."
+                },
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://",
+                  "description": "HTTPS download URL of the binary, or of a .tar.gz or .zip archive that contains it. Use the project's official release URL."
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-fA-F]{64}$",
+                  "description": "SHA-256 of the download. Installation fails if it does not match."
+                },
+                "archive_member": {
+                  "type": "string",
+                  "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/+-]+$",
+                  "description": "Path of the binary inside the archive, when url is an archive (.zip by suffix, else .tar.gz)."
+                }
+              }
+            }
+          },
+          "examples": [
+            {
+              "document": "CustomerAgentLab-NodeCommand",
+              "allowed_commands": [
+                "nvidia-smi",
+                "sinfo",
+                "squeue",
+                "df"
+              ]
+            }
+          ]
         }
       },
       "description": "Where the Customer Agent acts: account, region, and what it has installed."

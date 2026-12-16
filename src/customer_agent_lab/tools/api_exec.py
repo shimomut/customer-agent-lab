@@ -58,6 +58,9 @@ DENIED_OPERATIONS = frozenset(
         ("iam", "create-login-profile"),
     }
 )
+# Interactive sessions would wait for a terminal until the timeout (#23). Commands on a
+# node go through run_on_node when the product sets target.node_commands (ADR 0017).
+INTERACTIVE_OPERATIONS = frozenset({("ssm", "start-session"), ("ecs", "execute-command")})
 DENIED_OPTIONS = frozenset({"--profile", "--debug"})
 LOCAL_PATH_S3_COMMANDS = frozenset({"cp", "mv", "sync"})
 MAX_OUTPUT_TO_MODEL = 6000
@@ -173,6 +176,12 @@ def parse_and_check(command: str, workspace: Path, tools: Any = ()) -> list[str]
     if (service, "*") in DENIED_OPERATIONS or (service, operation) in DENIED_OPERATIONS:
         raise CommandRejected(
             f"'aws {service} {operation}' returns credentials and is not available"
+        )
+
+    if (service, operation) in INTERACTIVE_OPERATIONS:
+        raise CommandRejected(
+            f"'aws {service} {operation}' opens an interactive session, which run_cli cannot "
+            "drive; use run_on_node if it is available"
         )
 
     for arg in argv[1:]:
