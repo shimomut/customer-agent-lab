@@ -62,6 +62,10 @@ target:
   resource_name_prefix: cal
   # CLI tools besides the AWS CLI: kubectl, helm, or your own definition (ADR 0010).
   # cli_tools: [kubectl]
+  # Commands on instances and cluster nodes through Session Manager (ADR 0017).
+  # node_commands:
+  #   document: CustomerAgentLab-NodeCommand
+  #   allowed_commands: [nvidia-smi, sinfo]
   # Non-public stage endpoints (service -> https URL). Set these only in a lab.yaml
   # outside the repository (D13).
   # endpoint_overrides:

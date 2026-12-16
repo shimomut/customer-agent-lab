@@ -29,6 +29,7 @@ from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_cust
 from customer_agent_lab.agents.customer_agent.prompt import build_task
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
 from customer_agent_lab.lambdas import endpoints, service_models
+from customer_agent_lab.tools import node_command
 from customer_agent_lab.tools.api_exec import LocalSubprocessRunner, make_api_tool, make_file_tool
 from customer_agent_lab.tools.browser import PlaywrightBrowser, make_browser_tool
 from customer_agent_lab.tools.console import (
@@ -487,6 +488,7 @@ def _run_once(
     guide = Guide(allowed, inputs, http, store)
     backend: Backend | None = None
     cli_tools = resolve_tools(product["target"].get("cli_tools", []))  # checked in run_charter
+    node_policy = node_command.policy_from(product["target"].get("node_commands"))
     try:
         backend = _make_backend(
             opts,
@@ -495,6 +497,7 @@ def _run_once(
             allowed,
             customer,
             cli_tools,
+            node_policy,
             # Sessions start before the fixtures; the agent's budget starts after them.
             (product["budget"]["max_minutes_per_run"] + _setup_minutes(inputs, product, charter))
             * 60,
@@ -536,6 +539,8 @@ def _run_once(
             *make_journal_tools(store, state, opts.approvals),
             make_wait_tool(store, time_limit.seconds_left),
         ]
+        if node_policy is not None:
+            tools.append(node_command.make_node_tool(backend.command_runner, store, node_policy))
         if product["target"].get("allow_scripts"):
             if backend.name == "agentcore":
                 tools.append(make_script_tool(backend.command_runner, store))
@@ -717,6 +722,7 @@ def _make_backend(
     allowed: list[str],
     customer: Customer,
     cli_tools: list[CliTool],
+    node_policy: node_command.NodePolicy | None,
     budget_seconds: int,
 ) -> Backend:
     masker = store.masker
@@ -725,6 +731,8 @@ def _make_backend(
         missing = [t.name for t in cli_tools if shutil.which(t.name) is None]
         if missing:
             raise RunError(f"CLI tools not found on PATH for the local backend: {missing}")
+        if node_policy is not None and shutil.which(node_command.PLUGIN) is None:
+            raise RunError(f"node_commands needs {node_command.PLUGIN} on PATH")
         browser = PlaywrightBrowser(
             allowed,
             mask_pairs=masker.pairs,
@@ -745,6 +753,11 @@ def _make_backend(
     if not opts.code_interpreter_id:
         raise RunError("the agentcore backend needs a code interpreter id")
     ac_region = opts.agentcore_region or region
+    sandbox_tools = list(cli_tools)
+    if node_policy is not None:
+        if node_policy.plugin is None:
+            raise RunError("node_commands.plugin is required on the agentcore backend")
+        sandbox_tools.append(node_policy.plugin)
     # Sessions outlive the run's time budget a little, so cleanup steps still work.
     session_seconds = min(budget_seconds + 1800, 8 * 3600)
     runner = CodeInterpreterRunner(
@@ -753,7 +766,7 @@ def _make_backend(
         region,
         session_timeout_seconds=session_seconds,
         credentials=customer.env,
-        cli_tools=cli_tools,
+        cli_tools=sandbox_tools,
         extra_env=customer.endpoint_env,
         service_models=service_models.files(customer.models_dir) if customer.models_dir else None,
     )

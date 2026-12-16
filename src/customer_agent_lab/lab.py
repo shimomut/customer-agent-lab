@@ -418,6 +418,7 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     CLI tool definitions, endpoint overrides, service models. Raises ValueError."""
     from customer_agent_lab import faults, fixtures, references
     from customer_agent_lab.lambdas import endpoints, service_models
+    from customer_agent_lab.tools import node_command
     from customer_agent_lab.tools.sandbox_tools import resolve_tools
 
     product, charter = product_view(settings), charter_view(settings)
@@ -434,6 +435,10 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     references.resolve(directory, product, charter)
     faults.check(directory, product, charter)
     resolve_tools(product["target"].get("cli_tools", []))
+    try:
+        node_command.policy_from(product["target"].get("node_commands"))
+    except (ValueError, KeyError) as e:
+        raise LabError(str(e)) from e
     try:
         endpoints.check(product["target"].get("endpoint_overrides"))
         if models := product["target"].get("service_models"):
