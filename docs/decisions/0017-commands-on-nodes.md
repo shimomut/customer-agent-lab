@@ -97,10 +97,22 @@ Each call works like this:
 - Code Interpreter runs one command per `executeCommand` call. Keeping a process alive
   between tool calls is not documented.
 
-## Open questions (verify before acceptance)
+## Verified (2026-12-16)
 
-- A run against real nodes, on AgentCore and locally: the plugin's websocket from the
-  sandbox, the prompt on current HyperPod AMIs, and timing with many nodes.
+On a HyperPod Slurm cluster (controller and login nodes):
+
+- **Locally:** the helper ran `sinfo` on both nodes, found through `hyperpod:<cluster>`.
+- **In the AgentCore sandbox:** `CodeInterpreterRunner` installed the pinned plugin from
+  the `.deb` and wrote the helper. The helper opened sessions to both nodes in parallel,
+  each in about 2 seconds, and returned the outputs of `hostname`, `uptime`, and `sinfo`.
+  It also returned exit code 1 for an invalid option.
+- **A full local run with the agent:** the shared account's protection of that cluster
+  (ADR 0008) denied `ssm:StartSession`. The plugin's AccessDenied came back per node, and
+  the agent stopped without working around it.
+
+## Open questions
+
+- A full cloud run with the agent, after the platform is deployed with this change.
 - Which other node kinds products need (for example ECS Exec), as further selectors.
 
 ## Consequences
