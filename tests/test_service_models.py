@@ -58,10 +58,10 @@ def test_check_reports_each_model(tmp_path):
 @pytest.mark.parametrize(
     "setup, match",
     [
-        (lambda r: (r / "calfake" / "v1").mkdir(parents=True), "no <service>"),
+        (lambda r: (r / "calfake" / "v1").mkdir(parents=True), "no model found"),
         (lambda r: write_models(r, version="v1"), "YYYY-MM-DD"),
         (lambda r: write_models(r, model={"metadata": {}, "operations": {}}), "serviceId"),
-        (lambda r: (r / "README.md").write_text("x"), "is not <service>"),
+        (lambda r: (r / "README.md").write_text("x"), "is neither"),
         (
             lambda r: (write_models(r) / "calfake" / "2026-01-01" / "notes.txt").write_text("x"),
             "unexpected file",
@@ -112,10 +112,8 @@ def test_bundle_copies_models_with_sha256(tmp_path):
 def test_bundle_check_rejects_a_bad_layout(tmp_path):
     test = _test_dir(tmp_path / "t")
     write_models(test / "models", version="latest")
-    dest = tmp_path / "inputs"
-    lab.bundle(lab.load(test), dest)
     with pytest.raises(lab.LabError, match="YYYY-MM-DD"):
-        lab.check_bundle(dest, lab.read_bundle(dest))
+        lab.bundle(lab.load(test), tmp_path / "inputs")
 
 
 def test_judge_only_files_cannot_hide_in_the_models(tmp_path):
@@ -248,3 +246,46 @@ def test_report_names_services_and_versions_only():
     }
     text = render(manifest, _report([]))
     assert "- Service models: calfake (2026-01-01)" in text and "0" * 64 not in text
+
+
+def test_a_provided_model_file_is_laid_out(tmp_path):
+    test = _test_dir(tmp_path / "t", "calfake-2026-01-01.normal.json")
+    (test / "calfake-2026-01-01.normal.json").write_text(json.dumps(MODEL))
+    dest = tmp_path / "inputs"
+    settings = lab.bundle(lab.load(test), dest)
+    assert settings["target"]["service_models"] == "service_models"
+    laid_out = dest / "service_models" / "calfake" / "2026-01-01" / "service-2.json"
+    assert json.loads(laid_out.read_text()) == MODEL
+    lab.check_bundle(dest, lab.read_bundle(dest))
+    sources = json.loads((dest / "sources.json").read_text())["files"]
+    assert {"path": "service_models/", "source": "calfake-2026-01-01.normal.json"} in sources
+
+
+def test_a_directory_may_mix_provided_files_and_the_botocore_layout(tmp_path):
+    root = write_models(tmp_path / "models", service="other")
+    (root / "calfake-2026-01-01.normal.json").write_text(json.dumps(MODEL))
+    other = {**MODEL, "metadata": {**MODEL["metadata"], "serviceId": "Other"}}
+    (root / "other" / "2026-01-01" / "service-2.json").write_text(json.dumps(other))
+    assert sorted(m["service"] for m in service_models.check(root)) == ["calfake", "other"]
+    assert "calfake/2026-01-01/service-2.json" in service_models.files(root)
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "reason"),
+    [
+        ("calfake.normal.json", MODEL, "is not <service>-<YYYY-MM-DD>"),
+        ("calfake-2025-01-01.normal.json", MODEL, "apiVersion 2026-01-01"),
+        ("calfake-2026-01-01.normal.json", {"operations": {}}, "serviceId"),
+    ],
+)
+def test_provided_file_errors(tmp_path, name, content, reason):
+    (tmp_path / name).write_text(json.dumps(content))
+    with pytest.raises(service_models.ServiceModelError, match=reason):
+        service_models.check(tmp_path / name)
+
+
+def test_two_files_for_the_same_model_are_rejected(tmp_path):
+    root = write_models(tmp_path / "models")
+    (root / "calfake-2026-01-01.normal.json").write_text(json.dumps(MODEL))
+    with pytest.raises(service_models.ServiceModelError, match="two files"):
+        service_models.check(root)

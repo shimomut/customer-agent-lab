@@ -309,18 +309,28 @@ class _Copier:
         self.files.append({"path": rel, "source": self.label(path), "sha256": _sha256(target)})
         return rel
 
-    def tree(self, src: str, rel: str, what: str, hash_files: bool = False) -> str:
+    def service_models(self, src: str) -> str:
+        """target.service_models in the botocore layout, whatever form the source has."""
+        from customer_agent_lab.lambdas import service_models
+
+        rel = BUNDLE_SERVICE_MODELS
+        try:
+            written = service_models.write_layout(Path(src), self.dest / rel)
+        except service_models.ServiceModelError as e:
+            raise LabError(str(e)) from e
+        self.used.add(rel)
+        self.files.append({"path": rel + "/", "source": self.label(Path(src))})
+        for f in sorted(written):
+            self.files.append({"path": f.relative_to(self.dest).as_posix(), "sha256": _sha256(f)})
+        return rel
+
+    def tree(self, src: str, rel: str, what: str) -> str:
         path = Path(src)
         if not path.is_dir():
             raise LabError(f"{what} not found: {path}")
         shutil.copytree(path, self.dest / rel, dirs_exist_ok=False)
         self.used.add(rel)
         self.files.append({"path": rel + "/", "source": self.label(path) + "/"})
-        if hash_files:
-            for f in sorted((self.dest / rel).rglob("*")):
-                if f.is_file():
-                    sub = f.relative_to(self.dest).as_posix()
-                    self.files.append({"path": sub, "sha256": _sha256(f)})
         return rel
 
 
@@ -350,9 +360,7 @@ def bundle(lab: Lab, dest: Path) -> dict[str, Any]:
         ws = settings["workspace"]  # the agent sees the files under the folder's own name
         settings["workspace"] = c.tree(ws, f"{BUNDLE_WORKSPACE}/{Path(ws).name}", "workspace")
     if models := settings["target"].get("service_models"):
-        settings["target"]["service_models"] = c.tree(
-            models, BUNDLE_SERVICE_MODELS, "target.service_models", hash_files=True
-        )
+        settings["target"]["service_models"] = c.service_models(models)
     if settings.get("rubric"):
         settings["rubric"] = c.file(settings["rubric"], BUNDLE_RUBRIC, "rubric")
     if settings.get("references"):
