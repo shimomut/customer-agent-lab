@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker>
+<marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker>
+</defs>
+<rect width="1600" height="900" fill="#FFFFFF"/>
+<text x="30" y="48" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="bold" fill="#111827">customer-agent-lab: accounts, agents, and users</text>
+<text x="30" y="76" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#4B5563">Two agents on Amazon Bedrock AgentCore in the platform account act as a customer in a separate test account; ordinary code does setup and cleanup.</text>
+<text x="30" y="112" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Users and their interfaces</text>
+<rect x="30" y="122" width="310" height="250" rx="8" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="40" y="142" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Test author</text>
+<text x="40" y="157.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab CLI</text>
+<text x="40" y="175.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  (uv tool install, at the platform&#x27;s tag)</text>
+<text x="40" y="193.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• new / validate / show   write lab.yaml</text>
+<text x="40" y="211.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• run                     local run</text>
+<text x="40" y="229.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• cloud run / tail / fetch</text>
+<text x="40" y="247.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• judge / report / aggregate</text>
+<text x="40" y="265.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• cloud schedule create   (ADR 0014)</text>
+<text x="40" y="283.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• cleanup                 local Janitor</text>
+<text x="40" y="301.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• skill → coding agent writes tests</text>
+<text x="40" y="319.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">No repository clone needed (ADR 0012)</text>
+<rect x="30" y="386" width="310" height="92" rx="8" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="40" y="406" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Test-account owner</text>
+<text x="40" y="421.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">CLI: test-account template</text>
+<text x="40" y="438.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">AWS CLI: aws cloudformation deploy</text>
+<text x="40" y="455.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">→ roles + Budget in the test account</text>
+<rect x="30" y="492" width="310" height="112" rx="8" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="40" y="512" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Platform operator</text>
+<text x="40" y="527.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">Repository clone at a release tag</text>
+<text x="40" y="544.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">make cdk-diff / cdk-deploy</text>
+<text x="40" y="561.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">make test-account-deploy</text>
+<text x="40" y="578.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">make cloud-cleanup / cloud-sweep</text>
+<rect x="30" y="618" width="310" height="92" rx="8" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="40" y="638" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Feature team (report reader)</text>
+<text x="40" y="653.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">report.md / report.json, aggregate</text>
+<text x="40" y="670.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">Confirms critical and high findings</text>
+<text x="40" y="687.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">before they are final</text>
+<rect x="30" y="724" width="310" height="146" rx="8" fill="#F6F6F6" stroke="#9AA3AD" stroke-width="1.5"/>
+<text x="40" y="744" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#9AA3AD" text-anchor="start" xml:space="preserve">Local run (author&#x27;s machine)</text>
+<text x="40" y="759.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab run &lt;test-dir&gt;</text>
+<text x="40" y="776.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• Playwright browser, policy-checked</text>
+<text x="40" y="793.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  subprocess for aws / kubectl / helm</text>
+<text x="40" y="810.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• Bedrock via the platform profile</text>
+<text x="40" y="827.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• acts in the test account (target profile)</text>
+<text x="40" y="844.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">• evidence in ./runs/&lt;run_id&gt;/</text>
+<rect x="370" y="96" width="720" height="774" rx="12" fill="#EEF4FB" stroke="#2F6DB5" stroke-width="2.5"/>
+<text x="386" y="122" font-family="Helvetica, Arial, sans-serif" font-size="20" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Platform account</text>
+<text x="386" y="142" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#374151" text-anchor="start" xml:space="preserve">CDK stack CustomerAgentLabPlatform[-&lt;name&gt;]  (infra/platform)</text>
+<rect x="640" y="158" width="435" height="240" rx="10" fill="#FFFFFF" stroke="#2F6DB5" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="652" y="178" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Amazon Bedrock AgentCore</text>
+<rect x="652" y="190" width="195" height="92" rx="8" fill="#EAF6F6" stroke="#1F8A8A" stroke-width="1.5"/>
+<text x="662" y="210" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#1F8A8A" text-anchor="start" xml:space="preserve">Customer Agent</text>
+<text x="662" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">AgentCore Runtime · Strands</text>
+<text x="662" y="241.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">pursues the charter&#x27;s goal</text>
+<text x="662" y="257.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">through APIs and the browser</text>
+<rect x="652" y="296" width="195" height="92" rx="8" fill="#F5EEFA" stroke="#7B4BA6" stroke-width="1.5"/>
+<text x="662" y="316" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7B4BA6" text-anchor="start" xml:space="preserve">Judge</text>
+<text x="662" y="331.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">AgentCore Runtime · Strands</text>
+<text x="662" y="346.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">sees charter, guide, rubric,</text>
+<text x="662" y="361.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">evidence only — never the agent (D3)</text>
+<rect x="870" y="190" width="195" height="92" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="880" y="210" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Code Interpreter</text>
+<text x="880" y="225.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">custom sandbox</text>
+<text x="880" y="240.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">run_cli · run_script · run_on_nodes</text>
+<text x="880" y="255.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">aws / kubectl / helm / SSM</text>
+<rect x="870" y="296" width="195" height="92" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="880" y="316" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Browser</text>
+<text x="880" y="331.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">custom AgentCore Browser</text>
+<text x="880" y="346.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">use_browser (CDP)</text>
+<text x="880" y="361.0" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="start" xml:space="preserve">console + allowed doc sites</text>
+<polyline points="847,230 868,230" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<polyline points="847,262 858,262 858,330 868,330" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="386" y="158" width="236" height="82" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="396" y="178" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Amazon Bedrock</text>
+<text x="396" y="193.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">models for both agents</text>
+<text x="396" y="209.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">IDs from configuration (D7)</text>
+<rect x="386" y="254" width="236" height="144" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="396" y="274" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">S3 data bucket</text>
+<text x="396" y="289.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">runs/&lt;run_id&gt;/</text>
+<text x="396" y="306.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  inputs/   bundle from the CLI</text>
+<text x="396" y="323.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  evidence, manifest.json</text>
+<text x="396" y="340.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  report.json, report.md</text>
+<text x="396" y="357.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">schedules/&lt;name&gt;/</text>
+<polyline points="624,205 650,205" fill="none" stroke="#4B5563" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a1)" marker-start="url(#a0)"/>
+<polyline points="652,270 624,270" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="636" y="262" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#374151" text-anchor="middle" xml:space="preserve">evidence</text>
+<polyline points="624,345 650,345" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)" marker-start="url(#a0)"/>
+<text x="626" y="372" font-family="Helvetica, Arial, sans-serif" font-size="10" font-style="italic" fill="#374151" text-anchor="start" xml:space="preserve">reads /</text>
+<text x="626" y="384" font-family="Helvetica, Arial, sans-serif" font-size="10" font-style="italic" fill="#374151" text-anchor="start" xml:space="preserve">writes</text>
+<rect x="386" y="414" width="236" height="100" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="396" y="434" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Sign-in URL Lambda</text>
+<text x="396" y="449.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">console federation URL for</text>
+<text x="396" y="465.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">sign_in_to_console;</text>
+<text x="396" y="481.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">never shown to the model</text>
+<rect x="640" y="414" width="210" height="100" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="650" y="434" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">IAM</text>
+<text x="650" y="449.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">CustomerRole (same-account</text>
+<text x="650" y="465.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  mode; tag-enforced, D12)</text>
+<text x="650" y="481.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">SchedulerRole</text>
+<rect x="866" y="414" width="209" height="100" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="876" y="434" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Janitor Lambda</text>
+<text x="876" y="449.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">deletes by run_id tag</text>
+<text x="876" y="465.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">after each run, and a TTL</text>
+<text x="876" y="481.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">sweep every 6 h (EventBridge)</text>
+<rect x="386" y="530" width="689" height="118" rx="10" fill="#FFFFFF" stroke="#2F6DB5" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="398" y="552" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Scheduled runs (ADR 0014)</text>
+<rect x="398" y="566" width="96" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="446.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">EventBridge</text>
+<text x="446.0" y="599" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">Scheduler</text>
+<polyline points="495,589 507,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="508" y="566" width="96" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="556.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">Step Functions</text>
+<text x="556.0" y="599" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">ScheduledRun</text>
+<polyline points="605,589 617,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="618" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="649.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">start</text>
+<polyline points="681,589 693,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="694" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="725.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">poll_run</text>
+<polyline points="757,589 769,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="770" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="801.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">judge</text>
+<polyline points="833,589 845,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="846" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="877.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">poll_judge</text>
+<polyline points="909,589 921,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="922" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="953.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">cleanup</text>
+<polyline points="985,589 997,589" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="998" y="566" width="62" height="46" rx="6" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="1029.0" y="585" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1F2933" text-anchor="middle" xml:space="preserve">record</text>
+<text x="398" y="634" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#374151" text-anchor="start" xml:space="preserve">One orchestrator Lambda runs every step; at most 2 scheduled runs at a time</text>
+<rect x="386" y="664" width="689" height="190" rx="10" fill="#F6F6F6" stroke="#9AA3AD" stroke-width="1.5"/>
+<text x="398" y="686" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">Cloud run flow</text>
+<text x="398" y="710" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">①  cloud run uploads the inputs bundle → s3://&lt;bucket&gt;/runs/&lt;run_id&gt;/inputs/</text>
+<text x="398" y="732" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">②  InvokeAgentRuntime → Customer Agent (assumes the test account&#x27;s customer role)</text>
+<text x="398" y="754" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">③  Customer Agent works in the sandbox and browser, saves evidence + manifest.json</text>
+<text x="398" y="776" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">④  InvokeAgentRuntime → Judge reads only charter, guide, rubric, evidence → report.*</text>
+<text x="398" y="798" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">⑤  Janitor removes the run&#x27;s tagged resources    ⑥  cloud fetch / tail → author</text>
+<text x="398" y="820" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#1F2933" text-anchor="start" xml:space="preserve">The two agents never talk to each other: evidence is the only hand-off (D3).</text>
+<rect x="1120" y="96" width="450" height="774" rx="12" fill="#FDF3E8" stroke="#C96F1A" stroke-width="2.5"/>
+<text x="1136" y="122" font-family="Helvetica, Arial, sans-serif" font-size="20" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Test account</text>
+<text x="1136" y="142" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#374151" text-anchor="start" xml:space="preserve">dedicated per product; deployed from infra/test_account</text>
+<rect x="1136" y="158" width="418" height="356" rx="10" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1148" y="180" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Standing resources (one stack)</text>
+<rect x="1148" y="192" width="394" height="86" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
+<text x="1158" y="212" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">customer-agent-lab-customer role</text>
+<text x="1158" y="227.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-like permissions + guardrails policy</text>
+<text x="1158" y="243.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">assumed by the Customer Agent / local runner</text>
+<text x="1158" y="259.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">per command; tags product + run_id required</text>
+<rect x="1148" y="292" width="394" height="100" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
+<text x="1158" y="312" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">AWS Budget</text>
+<text x="1158" y="327.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">monthly hard limit for spending</text>
+<text x="1158" y="343.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">(budget.max_usd_per_run is only told</text>
+<text x="1158" y="359.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve"> to the agent)</text>
+<rect x="1148" y="406" width="394" height="96" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
+<text x="1158" y="426" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">customer-agent-lab-janitor role</text>
+<text x="1158" y="441.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">assumed by the Janitor Lambda;</text>
+<text x="1158" y="457.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">deletes buckets, HyperPod clusters, and</text>
+<text x="1158" y="473.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">CloudFormation stacks by run_id tag</text>
+<rect x="1136" y="530" width="418" height="214" rx="10" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1148" y="552" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Per run  (tagged product + run_id)</text>
+<rect x="1148" y="564" width="394" height="54" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="1158" y="584" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Fixtures</text>
+<text x="1158" y="599.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">CloudFormation stacks created before the agent starts</text>
+<rect x="1148" y="624" width="394" height="54" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="1158" y="644" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Resources the agent creates</text>
+<text x="1158" y="659.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">names &lt;prefix&gt;-*, created with the required tags</text>
+<rect x="1148" y="684" width="394" height="54" rx="8" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="1158" y="704" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7A8796" text-anchor="start" xml:space="preserve">Faults</text>
+<text x="1158" y="719.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">injected by the harness during the run; hidden from the agent</text>
+<rect x="1136" y="760" width="418" height="94" rx="8" fill="#F6F6F6" stroke="#9AA3AD" stroke-width="1.5"/>
+<text x="1146" y="780" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#9AA3AD" text-anchor="start" xml:space="preserve">Product under test</text>
+<text x="1146" y="795.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">public AWS endpoints and the AWS console</text>
+<text x="1146" y="811.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">(non-public stages only via endpoint_overrides</text>
+<text x="1146" y="827.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve"> set outside the repository, D13)</text>
+<polyline points="1065,236 1146,236" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="1105" y="228" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#374151" text-anchor="middle" xml:space="preserve">AssumeRole</text>
+<polyline points="1065,342 1105,342 1105,800 1134,800" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<polyline points="1075,470 1146,470" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="1110" y="462" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#374151" text-anchor="middle" xml:space="preserve">AssumeRole</text>
+<polyline points="340,300 384,300" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<text x="362" y="282" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#374151" text-anchor="middle" xml:space="preserve">cloud</text>
+<text x="362" y="295" font-family="Helvetica, Arial, sans-serif" font-size="11" font-style="italic" fill="#374151" text-anchor="middle" xml:space="preserve">run</text>
+</svg>

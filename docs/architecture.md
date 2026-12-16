@@ -3,6 +3,12 @@
 This page describes the architecture as built. See [design.md](design.md) for purpose and
 principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding decisions.
 
+![Overview: users, the platform account, and the test account](slides/architecture-0-overview.svg)
+
+In more detail: the resources in each account and the interface each user works with.
+
+![Accounts, agents, and users](slides/architecture-1-accounts.svg)
+
 ## Components
 
 | Component | Kind | Role |
@@ -40,6 +46,8 @@ principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding
 | `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |
 
 ## Settings and run inputs (ADR 0013)
+
+![Test definitions: cascading lab.yaml](slides/architecture-2-lab-yaml.svg)
 
 `lab.py` merges the `lab.yaml` files from a test directory's parents down to it (child
 wins), resolves paths against the file that sets them, and checks the result

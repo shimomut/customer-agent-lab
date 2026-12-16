@@ -12,6 +12,8 @@ goal in mind, and independently evaluates the results.
 Built on [Strands Agents](https://strandsagents.com/) and
 [Amazon Bedrock AgentCore](https://aws.amazon.com/bedrock/agentcore/).
 
+![Overview: users, the platform account, and the test account](docs/slides/architecture-0-overview.svg)
+
 > **Status:** early development (milestones M1-M4: local and AgentCore runs, Judge, reports, console sign-in, and cleanup).
 > See [docs/design.md](docs/design.md) for the design, [docs/architecture.md](docs/architecture.md)
 > for how it is built, and [GitHub Issues](https://github.com/shimomut/customer-agent-lab/issues) for the roadmap.
@@ -195,7 +197,7 @@ src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidenc
 schemas/                  JSON Schema for lab.yaml, finding, manifest, report
 products/example/         Sample lab.yaml settings and two tests
 tests/                    Unit tests
-docs/                     Design, architecture, user guide, decision records
+docs/                     Design, architecture, user guide, decision records, diagrams (slides/)
 infra/platform/           CDK app for the AgentCore platform (runtimes, Lambdas)
 scripts/                  Runtime bundle builder, helpers
 ```

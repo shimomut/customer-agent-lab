@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+<defs>
+<marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker>
+<marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4B5563"/></marker>
+</defs>
+<rect width="1600" height="900" fill="#FFFFFF"/>
+<text x="30" y="48" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="bold" fill="#111827">customer-agent-lab: test definitions (lab.yaml)</text>
+<text x="30" y="76" font-family="Helvetica, Arial, sans-serif" font-size="14" fill="#4B5563">Settings cascade down a directory tree; each run copies the merged result into one self-contained inputs bundle.</text>
+<text x="30" y="112" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">Directory tree: one lab.yaml per level (ADR 0013)</text>
+<rect x="30" y="122" width="500" height="400" rx="10" fill="#F6F6F6" stroke="#9AA3AD" stroke-width="1.5"/>
+<text x="46" y="150" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">my-campaign/</text>
+<text x="300" y="150" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">outside the repo: private values</text>
+<text x="46" y="174" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">├── lab.yaml</text>
+<text x="300" y="174" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">run / cloud profiles, model,</text>
+<text x="46" y="198" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">│</text>
+<text x="300" y="198" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">account_role_arn, stage</text>
+<text x="46" y="222" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">└── my-product/</text>
+<text x="46" y="246" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    ├── lab.yaml</text>
+<text x="300" y="246" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">product, guide, target, budget,</text>
+<text x="46" y="270" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    │</text>
+<text x="300" y="270" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">tags, shared fixtures and faults</text>
+<text x="46" y="294" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    ├── agent_method.md</text>
+<text x="300" y="294" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">working_method</text>
+<text x="46" y="318" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    ├── fixtures/  faults/</text>
+<text x="300" y="318" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">parameter files, fault scripts</text>
+<text x="46" y="342" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    ├── first-run/</text>
+<text x="300" y="342" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4E8A3A" text-anchor="start" xml:space="preserve">← a test</text>
+<text x="46" y="366" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    │   └── lab.yaml</text>
+<text x="300" y="366" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">charter only</text>
+<text x="46" y="390" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">    └── share-a-file/</text>
+<text x="300" y="390" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4E8A3A" text-anchor="start" xml:space="preserve">← a test</text>
+<text x="46" y="414" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">        ├── lab.yaml</text>
+<text x="300" y="414" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">charter, rubric, references</text>
+<text x="46" y="438" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">        └── judge/</text>
+<text x="46" y="462" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">            ├── rubric.md</text>
+<text x="300" y="462" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">Judge only</text>
+<text x="46" y="486" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">            └── notes.md</text>
+<text x="300" y="486" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">Judge only (references)</text>
+<rect x="30" y="536" width="500" height="190" rx="10" fill="#FFFFFF" stroke="#7A8796" stroke-width="1.5"/>
+<text x="42" y="558" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">Merge rules (top down, the child wins)</text>
+<text x="42" y="582" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• mappings (target, budget, …) merge key by key</text>
+<text x="42" y="602" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• scalars and lists (guide, references, …) are replaced</text>
+<text x="42" y="622" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• null removes an inherited key: fixtures: {base: null}</text>
+<text x="42" y="642" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• search stops at root: true, the home directory, or /</text>
+<text x="42" y="662" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• paths are relative to the lab.yaml that sets them</text>
+<text x="42" y="682" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• a directory whose merged settings are complete is a test</text>
+<text x="42" y="702" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">• adding a test needs no redeployment</text>
+<rect x="30" y="740" width="500" height="130" rx="10" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="42" y="762" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Author commands</text>
+<text x="42" y="788" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab new &lt;dir&gt; [--shared]   commented template</text>
+<text x="42" y="808" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab validate &lt;dir&gt;         every lab.yaml + test</text>
+<text x="42" y="828" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab show &lt;test-dir&gt;        merged, with sources</text>
+<text x="42" y="848" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab run / cloud run &lt;test-dir&gt;</text>
+<text x="560" y="112" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">lab.yaml keys, by who uses them</text>
+<rect x="560" y="122" width="520" height="106" rx="8" fill="#EEF4FB" stroke="#2F6DB5" stroke-width="1.5"/>
+<text x="570" y="142" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Where and what  (usually in parent lab.yaml)</text>
+<text x="570" y="157.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">product · guide · allowed_domains</text>
+<text x="570" y="175.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">target: account_role_arn, regions, stage, resource_name_prefix,</text>
+<text x="570" y="193.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">        cli_tools, allow_scripts, node_commands,</text>
+<text x="570" y="211.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">        endpoint_overrides, service_models</text>
+<rect x="560" y="238" width="520" height="106" rx="8" fill="#EEF4FB" stroke="#2F6DB5" stroke-width="1.5"/>
+<text x="570" y="258" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Limits and bookkeeping</text>
+<text x="570" y="273.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">budget: max_usd_per_run, max_minutes_per_run,</text>
+<text x="570" y="291.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">        max_total_tokens_per_run, max_turns</text>
+<text x="570" y="309.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">tags: product · model: customer_agent, judge, browser_operator</text>
+<text x="570" y="327.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">evidence: mask_account_ids</text>
+<rect x="560" y="354" width="520" height="88" rx="8" fill="#FFF8DC" stroke="#B8920A" stroke-width="1.5"/>
+<text x="570" y="374" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#B8920A" text-anchor="start" xml:space="preserve">The test itself  (leaf lab.yaml)</text>
+<text x="570" y="389.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">charter: purpose, persona, goal, value_to_verify, focus,</text>
+<text x="570" y="407.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">         rough_flow, constraints, exit_criteria</text>
+<text x="570" y="425.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">repeat · name</text>
+<rect x="560" y="452" width="520" height="70" rx="8" fill="#EAF6F6" stroke="#1F8A8A" stroke-width="1.5"/>
+<text x="570" y="472" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#1F8A8A" text-anchor="start" xml:space="preserve">Also given to the Customer Agent</text>
+<text x="570" y="487.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">working_method (how the persona works, no product facts)</text>
+<text x="570" y="505.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">workspace (the persona&#x27;s own files)</text>
+<rect x="560" y="532" width="520" height="70" rx="8" fill="#F5EEFA" stroke="#7B4BA6" stroke-width="1.5"/>
+<text x="570" y="552" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7B4BA6" text-anchor="start" xml:space="preserve">Judge only</text>
+<text x="570" y="567.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">rubric (what counts as a bug, severities, expected results)</text>
+<text x="570" y="585.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">references (product facts, internal behavior notes)</text>
+<rect x="560" y="612" width="520" height="70" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
+<text x="570" y="632" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Harness only</text>
+<text x="570" y="647.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">fixtures (CloudFormation preconditions)</text>
+<text x="570" y="665.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">faults (scripts injected during the run)</text>
+<rect x="560" y="692" width="520" height="70" rx="8" fill="#F1F1F1" stroke="#6B7280" stroke-width="1.5"/>
+<text x="570" y="712" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#6B7280" text-anchor="start" xml:space="preserve">CLI defaults  (names only, never credentials)</text>
+<text x="570" y="727.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">run: target_profile, platform_profile, bedrock_region, model</text>
+<text x="570" y="745.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">cloud: profile, region, stack, model, schedule · runs_dir · root</text>
+<text x="1110" y="112" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">Each run: inputs bundle and views</text>
+<rect x="1110" y="122" width="460" height="196" rx="10" fill="#F6F6F6" stroke="#9AA3AD" stroke-width="1.5"/>
+<text x="1124" y="150" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">runs/&lt;run_id&gt;/inputs/</text>
+<text x="1124" y="176" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">  lab.yaml</text>
+<text x="1380" y="176" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">merged settings (root: true)</text>
+<text x="1124" y="202" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">  sources.json</text>
+<text x="1380" y="202" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">which lab.yaml, file sha256</text>
+<text x="1124" y="228" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">  guide/ method.md workspace/</text>
+<text x="1380" y="228" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">agent</text>
+<text x="1124" y="254" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">  rubric.md references/</text>
+<text x="1380" y="254" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">Judge</text>
+<text x="1124" y="280" font-family="Menlo, Consolas, monospace" font-size="13" fill="#1F2933" text-anchor="start" xml:space="preserve">  faults/ fixtures/</text>
+<text x="1380" y="280" font-family="Helvetica, Arial, sans-serif" font-size="12" font-style="italic" fill="#4B5563" text-anchor="start" xml:space="preserve">harness</text>
+<text x="1124" y="304" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#374151" text-anchor="start" xml:space="preserve">Runner, Judge, and cloud runs read only the bundle.</text>
+<polyline points="1340,320 1340,340" fill="none" stroke="#4B5563" stroke-width="1.6" marker-end="url(#a1)"/>
+<rect x="1110" y="342" width="460" height="130" rx="8" fill="#EAF6F6" stroke="#1F8A8A" stroke-width="1.5"/>
+<text x="1120" y="362" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#1F8A8A" text-anchor="start" xml:space="preserve">Customer Agent sees</text>
+<text x="1120" y="377.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">charter · guide pages (allowed_domains)</text>
+<text x="1120" y="394.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">working_method · workspace files</text>
+<text x="1120" y="411.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">fixture descriptions and outputs</text>
+<text x="1120" y="428.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">names of faults it may trigger</text>
+<text x="1120" y="445.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">→ writes evidence + manifest.json</text>
+<rect x="1110" y="482" width="460" height="126" rx="8" fill="#F5EEFA" stroke="#7B4BA6" stroke-width="1.5"/>
+<text x="1120" y="502" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#7B4BA6" text-anchor="start" xml:space="preserve">Judge sees</text>
+<text x="1120" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">charter · guide snapshots · evidence (manifest)</text>
+<text x="1120" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">rubric (or the built-in one for charter.purpose)</text>
+<text x="1120" y="551.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">references</text>
+<text x="1120" y="568.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">never agent_transcript.json (D3)</text>
+<text x="1120" y="585.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">→ writes report.json + report.md</text>
+<rect x="1110" y="618" width="460" height="108" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
+<text x="1120" y="638" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Harness uses</text>
+<text x="1120" y="653.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">target (role, region, tools) · budget · tags</text>
+<text x="1120" y="670.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">fixtures before the agent starts; faults during</text>
+<text x="1120" y="687.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">Janitor after the run (janitor.json)</text>
+<rect x="1110" y="740" width="460" height="130" rx="8" fill="#F1F7EE" stroke="#4E8A3A" stroke-width="1.5"/>
+<text x="1120" y="760" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#4E8A3A" text-anchor="start" xml:space="preserve">Outputs for people</text>
+<text x="1120" y="775.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">report.md: summary, run conditions, findings by</text>
+<text x="1120" y="792.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  severity, details, exploration log, evidence</text>
+<text x="1120" y="809.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">aggregate: findings grouped across repeated runs</text>
+<text x="1120" y="826.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">  with recurrence counts (ADR 0015)</text>
+<text x="560" y="800" font-family="Helvetica, Arial, sans-serif" font-size="13" font-style="italic" fill="#374151" text-anchor="start" xml:space="preserve">What each agent sees is decided by the key, not the folder.</text>
+<text x="560" y="820" font-family="Helvetica, Arial, sans-serif" font-size="13" font-style="italic" fill="#374151" text-anchor="start" xml:space="preserve">validate and run reject a Judge-only file that is also given to the agent.</text>
+</svg>

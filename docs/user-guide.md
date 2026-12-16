@@ -26,6 +26,8 @@ skill that follows this guide.
 Everything for one run is in `runs/<run_id>/`, including its inputs, so a run can be
 re-judged from its own directory.
 
+![Overview: users, the platform account, and the test account](slides/architecture-0-overview.svg)
+
 ## Settings: lab.yaml
 
 All settings live in files named `lab.yaml`, at any directory level (ADR 0013). For a
@@ -40,6 +42,8 @@ The search stops at a file with `root: true`, at your home directory (included),
 the filesystem root. A directory whose merged settings are complete is a **test**: it has
 `product`, `guide`, `target`, `allowed_domains`, `budget`, `tags`, `model`, and a
 `charter` with `persona`, `goal`, and `exit_criteria`.
+
+![Test definitions: cascading lab.yaml](slides/architecture-2-lab-yaml.svg)
 
 How you arrange the directories is up to you. One directory per test with everything in
 it works. So does a tree:
