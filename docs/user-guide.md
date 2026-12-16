@@ -145,47 +145,45 @@ Other options:
   On AgentCore the binary (Linux arm64) is downloaded and checked against `sha256` when
   the run starts. Locally, your installed binary of the same name is used. Interactive
   tools (shells, sessions) are not supported by `run_cli`; see `node_commands`.
-- `target.node_commands`: lets the agent run commands on instances and cluster nodes
-  through Session Manager with `run_on_node` (ADR 0017). The agent cannot drive a
-  terminal, so each call starts one `aws ssm start-session` that runs one command and
-  ends. `run_cli` rejects `aws ssm start-session` and `aws ecs execute-command`.
+- `target.node_commands`: lets the agent run commands on instances and cluster nodes with
+  `run_on_nodes`, as a customer would in `aws ssm start-session` shells (ADR 0017). The
+  agent cannot drive a terminal, so each call opens a standard Session Manager session
+  per node, runs one command, and closes it. One call can target many nodes:
+
+  - instance or managed node IDs (`i-...`, `mi-...`, comma-separated)
+  - one HyperPod node (`sagemaker-cluster:<cluster-id>_<group>-<instance-id>`)
+  - all running nodes of a HyperPod cluster or instance group
+    (`hyperpod:<cluster-name>`, `hyperpod:<cluster-name>/<group>`)
+  - running EC2 instances by tag (`tag:<key>=<value>`)
+
+  At most 64 nodes per call, 8 at a time. Nodes with the same result are grouped for the
+  agent; the evidence keeps every node's output and exit code.
 
   ```yaml
   target:
     node_commands:
-      document: CustomerAgentLab-NodeCommand        # Session document in the test account
       allowed_commands: [nvidia-smi, sinfo, squeue, df, ls, cat]
-      denied_options: []                            # optional
-      timeout_seconds: 120                          # optional, per session (max 900)
-      plugin:                                       # AgentCore only: Session Manager plugin
-        url: https://<official-release-url>/<linux-arm64-plugin-archive>
-        sha256: <sha256-of-the-download>
-        archive_member: <path-of-session-manager-plugin-in-the-archive>
+      denied_options: []          # optional
+      timeout_seconds: 120        # optional, per node (max 900)
+      allow_scripts: false        # optional: short bash scripts the agent wrote
   ```
 
-  The document is an `InteractiveCommands` Session document that the test account has
-  (create it with a fixture or ahead of time) with one String parameter named `command`:
-
-  ```yaml
-  schemaVersion: '1.0'
-  description: One customer command on a node (customer-agent-lab)
-  sessionType: InteractiveCommands
-  parameters:
-    command:
-      type: String
-      maxChars: 1000
-  properties:
-    linux:
-      commands: '{{ command }}'
-      runAsElevated: false
-  ```
-
-  The harness checks each command before the session starts: one plain command (no
+  The harness checks each command before any session starts: one plain command (no
   pipes, `;`, `&&`, redirection, `$VAR`, backquotes, or subshells), a program from
   `allowed_commands`, no instance metadata service, no process environments. Shells,
-  `su`/`sudo`, `env`/`printenv`, and remote shells are never allowed. Output is masked
-  like any other command. The customer's role needs `ssm:StartSession` on the nodes and
-  the document. Locally, your installed `session-manager-plugin` is used.
+  `su`/`sudo`, `env`/`printenv`, and remote shells are never allowed. Commands often run
+  as root on the node (HyperPod sessions start as root), so keep the list to what the
+  guide needs. With `allow_scripts`, the agent can instead pass a bash script it wrote
+  (at most 2500 bytes); scripts are not checked and are recorded in full. Output is
+  masked like any other command. `run_cli` rejects `aws ssm start-session` and
+  `aws ecs execute-command`.
+
+  The customer's role needs `ssm:StartSession` on the nodes, plus the read calls that
+  find them (`sagemaker:DescribeCluster` and `sagemaker:ListClusterNodes`, or
+  `ec2:DescribeInstances`). On AgentCore, the official Session Manager plugin (pinned
+  version, checked with SHA-256) is installed when the run starts; `plugin` (url,
+  sha256, archive_member) overrides it. Locally, your installed `session-manager-plugin`
+  is used.
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.

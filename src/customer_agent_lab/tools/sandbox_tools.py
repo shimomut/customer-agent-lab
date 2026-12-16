@@ -29,13 +29,16 @@ class ToolRelease:
     version: str
     url: str
     sha256: str
-    archive_member: str | None = None  # path inside a .tar.gz or .zip, if an archive
+    archive_member: str | None = None  # path inside a .tar.gz, .zip, or .deb, if an archive
 
     @property
     def archive(self) -> str | None:
         if self.archive_member is None:
             return None
-        return "zip" if self.url.lower().endswith(".zip") else "tar.gz"
+        url = self.url.lower()
+        if url.endswith(".zip"):
+            return "zip"
+        return "deb" if url.endswith(".deb") else "tar.gz"
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,9 @@ def install_script(
             lines.append(f'tar -xzf {dl} -C "$tmp" {member}')
         elif r.archive == "zip":
             lines.append(f'python3 -c {shlex.quote(_ZIP_EXTRACT)} {dl} {member} "$tmp"')
+        elif r.archive == "deb":  # ar and tar are in the sandbox; dpkg-deb is not
+            lines.append(f'mkdir "$tmp"/deb && (cd "$tmp"/deb && ar x ../{name}.download)')
+            lines.append(f'tar -xf "$tmp"/deb/data.tar.* -C "$tmp" {member}')
         src = f'"$tmp"/{shlex.quote(r.archive_member)}' if r.archive_member else dl
         lines.append(f"install -m 0755 {src} {d}/{name}")
     lines.append('rm -rf "$tmp"')

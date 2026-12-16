@@ -54,7 +54,7 @@ def build_system_prompt(
     if product["target"].get("node_commands"):
         script_text += (
             "\n- Where the guide has you open a shell on a node (aws ssm start-session), "
-            "run each command with run_on_node instead; every call is its own session."
+            "run the command there with run_on_nodes instead; each call opens its own sessions."
         )
     files_text = ""
     if workspace_files:

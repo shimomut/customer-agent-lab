@@ -540,7 +540,11 @@ def _run_once(
             make_wait_tool(store, time_limit.seconds_left),
         ]
         if node_policy is not None:
-            tools.append(node_command.make_node_tool(backend.command_runner, store, node_policy))
+            tools.append(
+                node_command.make_node_tool(
+                    backend.command_runner, store, node_policy, backend.name
+                )
+            )
         if product["target"].get("allow_scripts"):
             if backend.name == "agentcore":
                 tools.append(make_script_tool(backend.command_runner, store))
@@ -755,8 +759,6 @@ def _make_backend(
     ac_region = opts.agentcore_region or region
     sandbox_tools = list(cli_tools)
     if node_policy is not None:
-        if node_policy.plugin is None:
-            raise RunError("node_commands.plugin is required on the agentcore backend")
         sandbox_tools.append(node_policy.plugin)
     # Sessions outlive the run's time budget a little, so cleanup steps still work.
     session_seconds = min(budget_seconds + 1800, 8 * 3600)
@@ -769,6 +771,7 @@ def _make_backend(
         cli_tools=sandbox_tools,
         extra_env=customer.endpoint_env,
         service_models=service_models.files(customer.models_dir) if customer.models_dir else None,
+        files={node_command.HELPER_FILE: node_command.helper_source()} if node_policy else None,
     )
     browser = AgentCoreBrowser(
         allowed,

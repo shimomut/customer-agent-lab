@@ -79,6 +79,7 @@ class CodeInterpreterRunner:
         cli_tools: list[str | CliTool] | None = None,
         extra_env: dict[str, str] | None = None,
         service_models: dict[str, bytes] | None = None,
+        files: dict[str, bytes] | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -91,6 +92,7 @@ class CodeInterpreterRunner:
         self.credentials = credentials
         self.extra_env = dict(extra_env or {})
         self.service_models = service_models or {}
+        self.files = files or {}  # written into the working directory at start
         self.cli_tools = resolve_tools(cli_tools)
         self._started = False
 
@@ -106,6 +108,8 @@ class CodeInterpreterRunner:
                 self._install_tools()
             if self.service_models:
                 self._install_service_models()
+            for path, data in self.files.items():
+                self._write(path, data)
 
     def _install_tools(self) -> None:
         script = install_script(self.cli_tools)

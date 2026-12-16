@@ -1,28 +1,31 @@
 import json
+import os
+import sys
+from pathlib import Path
 
 import pytest
 from fakes import FAKE_ACCESS_KEY_ID
 from test_api_exec import FakeRunner
 
 from customer_agent_lab.evidence import EvidenceStore, Masker
+from customer_agent_lab.tools import node_shell
 from customer_agent_lab.tools.api_exec import CommandRejected, CommandResult, parse_and_check
 from customer_agent_lab.tools.node_command import (
+    HELPER_FILE,
     PLUGIN,
     NodeCommandRejected,
+    build_spec,
     check,
-    clean_output,
+    helper_argv,
     make_node_tool,
+    parse_nodes,
     policy_from,
-    session_argv,
+    summarize,
 )
 from customer_agent_lab.tools.sandbox_tools import install_script
 
 NODE = "sagemaker-cluster:abc123def456_worker-group-1-i-0123456789abcdef0"
-SPEC = {
-    "document": "CustomerAgentLab-NodeCommand",
-    "allowed_commands": ["nvidia-smi", "sinfo", "ls", "cat"],
-    "denied_options": ["--force"],
-}
+SPEC = {"allowed_commands": ["nvidia-smi", "sinfo", "ls", "cat"], "denied_options": ["--force"]}
 
 
 @pytest.fixture
@@ -30,10 +33,12 @@ def policy():
     return policy_from(SPEC)
 
 
-@pytest.mark.parametrize("target", [NODE, "i-0123456789abcdef0", "mi-0123456789abcdef0"])
+# --- policy -----------------------------------------------------------------------------
+
+
 @pytest.mark.parametrize("command", ["nvidia-smi", "sinfo -N -l", "cat '/var/log/my file.log'"])
-def test_allowed(target, command, policy):
-    assert check(target, command, policy)[0] in SPEC["allowed_commands"]
+def test_allowed(command, policy):
+    assert check(command, policy)[0] in SPEC["allowed_commands"]
 
 
 @pytest.mark.parametrize(
@@ -46,7 +51,7 @@ def test_allowed(target, command, policy):
         ("cat `whoami`", "one plain command"),
         ("ls > out", "one plain command"),
         ("ls\nid", "one plain command"),
-        ("cat /proc/self/environ\\", "one plain command"),
+        ("cat x\\", "one plain command"),
         ("rm -rf /tmp/x", "'rm' is not available"),
         ("/usr/bin/nvidia-smi", "not available"),
         ("bash", "not available"),
@@ -60,13 +65,42 @@ def test_allowed(target, command, policy):
 )
 def test_rejected(command, reason, policy):
     with pytest.raises(NodeCommandRejected, match=reason):
-        check(NODE, command, policy)
+        check(command, policy)
 
 
-@pytest.mark.parametrize("target", ["i-xyz", "sagemaker-cluster:abc", "i-0123456789abcdef0;id", ""])
-def test_rejected_targets(target, policy):
-    with pytest.raises(NodeCommandRejected, match="target"):
-        check(target, "ls", policy)
+@pytest.mark.parametrize(
+    ("nodes", "expected"),
+    [
+        ("i-0123456789abcdef0", {"kind": "ids", "targets": ["i-0123456789abcdef0"]}),
+        (
+            f"i-0123456789abcdef0,{NODE},i-0123456789abcdef0",
+            {"kind": "ids", "targets": ["i-0123456789abcdef0", NODE]},
+        ),
+        ("hyperpod:my-cluster", {"kind": "hyperpod", "cluster": "my-cluster"}),
+        (
+            "hyperpod:my-cluster/worker-1",
+            {"kind": "hyperpod", "cluster": "my-cluster", "group": "worker-1"},
+        ),
+        ("tag:Name=my node", {"kind": "tag", "key": "Name", "value": "my node"}),
+    ],
+)
+def test_parse_nodes(nodes, expected):
+    assert parse_nodes(nodes) == expected
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    ["i-xyz", "sagemaker-cluster:abc", "i-0123456789abcdef0;id", "", "hyperpod:", "tag:k=v;id"],
+)
+def test_rejected_nodes(nodes):
+    with pytest.raises(NodeCommandRejected, match="nodes must be"):
+        parse_nodes(nodes)
+
+
+def test_too_many_ids():
+    ids = ",".join(f"i-{n:017x}" for n in range(65))
+    with pytest.raises(NodeCommandRejected, match="at most 64"):
+        parse_nodes(ids)
 
 
 @pytest.mark.parametrize(
@@ -76,7 +110,6 @@ def test_rejected_targets(target, policy):
         ({"allowed_commands": ["bash"]}, "may not include"),
         ({"allowed_commands": ["sudo", "ls"]}, "may not include"),
         ({"allowed_commands": ["/bin/ls"]}, "program names"),
-        ({"document": "x y"}, "document"),
         ({"timeout_seconds": 0}, "timeout"),
         ({"timeout_seconds": 901}, "timeout"),
     ],
@@ -91,79 +124,217 @@ def test_no_policy_without_settings():
     assert policy_from({}) is None
 
 
-def test_session_argv_passes_the_command_as_a_parameter(policy):
-    argv = session_argv(NODE, "sinfo -N", policy)
-    assert argv[:3] == ["aws", "ssm", "start-session"]
-    assert argv[argv.index("--target") + 1] == NODE
-    assert argv[argv.index("--document-name") + 1] == SPEC["document"]
-    assert json.loads(argv[argv.index("--parameters") + 1]) == {"command": ["sinfo -N"]}
+def test_scripts_need_the_setting(tmp_path, policy):
+    with pytest.raises(NodeCommandRejected, match="not available"):
+        build_spec(NODE, "", "check.sh", policy, tmp_path)
+    scripts = policy_from({**SPEC, "allow_scripts": True})
+    spec = build_spec(NODE, "", "check.sh", scripts, tmp_path)
+    assert spec["script_file"] == "check.sh" and "command" not in spec
+    with pytest.raises(NodeCommandRejected, match="working directory"):
+        build_spec(NODE, "", "../x.sh", scripts, tmp_path)
+    with pytest.raises(NodeCommandRejected, match="either"):
+        build_spec(NODE, "ls", "check.sh", scripts, tmp_path)
 
 
-def test_clean_output_drops_session_lines():
-    raw = (
-        "\r\nStarting session with SessionId: someone-0123456789abcdef0\r\n"
-        "NODELIST STATE\r\nnode-1 idle\r\n\r\n"
-        "Exiting session with sessionId: someone-0123456789abcdef0.\r\n"
-    )
-    assert clean_output(raw) == "NODELIST STATE\nnode-1 idle"
+def test_helper_argv():
+    local = helper_argv("local", {"x": 1})
+    assert local[0] == sys.executable and local[2] == node_shell.__file__
+    assert helper_argv("agentcore", {"x": 1})[:3] == ["python3", "-I", HELPER_FILE]
 
 
-def test_tool_runs_masks_and_records(tmp_path, policy):
-    store = EvidenceStore(tmp_path, "r1", Masker({"123456789012": "<account-id>"}))
-    out = f"Starting session with SessionId: s-1\nacct 123456789012 key {FAKE_ACCESS_KEY_ID}\n"
-    runner = FakeRunner(CommandResult([], 0, out, "", 1.0))
-    tool = make_node_tool(runner, store, policy)
-    result = tool(target=NODE, command="cat /etc/acct", purpose="check")
-    assert result["status"] == "completed"
-    assert runner.calls[0][2] == "start-session"
-    assert "123456789012" not in result["stdout"] and FAKE_ACCESS_KEY_ID not in result["stdout"]
-    assert "SessionId" not in result["stdout"]
-    saved = json.loads((tmp_path / "r1" / result["evidence"]).read_text())
-    assert saved["tool"] == "run_on_node" and saved["document"] == SPEC["document"]
-    assert "123456789012" not in json.dumps(saved)
-
-
-def test_tool_rejects_without_starting_a_session(tmp_path, policy):
-    store = EvidenceStore(tmp_path, "r1")
-    runner = FakeRunner(None)
-    result = make_node_tool(runner, store, policy)(target=NODE, command="bash", purpose="x")
-    assert result["status"] == "rejected"
-    assert runner.calls == []
-
-
-def test_tool_doc_lists_programs(tmp_path, policy):
-    tool = make_node_tool(FakeRunner(None), EvidenceStore(tmp_path, "r1"), policy)
-    assert "`nvidia-smi`" in tool.tool_spec["description"]
-
-
-@pytest.mark.parametrize(
-    "command", ["aws ssm start-session --target i-0123456789abcdef0", "aws ecs execute-command"]
-)
-def test_run_cli_rejects_interactive_sessions(command, tmp_path):
-    with pytest.raises(CommandRejected, match="interactive session"):
-        parse_and_check(command, tmp_path)
+def test_run_cli_rejects_interactive_sessions(tmp_path):
+    for command in [
+        "aws ssm start-session --target i-0123456789abcdef0",
+        "aws ecs execute-command",
+    ]:
+        with pytest.raises(CommandRejected, match="interactive session"):
+            parse_and_check(command, tmp_path)
 
 
 def test_plugin_is_installed_but_not_offered_to_run_cli(tmp_path):
-    policy = policy_from(
-        {
-            **SPEC,
-            "plugin": {
-                "url": "https://example.com/plugin.tar.gz",
-                "sha256": "a" * 64,
-                "archive_member": "bin/session-manager-plugin",
-            },
-        }
-    )
+    plugin = {
+        "url": "https://example.com/plugin.tar.gz",
+        "sha256": "a" * 64,
+        "archive_member": "bin/session-manager-plugin",
+    }
+    policy = policy_from({**SPEC, "plugin": plugin})
     assert policy.plugin.name == PLUGIN
     assert "install -m 0755" in install_script([policy.plugin])
     with pytest.raises(CommandRejected, match="not available"):
         parse_and_check(f"{PLUGIN} x", tmp_path, {PLUGIN: policy.plugin.policy})
 
 
-def test_schema_and_bundle_check():
-    from pathlib import Path
+# --- output parsing ---------------------------------------------------------------------
 
+
+def test_extract_takes_the_output_after_the_last_echo():
+    line = node_shell.wrap("sinfo", "__cal_do", "ne_x__")
+    raw = f"{line}\r\r\n{line}\r\nNODELIST\r\nnode-1\r\n\x1b[0m__cal_done_x__:3\r\nsh-5.2# "
+    assert node_shell.extract(raw, "__cal_done_x__") == ("NODELIST\nnode-1", 3)
+
+
+def test_summarize_groups_equal_results():
+    nodes = [
+        {"target": "a", "status": "completed", "exit_code": 0, "output": "ok"},
+        {"target": "b", "status": "completed", "exit_code": 0, "output": "ok"},
+        {"target": "c", "status": "error", "error": "no shell prompt", "output": ""},
+    ]
+    groups = summarize(nodes)
+    assert [g["nodes"] for g in groups] == [["a", "b"], ["c"]]
+    assert groups[1]["error"] == "no shell prompt" and "exit_code" not in groups[1]
+
+
+# --- the helper, through a real pseudo-terminal ------------------------------------------
+
+FAKE_AWS = r"""#!{python}
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ["ssm", "start-session"]:
+    target = args[args.index("--target") + 1]
+    if target.endswith("dead"):
+        print("An error occurred (TargetNotConnected): not connected"); sys.exit(254)
+    print("\nStarting session with SessionId: someone-0123456789abcdef0\n", flush=True)
+    env = dict(os.environ, PS1="sh-5.2# ", NODE=target)
+    os.execve("/bin/sh", ["sh", "-i"], env)
+if args[:2] == ["sagemaker", "describe-cluster"]:
+    print(json.dumps({{"ClusterArn": "arn:aws:sagemaker:us-west-2:111122223333:cluster/abc123"}}))
+elif args[:2] == ["sagemaker", "list-cluster-nodes"]:
+    def node(group, letter, status):
+        return {{"InstanceGroupName": group, "InstanceId": "i-000000000000000" + letter,
+                 "InstanceStatus": {{"Status": status}}}}
+    print(json.dumps({{"ClusterNodeSummaries": [
+        node("workers", "a", "Running"), node("workers", "b", "Pending"),
+        node("controller", "c", "Running")]}}))
+elif args[:2] == ["ec2", "describe-instances"]:
+    print(json.dumps(["i-0000000000000000d"]))
+else:
+    print("unexpected " + " ".join(args), file=sys.stderr); sys.exit(2)
+"""
+
+
+@pytest.fixture
+def fake_aws(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    aws = bin_dir / "aws"
+    aws.write_text(FAKE_AWS.format(python=sys.executable))
+    aws.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _ids(*targets):
+    return {"kind": "ids", "targets": list(targets)}
+
+
+def test_helper_runs_a_command_and_reports_the_exit_code(fake_aws):
+    out = node_shell.main({"selector": _ids("i-0000000000000000e"), "command": "ls nope-x"})
+    [node] = out["nodes"]
+    assert node["status"] == "completed", node
+    assert node["exit_code"] != 0 and "nope-x" in node["output"]
+    assert "SessionId" not in node["output"] and "__cal_done" not in node["output"]
+
+
+def test_helper_resolves_hyperpod_nodes_and_skips_ones_not_running(fake_aws):
+    selector = {"kind": "hyperpod", "cluster": "c", "group": "workers"}
+    out = node_shell.main({"selector": selector, "command": "printf hi"})
+    by_target = {n["target"]: n for n in out["nodes"]}
+    running = by_target["sagemaker-cluster:abc123_workers-i-000000000000000a"]
+    assert running["status"] == "completed", running
+    assert running["output"] == "hi" and running["exit_code"] == 0
+    assert by_target["sagemaker-cluster:abc123_workers-i-000000000000000b"]["status"] == "skipped"
+    assert not any("controller" in t for t in by_target)
+
+
+def test_helper_runs_a_script_file(fake_aws):
+    Path("check.sh").write_text('for n in 1 2; do echo "line $n"; done\nexit 3\n')
+    selector = {"kind": "tag", "key": "k", "value": "v"}
+    out = node_shell.main({"selector": selector, "script_file": "check.sh"})
+    [node] = out["nodes"]
+    assert node["target"] == "i-0000000000000000d"
+    assert node["output"] == "line 1\nline 2" and node["exit_code"] == 3
+    assert out["script"].startswith("for n")
+
+
+def test_helper_runs_nodes_in_parallel(fake_aws):
+    targets = [f"i-00000000000000{n:03x}" for n in range(6)]
+    out = node_shell.main({"selector": _ids(*targets), "command": "printf ok"})
+    assert [n["output"] for n in out["nodes"]] == ["ok"] * 6
+
+
+def test_helper_reports_a_session_that_does_not_start(fake_aws):
+    out = node_shell.main({"selector": _ids("i-000000000000dead"), "command": "ls"})
+    [node] = out["nodes"]
+    assert node["status"] == "error" and "TargetNotConnected" in node["output"]
+
+
+def test_helper_times_out(fake_aws):
+    spec = {"selector": _ids("i-0000000000000000e"), "command": "sleep 5", "timeout_seconds": 1}
+    assert node_shell.main(spec)["nodes"][0]["status"] == "timed_out"
+
+
+def test_helper_rejects_a_large_script(fake_aws):
+    Path("big.sh").write_text("#" * 3000)
+    with pytest.raises(node_shell.ShellError, match="larger than"):
+        node_shell.main({"selector": _ids("i-0"), "script_file": "big.sh"})
+
+
+# --- the tool -----------------------------------------------------------------------------
+
+
+def _helper_output(nodes):
+    return CommandResult([], 0, json.dumps({"nodes": nodes}) + "\n", "", 2.0)
+
+
+def test_tool_runs_the_helper_masks_and_groups(tmp_path, policy):
+    store = EvidenceStore(tmp_path, "r1", Masker({"123456789012": "<account-id>"}))
+    out = f"acct 123456789012 key {FAKE_ACCESS_KEY_ID}"
+    nodes = [
+        {"target": t, "status": "completed", "exit_code": 0, "output": out}
+        for t in ("i-0000000000000000a", "i-0000000000000000b")
+    ]
+    runner = FakeRunner(_helper_output(nodes))
+    tool = make_node_tool(runner, store, policy, "agentcore")
+    result = tool(nodes="hyperpod:my-cluster", command="cat /etc/acct", purpose="check")
+    assert result["status"] == "completed" and result["node_count"] == 2
+    [group] = result["results"]
+    assert group["nodes"] == ["i-0000000000000000a", "i-0000000000000000b"]
+    assert "123456789012" not in group["output"] and FAKE_ACCESS_KEY_ID not in group["output"]
+    argv = runner.calls[0]
+    assert argv[:3] == ["python3", "-I", HELPER_FILE]
+    assert json.loads(argv[3])["selector"] == {"kind": "hyperpod", "cluster": "my-cluster"}
+    saved = json.loads((tmp_path / "r1" / result["evidence"]).read_text())
+    assert saved["tool"] == "run_on_nodes" and len(saved["nodes"]) == 2
+    assert "123456789012" not in json.dumps(saved)
+
+
+def test_tool_rejects_without_running(tmp_path, policy):
+    runner = FakeRunner(None)
+    tool = make_node_tool(runner, EvidenceStore(tmp_path, "r1"), policy, "local")
+    result = tool(nodes=NODE, command="bash", purpose="x")
+    assert result["status"] == "rejected" and runner.calls == []
+
+
+def test_tool_reports_helper_errors(tmp_path, policy):
+    runner = FakeRunner(CommandResult([], 0, json.dumps({"error": "70 nodes match"}), "", 1.0))
+    tool = make_node_tool(runner, EvidenceStore(tmp_path, "r1"), policy, "local")
+    assert tool(nodes="hyperpod:c", command="ls", purpose="x")["reason"] == "70 nodes match"
+    runner = FakeRunner(CommandResult([], 1, "", "Traceback ...", 1.0))
+    tool = make_node_tool(runner, EvidenceStore(tmp_path, "r2"), policy, "local")
+    assert "helper failed" in tool(nodes="hyperpod:c", command="ls", purpose="x")["reason"]
+
+
+def test_tool_doc_lists_programs_and_scripts(tmp_path, policy):
+    store = EvidenceStore(tmp_path, "r1")
+    doc = make_node_tool(FakeRunner(None), store, policy, "local").tool_spec["description"]
+    assert "`nvidia-smi`" in doc and "write_file" not in doc
+    scripts = policy_from({**SPEC, "allow_scripts": True})
+    doc = make_node_tool(FakeRunner(None), store, scripts, "local").tool_spec["description"]
+    assert "write_file" in doc
+
+
+def test_schema_and_bundle_check():
     from customer_agent_lab import config, lab
 
     example = Path(__file__).resolve().parents[1] / "products" / "example" / "first-time-setup"
@@ -175,6 +346,13 @@ def test_schema_and_bundle_check():
     config.validate("lab", settings)  # the schema allows it; the bundle check does not
     with pytest.raises(lab.LabError, match="may not include"):
         lab.check_bundle(example, settings)
-    settings["target"]["node_commands"] = {"document": "CustomerAgentLab-NodeCommand"}
+    settings["target"]["node_commands"] = {"timeout_seconds": 10}
     with pytest.raises(config.ValidationError):
         config.validate("lab", settings)
+
+
+def test_the_builtin_plugin_is_the_pinned_deb(policy):
+    assert policy.plugin.release.archive == "deb"
+    script = install_script([policy.plugin])
+    assert "ar x" in script and "sha256sum -c" in script
+    assert "/1.2.896.0/ubuntu_arm64/" in policy.plugin.release.url

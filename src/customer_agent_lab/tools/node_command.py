@@ -1,19 +1,24 @@
-"""Commands on a node through Session Manager (ADR 0017, #23).
+"""Commands on nodes through Session Manager (ADR 0017, #23).
 
-Customers open a shell on an instance or a cluster node with ``aws ssm start-session``.
-The Customer Agent cannot drive an interactive terminal, so ``run_on_node`` runs one
-command per call: the harness starts a session with the product's ``InteractiveCommands``
-Session document, passes the command as its ``command`` parameter, and returns the output
-when the session ends.
+Customers open a shell on an instance or a cluster node with ``aws ssm start-session``
+and run checks there, often on every node of a cluster. The Customer Agent cannot drive
+an interactive terminal, so ``run_on_nodes`` runs one command per call on one or more
+nodes. The helper :mod:`customer_agent_lab.tools.node_shell` opens a standard session per
+node in a pseudo-terminal where the agent's CLI runs, sends the line, reads until a
+sentinel with the exit code, and closes the session. Nothing carries over between calls.
 
-The command runs in a shell on the node, under the node's own permissions. The policy is
-an allowlist of programs, checked before the session starts:
+The command runs in the node's shell, often as root, so the policy is an allowlist of
+programs, checked before any session starts:
 - One command per call. Shell features (pipes, ;, &&, redirection, $VAR, backquotes,
   subshells) are rejected, because the node's shell would interpret them.
 - The program (the first word) must be in ``allowed_commands``. Shells, privilege
   changes, environment dumps, and remote shells are never allowed.
-- Nothing may reach the instance metadata service, where the node's credentials are.
-- Output is masked like every other command (credentials, account IDs).
+- Nothing may reach the instance metadata service or process environments, where the
+  node's credentials are.
+- Scripts (a file the agent wrote in its working directory) only with
+  ``node_commands.allow_scripts``. They are not checked line by line, like ``run_script``
+  (ADR 0007), and are recorded in full.
+Output is masked like every other command (credentials, account IDs).
 """
 
 from __future__ import annotations
@@ -21,16 +26,20 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from strands import tool
 
 from customer_agent_lab.evidence import EvidenceStore
-from customer_agent_lab.tools.api_exec import CommandRunner, _truncate
+from customer_agent_lab.tools import node_shell
+from customer_agent_lab.tools.api_exec import CommandRunner, _inside, _truncate
 from customer_agent_lab.tools.sandbox_tools import CliTool, ToolPolicy, ToolRelease
 
 PLUGIN = "session-manager-plugin"
+HELPER_FILE = ".cal-node-shell.py"  # in the sandbox's working directory
 DEFAULT_TIMEOUT_SECONDS = 120
 MAX_TIMEOUT_SECONDS = 900
 MAX_COMMAND_CHARS = 1000
@@ -71,18 +80,17 @@ ALWAYS_DENIED = frozenset(
 # Characters the node's shell would treat as more than one plain command.
 SHELL_META = re.compile(r"[;&|<>`$(){}\\\n\r]")
 METADATA_HOSTS = ("169.254.169.254", "fd00:ec2::254", "instance-data")
-# Instance or managed node IDs, and HyperPod cluster nodes
-# (sagemaker-cluster:<cluster-id>_<instance-group>-<instance-id>).
-TARGET_PATTERN = re.compile(
-    r"^(?:i-[0-9a-f]{8,17}|mi-[0-9a-f]{17}"
-    r"|sagemaker-cluster:[a-z0-9]{1,63}_[A-Za-z0-9-]{1,63}-i-[0-9a-f]{8,17})$"
-)
-DOCUMENT_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{3,128}$")
-# Lines the Session Manager plugin prints around the command's output. Session IDs carry
-# the caller's role session name, so they are dropped.
-_PLUGIN_LINES = re.compile(
-    r"^(?:Starting session with SessionId: \S+|Exiting session with sessionId: \S+\.?)\s*$",
-    re.MULTILINE,
+
+_INSTANCE = r"(?:i-[0-9a-f]{8,17}|mi-[0-9a-f]{17})"
+_HYPERPOD_NODE = r"sagemaker-cluster:[a-z0-9]{1,63}_[A-Za-z0-9-]{1,63}-i-[0-9a-f]{8,17}"
+_ONE = rf"(?:{_INSTANCE}|{_HYPERPOD_NODE})"
+_ID_LIST = re.compile(rf"^{_ONE}(?:,{_ONE})*$")
+_HYPERPOD = re.compile(r"^hyperpod:([A-Za-z0-9][A-Za-z0-9-]{0,62})(?:/([A-Za-z0-9-]{1,63}))?$")
+_TAG = re.compile(r"^tag:([A-Za-z0-9_.:/+@-]{1,128})=([A-Za-z0-9 _.:/+@-]{1,256})$")
+NODES_HELP = (
+    "nodes must be instance IDs (i-..., mi-..., comma-separated), a HyperPod node "
+    "(sagemaker-cluster:<cluster-id>_<group>-<instance-id>), hyperpod:<cluster-name> or "
+    "hyperpod:<cluster-name>/<instance-group>, or tag:<key>=<value> (running EC2 instances)"
 )
 
 
@@ -92,25 +100,36 @@ class NodeCommandRejected(ValueError):
 
 @dataclass(frozen=True)
 class NodePolicy:
-    document: str
     allowed_commands: frozenset[str]
     denied_options: frozenset[str] = frozenset()
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
-    # Where the AgentCore sandbox gets the Session Manager plugin (locally, the operator's
+    allow_scripts: bool = False
+    # The Session Manager plugin for the AgentCore sandbox (locally, the operator's
     # installed plugin is used).
     plugin: CliTool | None = None
 
 
-def _plugin(spec: dict[str, Any] | None) -> CliTool | None:
-    if not spec:
-        return None
-    release = ToolRelease(
-        PLUGIN,
-        spec.get("version", "unversioned"),
-        spec["url"],
-        spec["sha256"].lower(),
-        spec.get("archive_member"),
-    )
+# The official Linux arm64 package, pinned (checked in the sandbox on 2026-12-16).
+PLUGIN_RELEASE = ToolRelease(
+    PLUGIN,
+    "1.2.896.0",
+    "https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.896.0/ubuntu_arm64/"
+    "session-manager-plugin.deb",
+    "914eeca87b18b55356c58be197080f73742b3ca60d3823f0a45670dc9056aa9c",
+    archive_member="usr/local/sessionmanagerplugin/bin/session-manager-plugin",
+)
+
+
+def _plugin(spec: dict[str, Any] | None) -> CliTool:
+    release = PLUGIN_RELEASE
+    if spec:
+        release = ToolRelease(
+            PLUGIN,
+            spec.get("version", "unversioned"),
+            spec["url"],
+            spec["sha256"].lower(),
+            spec.get("archive_member"),
+        )
     # Installed for the AWS CLI to call; run_cli does not offer it (empty allowlist).
     return CliTool(PLUGIN, release, ToolPolicy(allowed_subcommands=frozenset()))
 
@@ -120,11 +139,8 @@ def policy_from(spec: dict[str, Any] | None) -> NodePolicy | None:
     ValueError on a policy that cannot be enforced."""
     if not spec:
         return None
-    document = spec.get("document", "")
-    if not DOCUMENT_PATTERN.match(document):
-        raise ValueError(f"node_commands.document is not a document name: {document!r}")
     allowed = frozenset(spec.get("allowed_commands") or [])
-    if not allowed:
+    if not allowed and not spec.get("allow_scripts"):
         raise ValueError("node_commands.allowed_commands must list at least one program")
     if bad := sorted(c for c in allowed if "/" in c or not c or c.strip() != c):
         raise ValueError(f"node_commands.allowed_commands must be program names: {bad}")
@@ -134,21 +150,31 @@ def policy_from(spec: dict[str, Any] | None) -> NodePolicy | None:
     if not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
         raise ValueError(f"node_commands.timeout_seconds must be 1-{MAX_TIMEOUT_SECONDS}")
     return NodePolicy(
-        document,
         allowed,
         frozenset(spec.get("denied_options") or []),
         timeout,
+        bool(spec.get("allow_scripts", False)),
         _plugin(spec.get("plugin")),
     )
 
 
-def check(target: str, command: str, policy: NodePolicy) -> list[str]:
-    """Enforce the policy for one command on one node. Returns the command's words."""
-    if not TARGET_PATTERN.match(target):
-        raise NodeCommandRejected(
-            "target must be an instance ID (i-...), a managed node ID (mi-...), or a "
-            "HyperPod node (sagemaker-cluster:<cluster-id>_<group>-<instance-id>)"
-        )
+def parse_nodes(nodes: str) -> dict[str, Any]:
+    """The node selector the helper resolves."""
+    nodes = nodes.strip()
+    if _ID_LIST.match(nodes):
+        targets = list(dict.fromkeys(nodes.split(",")))
+        if len(targets) > node_shell.MAX_NODES:
+            raise NodeCommandRejected(f"at most {node_shell.MAX_NODES} nodes per call")
+        return {"kind": "ids", "targets": targets}
+    if m := _HYPERPOD.match(nodes):
+        return {"kind": "hyperpod", "cluster": m[1], **({"group": m[2]} if m[2] else {})}
+    if m := _TAG.match(nodes):
+        return {"kind": "tag", "key": m[1], "value": m[2]}
+    raise NodeCommandRejected(NODES_HELP)
+
+
+def check(command: str, policy: NodePolicy) -> list[str]:
+    """Enforce the policy for one command. Returns the command's words."""
     if len(command) > MAX_COMMAND_CHARS:
         raise NodeCommandRejected(f"command is longer than {MAX_COMMAND_CHARS} characters")
     if SHELL_META.search(command):
@@ -169,8 +195,8 @@ def check(target: str, command: str, policy: NodePolicy) -> list[str]:
         raise NodeCommandRejected("empty command")
     program = words[0]
     if program in ALWAYS_DENIED or program not in policy.allowed_commands:
-        allowed = ", ".join(sorted(policy.allowed_commands))
-        raise NodeCommandRejected(f"'{program}' is not available on the node; programs: {allowed}")
+        allowed = ", ".join(sorted(policy.allowed_commands)) or "(none)"
+        raise NodeCommandRejected(f"'{program}' is not available on nodes; programs: {allowed}")
     for word in words[1:]:
         name = word.partition("=")[0]
         if name in policy.denied_options:
@@ -178,96 +204,152 @@ def check(target: str, command: str, policy: NodePolicy) -> list[str]:
     return words
 
 
-def session_argv(target: str, command: str, policy: NodePolicy) -> list[str]:
-    """The ``aws ssm start-session`` call that runs ``command`` on ``target``."""
-    return [
-        "aws",
-        "ssm",
-        "start-session",
-        "--target",
-        target,
-        "--document-name",
-        policy.document,
-        "--parameters",
-        json.dumps({"command": [command]}),
-    ]
+def build_spec(
+    nodes: str, command: str, script_file: str, policy: NodePolicy, workspace: Path
+) -> dict[str, Any]:
+    selector = parse_nodes(nodes)
+    spec: dict[str, Any] = {"selector": selector, "timeout_seconds": policy.timeout_seconds}
+    if script_file and command:
+        raise NodeCommandRejected("pass either command or script_file, not both")
+    if script_file:
+        if not policy.allow_scripts:
+            raise NodeCommandRejected("scripts on nodes are not available; run one command")
+        if Path(script_file).is_absolute() or not _inside(script_file, workspace):
+            raise NodeCommandRejected("script_file must be in the working directory")
+        spec["script_file"] = script_file
+    else:
+        check(command, policy)
+        spec["command"] = command
+    return spec
 
 
-def clean_output(text: str) -> str:
-    """Drop the plugin's session lines and terminal carriage returns."""
-    return _PLUGIN_LINES.sub("", text.replace("\r\n", "\n").replace("\r", "\n")).strip("\n")
+def helper_argv(backend: str, spec: dict[str, Any]) -> list[str]:
+    """How the command runner starts the helper: the package file locally, the copy
+    written into the sandbox on AgentCore."""
+    if backend == "local":
+        return [sys.executable, "-I", node_shell.__file__, json.dumps(spec)]
+    return ["python3", "-I", HELPER_FILE, json.dumps(spec)]
 
 
-RUN_ON_NODE_DOC = """Run one command on a node (an instance or a cluster node) in a
-        Session Manager session, as a customer would with `aws ssm start-session`.
-        The session runs the command and ends; nothing carries over between calls (no
-        working directory, no variables). Use it for the checks a customer would run in a
-        shell on the node.
+def helper_source() -> bytes:
+    return Path(node_shell.__file__).read_bytes()
 
-        Programs available on the node: {programs}. One plain command per call: pipes,
-        ;, &&, redirection, $VAR, backquotes, and subshells are not supported.
+
+def overall_timeout(policy: NodePolicy) -> int:
+    rounds = -(-node_shell.MAX_NODES // node_shell.MAX_WORKERS)
+    return rounds * (policy.timeout_seconds + node_shell.PROMPT_SECONDS) + 300
+
+
+def summarize(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group nodes with the same result, so the model reads each distinct output once."""
+    groups: dict[tuple, dict[str, Any]] = {}
+    for n in nodes:
+        key = (n.get("status"), n.get("exit_code"), n.get("output", ""), n.get("error", ""))
+        if key not in groups:
+            groups[key] = {
+                "nodes": [],
+                "status": n.get("status"),
+                **({"exit_code": n["exit_code"]} if n.get("exit_code") is not None else {}),
+                **({"error": n["error"]} if n.get("error") else {}),
+                "output": n.get("output", ""),
+            }
+        groups[key]["nodes"].append(n["target"])
+    return list(groups.values())
+
+
+RUN_ON_NODES_DOC = """Run one command on one or more nodes (instances or cluster nodes),
+        as a customer would in an `aws ssm start-session` shell on each node. Each node
+        gets its own session, which runs the command and ends; nothing carries over
+        between calls (no working directory, no variables). Nodes with the same result
+        are grouped.
+
+        Programs available on nodes: {programs}. One plain command per call: pipes, ;,
+        &&, redirection, $VAR, backquotes, and subshells are not supported.{scripts}
 
         Args:
-            target: The node: an instance ID (i-...), a managed node ID (mi-...), or a
-                HyperPod node (sagemaker-cluster:<cluster-id>_<group>-<instance-id>).
+            nodes: Which nodes: instance IDs (i-..., mi-..., comma-separated), a HyperPod
+                node (sagemaker-cluster:<cluster-id>_<group>-<instance-id>), all running
+                nodes of a HyperPod cluster (hyperpod:<cluster-name>) or of one instance
+                group (hyperpod:<cluster-name>/<group>), or running EC2 instances by tag
+                (tag:<key>=<value>). At most 64 nodes.
             command: The command line, starting with one of the programs above.
-            purpose: One sentence on what you expect this command to show and why.
+            purpose: One sentence on what you expect this to show and why.
+            script_file: {script_arg}
         """
+SCRIPTS_ON = (
+    "\n\n        Instead of a command you can run a short bash script on the nodes: write it "
+    "with write_file\n        and pass its path as script_file (at most "
+    f"{node_shell.MAX_SCRIPT_FILE_BYTES} bytes)."
+)
 
 
-def make_node_tool(runner: CommandRunner, store: EvidenceStore, policy: NodePolicy) -> Any:
+def make_node_tool(
+    runner: CommandRunner, store: EvidenceStore, policy: NodePolicy, backend: str
+) -> Any:
     masker = store.masker
 
-    def run_on_node(target: str, command: str, purpose: str) -> dict[str, Any]:
-        real_target, real_command = masker.unmask(target), masker.unmask(command)
+    def run_on_nodes(nodes: str, command: str, purpose: str, script_file: str = "") -> dict:
+        base = {"tool": "run_on_nodes", "nodes": nodes, "purpose": purpose}
         try:
-            check(real_target, real_command, policy)
+            spec = build_spec(
+                masker.unmask(nodes),
+                masker.unmask(command),
+                script_file,
+                policy,
+                store.workspace_dir,
+            )
         except NodeCommandRejected as e:
             store.record(
                 "command",
-                f"rejected on node: {command}",
-                data={
-                    "tool": "run_on_node",
-                    "target": target,
-                    "command": command,
-                    "purpose": purpose,
-                    "rejected": str(e),
-                },
+                f"rejected on nodes: {command or script_file}",
+                data={**base, "command": command, "rejected": str(e)},
             )
             return {"status": "rejected", "reason": str(e)}
 
-        result = runner.run(session_argv(real_target, real_command, policy), policy.timeout_seconds)
-        stdout = masker.mask(clean_output(result.stdout))
-        stderr = masker.mask(clean_output(result.stderr))
+        result = runner.run(helper_argv(backend, spec), overall_timeout(policy))
+        try:
+            out = json.loads(result.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            out = {"error": f"node helper failed: {result.stderr.strip()[-500:]}"}
+        out = json.loads(masker.mask(json.dumps(out)))
         item = store.record(
             "command",
-            f"node exit {result.exit_code}: {command}",
+            f"nodes ({len(out.get('nodes', []))}): {command or script_file}",
             json_data={
-                "tool": "run_on_node",
-                "target": masker.mask(real_target),
-                "document": policy.document,
+                **base,
                 "command": command,
-                "purpose": purpose,
-                "exit_code": result.exit_code,
-                "timed_out": result.timed_out,
+                "script_file": script_file or None,
+                "selector": spec["selector"],
                 "duration_seconds": round(result.duration_seconds, 2),
-                "stdout": stdout,
-                "stderr": stderr,
+                **out,
             },
-            data={"tool": "run_on_node", "exit_code": result.exit_code, "purpose": purpose},
+            data={**base, "nodes_run": len(out.get("nodes", []))},
         )
-        out, out_cut = _truncate(stdout)
-        err, err_cut = _truncate(stderr, 3000)
+        if "error" in out:
+            return {"status": "error", "reason": out["error"], "evidence": item.path}
+        groups = summarize(out["nodes"])
+        truncated = False
+        for g in groups:
+            g["output"], cut = _truncate(g["output"], 4000)
+            truncated = truncated or cut
         return {
-            "status": "timed_out" if result.timed_out else "completed",
-            # The exit code of `aws ssm start-session`, which may differ from the command's.
-            "session_exit_code": result.exit_code,
-            "stdout": out,
-            "stderr": err,
-            "truncated": out_cut or err_cut,
+            "status": "completed",
+            "node_count": len(out["nodes"]),
+            "results": groups,
+            **({"note": out["note"]} if out.get("note") else {}),
+            "truncated": truncated,
             "evidence": item.path,
         }
 
-    programs = ", ".join(f"`{p}`" for p in sorted(policy.allowed_commands))
-    run_on_node.__doc__ = RUN_ON_NODE_DOC.format(programs=programs)
-    return tool(run_on_node)
+    programs = ", ".join(f"`{p}`" for p in sorted(policy.allowed_commands)) or "(none)"
+    run_on_nodes.__doc__ = RUN_ON_NODES_DOC.format(
+        programs=programs,
+        scripts=SCRIPTS_ON if policy.allow_scripts else "",
+        script_arg=(
+            "Path of a bash script in your working directory, instead of command "
+            "(leave command empty)."
+            if policy.allow_scripts
+            else "Not available; leave empty."
+        ),
+    )
+    return tool(run_on_nodes)

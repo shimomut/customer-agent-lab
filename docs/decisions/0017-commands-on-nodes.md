@@ -1,98 +1,114 @@
 # 0017: Commands on nodes through Session Manager
 
 - Status: proposed
-- Date: 2026-12-16
+- Date: 2026-12-16 (revised the same day: standard sessions in a pseudo-terminal, many
+  nodes per call, instead of an `InteractiveCommands` document per product)
 - Issue: #23
 
 ## Context
 
-Some guides have the customer open a shell on an instance or a cluster node, for example
+Some guides have the customer open a shell on an instance or a cluster node and run
+checks there, often on every node of a cluster. One example is
 `aws ssm start-session --target sagemaker-cluster:<cluster-id>_<group>-<instance-id>`
-for a HyperPod node, and then run checks such as `nvidia-smi` or `sinfo`. `run_cli` runs
-one non-interactive command per call (ADR 0010). An interactive session would wait for a
+for a HyperPod node, followed by `nvidia-smi` or `sinfo`. `run_cli` runs one
+non-interactive command per call (ADR 0010). An interactive session would wait for a
 terminal until the timeout.
 
-Facts from the Session Manager documentation (checked 2026-12-16):
+Facts:
 
-- A Session document with `sessionType: InteractiveCommands` defines the command a
-  session runs, with parameters the caller passes in `--parameters`. Such documents work
-  only from the AWS CLI, which needs the Session Manager plugin.
-- IAM can limit a user to specific Session documents (`ssm:StartSession` on the document
-  ARN).
-- The HyperPod documentation shows only `start-session` for node access.
+- The HyperPod documentation shows only `start-session` for node access (checked
+  2026-12-16).
+- `InteractiveCommands` Session documents run one parameterized command per session. The
+  product would have to create one in every test account, and customers do not use them.
+- The tool `hyperpod_run_on_multi_nodes` (github.com/shimomut/sagemaker-solutions)
+  already does this the way customers do. It opens a standard `start-session` in a
+  pseudo-terminal per node, waits for the prompt, sends one line, and reads until a
+  sentinel that the shell prints. It runs nodes in parallel. Operating it established
+  several details:
+  - prompt patterns for Amazon Linux 2, AL2023, and Ubuntu
+  - a sentinel assembled at run time, so the echo of the input line cannot match it
+  - PTY carriage returns collapsed, and doubled input echoes skipped
+  - lines kept below the kernel's 4096-byte line buffer (MAX_CANON)
+- In the AgentCore Code Interpreter sandbox (checked 2026-12-16, Amazon Linux 2023
+  arm64, AWS CLI 2.38):
+  - Python can open pseudo-terminals.
+  - `ar` and `tar` are present, and `dpkg-deb` is not.
+  - The official `ubuntu_arm64` plugin `.deb`, unpacked with `ar` and `tar`, runs
+    (`session-manager-plugin --version` reports 1.2.896.0).
 
-Two options were considered (#23):
-
-1. A wrapper that runs one command per session and returns its output.
-2. A session tool: open a session, send a line, read until a prompt or a timeout, close.
+Two options were considered first (#23): one command per session, or a stateful session
+tool that sends lines and reads until a prompt.
 
 ## Decision
 
-Option 1, as a new tool `run_on_node(target, command, purpose)`. The product enables it
-with `target.node_commands`:
+A tool `run_on_nodes(nodes, command, purpose, script_file="")`, generalized from
+`hyperpod_run_on_multi_nodes` and not limited to HyperPod. The product enables it with
+`target.node_commands` (`allowed_commands`, `denied_options`, `timeout_seconds`,
+`allow_scripts`, optional `plugin`).
 
-- `document`: an `InteractiveCommands` Session document in the test account with one
-  String parameter `command`. The product creates it, for example with a fixture. The
-  user guide has the content.
-- `allowed_commands`: the programs the agent may run (the first word).
-- `denied_options`, `timeout_seconds` (default 120, at most 900).
-- `plugin`: url, sha256, and archive member of the Session Manager plugin for the
-  AgentCore sandbox. It is installed like a CLI tool (ADR 0010), but `run_cli` does not
-  offer it. Locally, the operator's installed plugin is used.
+Each call works like this:
 
-Each call runs `aws ssm start-session --target <node> --document-name <document>
---parameters {"command": [...]}` through the existing command runner, with the
-customer's credentials. Nothing listens and nothing is forwarded (ADR 0007).
+- **Nodes.** `nodes` is one of:
+  - instance or managed node IDs (comma-separated)
+  - one HyperPod node
+  - all running nodes of a HyperPod cluster or instance group, found with
+    `DescribeCluster` and `ListClusterNodes`
+  - running EC2 instances by tag, found with `DescribeInstances`
 
-The node's shell interprets the command, so the harness checks it before the session
-starts:
+  There are at most 64 nodes per call, 8 at a time. Other kinds of node can be added as
+  selectors later.
+- **Transport.** A standard-library helper (`tools/node_shell.py`) runs where the
+  agent's CLI runs, with the customer's credentials. On AgentCore it is written into the
+  sandbox; locally it runs as a subprocess. For each node it opens
+  `aws ssm start-session --target <node>` in a pseudo-terminal and waits for the prompt.
+  It then sends `S=..; T=..; <command>; echo "$S$T:$?"` and reads until the sentinel,
+  which carries the command's exit code. Then it exits the session, still reading while
+  the session ends. Nothing listens and nothing is forwarded (ADR 0007).
+- **State.** Each call opens new sessions, so nothing carries over: no working
+  directory, no variables, no `sudo su - <user>`. Checking one line therefore describes
+  what runs.
+- **Policy, checked before any session starts.**
+  - One plain command. Pipes, `;`, `&`, redirection, `$`, backquotes, parentheses,
+    braces, backslashes, and newlines are rejected.
+  - The program must be in `allowed_commands`, as a bare name. Shells, `su`, `sudo`,
+    `env`, `printenv`, `eval`, `ssh`, `nc`, and similar are never allowed, even if
+    listed.
+  - Commands that mention the instance metadata service or process environments
+    (`environ`) are rejected.
+- **Scripts.** With `allow_scripts`, the agent can pass a bash script it wrote in its
+  working directory instead (at most 2500 bytes, sent as one base64 line to
+  `bash -s`). Like `target.allow_scripts` (ADR 0007), scripts are not checked line by
+  line. They are recorded in full.
+- **Output.** Results are masked like every other command. Nodes with the same status,
+  exit code, and output are grouped for the model. The evidence keeps every node.
+- **Plugin.** On AgentCore, the official Linux arm64 Session Manager plugin is
+  installed at a pinned version and checked with SHA-256, like a CLI tool (ADR 0010).
+  The installer gained `.deb` archives for this. `run_cli` does not offer the plugin.
+  Locally, the operator's installed plugin is used.
+- `run_cli` rejects `aws ssm start-session` and `aws ecs execute-command`, and points
+  the agent at `run_on_nodes`.
 
-- One plain command. Pipes, `;`, `&`, redirection, `$`, backquotes, parentheses, braces,
-  backslashes, and newlines are rejected.
-- The program must be in `allowed_commands`, as a bare name. Shells, `su`, `sudo`,
-  `env`, `printenv`, `eval`, `ssh`, `nc`, and similar are never allowed, even if listed.
-- Commands that mention the instance metadata service or process environments
-  (`environ`) are rejected, because that is where the node's credentials are.
-- The target must be an instance ID, a managed node ID, or a HyperPod node name.
+## Why not a stateful session tool
 
-Output is masked like every other command, and the plugin's session lines (which include
-the caller's session name) are dropped. Evidence records the target, document, command,
-and output.
-
-`run_cli` now rejects `aws ssm start-session` and `aws ecs execute-command` and points
-the agent at `run_on_node`.
-
-## Why not a session tool
-
-- State such as the working directory, variables, and `sudo su - <user>` would carry
-  between lines. Checking each line alone would no longer describe what runs, so the
-  policy would become as broad as `allow_scripts`.
-- Detecting a prompt across shells and nodes is fragile. Timeouts turn into wrong
-  observations, and a wrong observation looks like a product finding.
+- State would carry between lines, so checking each line would no longer describe what
+  runs. The policy would become as broad as `allow_scripts`.
+- A prompt shown after any line is a weak end marker. The sentinel with `$?` is exact and
+  also gives the exit code.
 - Code Interpreter runs one command per `executeCommand` call. Keeping a process alive
-  between tool calls is not documented, so the tool would rely on undocumented behavior.
-
-A customer who runs one check after another in a shell is covered by one call per check.
-Steps that need state (switch user, then run) belong in the product's document. For
-example, a document can run the command as a fixed user. They can also become a
-dedicated command in `allowed_commands`.
+  between tool calls is not documented.
 
 ## Open questions (verify before acceptance)
 
-- Whether the plugin runs without a TTY in the Code Interpreter sandbox, and returns the
-  command's output on stdout. Try with a local run first, then a cloud run.
-- How the plugin is distributed for Linux arm64. If it is only a `.deb` or `.rpm`, the
-  installer needs another archive type.
-- Whether the exit code of `start-session` reflects the command's exit code. The tool
-  reports it as `session_exit_code` until this is known.
-- Which OS user an `InteractiveCommands` session runs as on HyperPod nodes, and whether
-  `runAsElevated` or Run As settings change it.
+- A run against real nodes, on AgentCore and locally: the plugin's websocket from the
+  sandbox, the prompt on current HyperPod AMIs, and timing with many nodes.
+- Which other node kinds products need (for example ECS Exec), as further selectors.
 
 ## Consequences
 
-- Node access is a product configuration with an allowlist, not open shell access.
-- Commands that need pipes or scripts on the node are out of scope. A product that needs
-  them can give the node a script and allow that script's name.
-- The product owns the document and the customer role's `ssm:StartSession` permission.
-  The Janitor does not delete Session documents that the product created ahead of time.
-  A fixture that creates one tags it with `run_id` like any other resource (D12).
+- Node access is an allowlist in the product configuration, not open shell access. It
+  needs no resources in the test account beyond what the customer has: SSM access to the
+  nodes and the read calls that find them.
+- Commands often run as root on the node (HyperPod sessions start as root). Products keep
+  `allowed_commands` to what the guide needs.
+- The same helper can later serve the harness itself, for example a fault that stops a
+  process on a node (ADR 0011). It is not used that way yet.
