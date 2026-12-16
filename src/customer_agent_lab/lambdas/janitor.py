@@ -567,7 +567,9 @@ def _target_session(boto3: Any, account_id: str | None) -> Any:
 
 # In the platform account itself (same-account mode, ADR 0006) only these types are
 # cleaned; it may hold unrelated EC2 and SageMaker resources with their own run_id tags.
-PLATFORM_ACCOUNT_TYPES = ("cloudformation-stack", "s3-bucket", "tagged-scan")
+# No stacks: the customer role there creates only <prefix>-* buckets, fixtures need a
+# test account, and the Janitor has no CloudFormation permissions there (#29).
+PLATFORM_ACCOUNT_TYPES = ("s3-bucket", "tagged-scan")
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

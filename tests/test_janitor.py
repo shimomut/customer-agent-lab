@@ -443,13 +443,16 @@ def test_gpu_resources_of_the_run_are_removed_in_dependency_order():
     assert kinds[0] == "ec2-instance" and "sagemaker-endpoint" in kinds
 
 
-def test_platform_account_cleanup_skips_ec2_and_sagemaker(monkeypatch):
+def test_platform_account_cleanup_skips_ec2_sagemaker_and_stacks(monkeypatch):
     import boto3
 
     ec2 = FakeEC2(
         [{"InstanceId": "i-1", "LaunchTime": NOW, "Tags": [{"Key": "run_id", "Value": RUN}]}]
     )
-    monkeypatch.setattr(boto3, "Session", lambda **kw: FakeSession(FakeS3({}), ec2=ec2))
+    session = FakeSession(FakeS3({}), ec2=ec2)
+    # #29: the Janitor has no CloudFormation permissions in the platform account.
+    session.clients.pop("cloudformation")
+    monkeypatch.setattr(boto3, "Session", lambda **kw: session)
     out = janitor.handler({"run_id": RUN}, None)
     assert ec2.terminated == [] and out["resources"] == []
 
