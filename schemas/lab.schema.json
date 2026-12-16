@@ -444,7 +444,31 @@
         },
         "model": {
           "$ref": "#/$defs/name",
-          "description": "Bedrock model or inference profile ID for `cloud run` (--model)."
+          "description": "Bedrock model or inference profile ID for `cloud run` and `cloud schedule create` (--model)."
+        },
+        "schedule": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Defaults for `cloud schedule create` (ADR 0014). Creating the schedule is still an explicit command.",
+          "properties": {
+            "expression": {
+              "type": "string",
+              "description": "EventBridge Scheduler expression (--expression): rate() of 6 hours or longer, cron() with one minute and at most 4 hours, or at().",
+              "examples": [
+                "cron(0 3 * * ? *)"
+              ]
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "description": "End the schedule after this many days (--days). Default 30."
+            },
+            "timezone": {
+              "type": "string",
+              "description": "Time zone of a cron() expression (--timezone), e.g. UTC."
+            }
+          }
         }
       }
     },

@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from customer_agent_lab import config
 
@@ -89,6 +90,11 @@ def _apply_defaults(args: argparse.Namespace) -> None:
         args.runs_dir = Path(settings["runs_dir"]) if "runs_dir" in settings else Path("runs")
     if args.command == "cloud" and args.stack is None:
         args.stack = DEFAULT_STACK
+    if getattr(args, "schedule_command", None) == "create":
+        scheduled = (settings.get("cloud") or {}).get("schedule") or {}
+        for key in ("expression", "days", "timezone"):
+            if getattr(args, key, None) is None and key in scheduled:
+                setattr(args, key, scheduled[key])
 
 
 def _target_settings(directory: Path) -> dict:
@@ -443,6 +449,8 @@ def _cloud(args: argparse.Namespace) -> int:
             else:
                 event["run_id"] = args.run_id
             print(client.summarize_janitor(client.invoke_janitor(session, platform, event)))
+        elif args.cloud_command == "schedule":
+            _cloud_schedule(args, session, platform)
         elif args.cloud_command == "tail":
             client.tail_run(session, platform, args.run_id, follow=not args.once)
         elif args.cloud_command == "fetch":
@@ -462,6 +470,62 @@ def _cloud(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0
+
+
+def _cloud_schedule(args: argparse.Namespace, session: Any, platform: Any) -> None:
+    from customer_agent_lab.cloud import schedules
+
+    if args.schedule_command == "create":
+        from customer_agent_lab import fixtures, lab
+        from customer_agent_lab.cloud import client
+        from customer_agent_lab.runner import RunError, prepare
+
+        if not args.expression:
+            raise ValueError("--expression is required (or cloud.schedule.expression in lab.yaml)")
+        _print_merged(args.test_dir)
+        try:
+            prepared = prepare(args.test_dir)
+        except RunError as e:
+            raise ValueError(str(e)) from e
+        try:
+            product, charter = prepared.product, prepared.charter
+            name = args.name or schedules.default_name(prepared.settings["name"])
+            meta = {
+                "test": {
+                    "name": prepared.settings["name"],
+                    "product": product["id"],
+                    "sha256": lab.bundle_sha256(prepared.bundle_dir),
+                },
+                "model": args.model,
+                "approval": args.approve,
+                "janitor_target": client.janitor_target(product),
+                "timeout_minutes": product["budget"]["max_minutes_per_run"]
+                + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
+                + 15,
+            }
+            out = schedules.create(
+                session,
+                platform,
+                name,
+                prepared.bundle_dir,
+                args.expression,
+                meta=meta,
+                days=args.days or schedules.DEFAULT_DAYS,
+                timezone=args.timezone,
+                replace=args.replace,
+            )
+        finally:
+            prepared.close()
+        print(f"schedule {out['name']}: {args.expression}, until {out['end_date']}")
+    elif args.schedule_command == "list":
+        for s in schedules.list_schedules(session, platform):
+            print(f"{s['Name']}\t{s.get('State', '')}")
+    elif args.schedule_command == "show":
+        info = schedules.show(session, platform, args.name)
+        print(json.dumps(info, indent=2, default=str))
+    elif args.schedule_command == "delete":
+        schedules.delete(session, platform, args.name)
+        print(f"deleted schedule {args.name} (its inputs and run records stay in S3)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -558,6 +622,30 @@ def main(argv: list[str] | None = None) -> int:
             type=Path,
             help="directory whose lab.yaml target gives the test account and region",
         )
+    p_sched = cloud_sub.add_parser("schedule", help="scheduled cloud runs (ADR 0014)")
+    sched_sub = p_sched.add_subparsers(dest="schedule_command", required=True)
+    p_screate = sched_sub.add_parser(
+        "create", help="snapshot a test and run it on a schedule (no redeploy)"
+    )
+    p_screate.add_argument("test_dir", type=Path)
+    p_screate.add_argument(
+        "--expression", help="rate(6 hours) or longer, cron(m h ...) with at most 4 hours, at()"
+    )
+    p_screate.add_argument("--name", help="schedule name (default: the test name)")
+    p_screate.add_argument("--days", type=int, help="end the schedule after N days (default 30)")
+    p_screate.add_argument("--timezone", help="time zone of a cron() expression, e.g. UTC")
+    p_screate.add_argument("--model", help="Bedrock model or inference profile ID")
+    p_screate.add_argument(
+        "--approve",
+        metavar="STATEMENT",
+        help="standing approval for require_approval actions, recorded in every run",
+    )
+    p_screate.add_argument(
+        "--replace", action="store_true", help="update an existing schedule and its snapshot"
+    )
+    sched_sub.add_parser("list", help="list schedules")
+    for cmd, text in (("show", "a schedule and its recent runs"), ("delete", "delete a schedule")):
+        sched_sub.add_parser(cmd, help=text).add_argument("name")
     p_tail = cloud_sub.add_parser("tail", help="follow a running cloud run's journal")
     p_tail.add_argument("run_id")
     p_tail.add_argument("--once", action="store_true", help="print what is there and exit")

@@ -35,6 +35,10 @@ class Platform:
     customer_runtime_arn: str
     judge_runtime_arn: str
     janitor_function: str | None = None
+    # Scheduled runs (ADR 0014); None on platforms deployed before it.
+    state_machine_arn: str | None = None
+    schedule_group: str | None = None
+    scheduler_role: str | None = None
 
 
 def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
@@ -49,6 +53,9 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
             outputs["CustomerRuntimeArn"],
             outputs["JudgeRuntimeArn"],
             outputs.get("JanitorFunctionName"),
+            outputs.get("ScheduledRunStateMachineArn"),
+            outputs.get("ScheduleGroupName"),
+            outputs.get("SchedulerRoleArn"),
         )
     except KeyError as e:
         raise CloudError(f"platform stack is missing output {e}") from e

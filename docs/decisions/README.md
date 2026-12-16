@@ -25,3 +25,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0011](0011-fault-injection.md) | Fault injection by the harness | accepted, partly superseded by 0013 |
 | [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted |
 | [0013](0013-cascading-lab-yaml.md) | One cascading settings file (`lab.yaml`) instead of products and charters | accepted |
+| [0014](0014-scheduled-runs.md) | Scheduled cloud runs and a one-step platform deploy (M5) | proposed |

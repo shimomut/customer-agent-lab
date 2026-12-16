@@ -115,7 +115,7 @@ the customer's permissions), and a custom Browser. It uses direct code deploymen
 container engine is needed; Node.js is needed for the CDK CLI (`npx aws-cdk@2`).
 
 ```bash
-make cdk-diff   PLATFORM_PROFILE=<profile>   # build the bundle and review changes
+make cdk-diff   PLATFORM_PROFILE=<profile>   # rebuild the bundle if stale, review changes
 make cdk-deploy PLATFORM_PROFILE=<profile>
 make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-profile-id>
 ```
@@ -129,6 +129,18 @@ is limited to S3 buckets named with the test's `target.resource_name_prefix`; it
 bucket without the `product` and `run_id` tags. Use a dedicated account. Setting
 `target.account_role_arn` makes local runs assume that role instead (see
 [ADR 0006](docs/decisions/0006-test-account-isolation.md)).
+
+The CDK app rebuilds the runtime and Lambda bundles when the sources changed, so a plain
+`cdk deploy` in `infra/platform` deploys current code too (`CAL_SKIP_BUNDLE=1` skips it).
+
+### Scheduled runs
+
+`cloud schedule create <test_dir> --expression 'cron(0 3 * * ? *)'` snapshots a test and
+runs it on a schedule, with judging and cleanup, and without a redeploy
+([ADR 0014](docs/decisions/0014-scheduled-runs.md)). Schedules run at most 4 times a day,
+end after 30 days (`--days`, at most 90), and at most 2 scheduled runs are in progress at
+once. `cloud schedule list | show <name> | delete <name>` manage them. `show` lists recent
+runs; `cloud fetch <run_id>` downloads one.
 
 ### Separate test account
 

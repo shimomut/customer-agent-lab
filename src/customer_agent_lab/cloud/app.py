@@ -7,12 +7,14 @@
   runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` and new evidence files
   to ``runs/<run_id>/evidence/`` every minute, so operators can follow it
   (``customer-agent-lab cloud tail``, ``cloud fetch``).
-- ``judge``: judges ``runs/<run_id>`` synchronously and uploads report.json / report.md.
+- ``judge``: judges ``runs/<run_id>`` and uploads report.json / report.md. Synchronous by
+  default (``cloud run``). With ``"async": true`` (scheduled runs, ADR 0014) it returns at
+  once and judges in the background; failures go to ``runs/<run_id>/judge_error.json``.
 
 Payloads:
   customer: {"run_id": "...", "model"?: "...",
              "approval"?: "<operator's standing approval for require_approval actions>"}
-  judge:    {"run_id": "...", "model"?: "..."}
+  judge:    {"run_id": "...", "model"?: "...", "async"?: true}
 """
 
 from __future__ import annotations
@@ -247,6 +249,34 @@ def _judge(payload: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _judge_in_background(payload: dict[str, Any], task_id: int) -> None:
+    run_id = payload["run_id"]
+    try:
+        _judge(payload)
+    except Exception as e:
+        log.exception("judging %s failed", run_id)
+        _put_json(
+            boto3.client("s3"),
+            _env("CAL_BUCKET"),
+            f"runs/{run_id}/judge_error.json",
+            {"run_id": run_id, "error": f"{type(e).__name__}: {e}", "at": utcnow()},
+        )
+    finally:
+        app.complete_async_task(task_id)
+
+
+def _start_judge(payload: dict[str, Any]) -> dict[str, Any]:
+    run_id = _require(payload, "run_id", RUN_ID_RE)
+    task_id = app.add_async_task("judge", {"run_id": run_id})
+    threading.Thread(
+        target=_judge_in_background,
+        args=({**payload, "run_id": run_id}, task_id),
+        name=f"judge-{run_id}",
+        daemon=True,
+    ).start()
+    return {"run_id": run_id, "status": "judging"}
+
+
 @app.entrypoint
 def invoke(payload: dict[str, Any]) -> dict[str, Any]:
     role = _env("CAL_ROLE")
@@ -254,7 +284,7 @@ def invoke(payload: dict[str, Any]) -> dict[str, Any]:
         if role == "customer":
             return _start_customer(payload)
         if role == "judge":
-            return _judge(payload)
+            return _start_judge(payload) if payload.get("async") is True else _judge(payload)
         return {"status": "error", "error": f"unknown CAL_ROLE {role}"}
     except ValueError as e:
         return {"status": "error", "error": str(e)}

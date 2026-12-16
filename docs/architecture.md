@@ -22,7 +22,8 @@ principles and [ADR 0000](decisions/0000-founding-decisions.md) for the founding
 - Real-product runs (separate test account, fixtures, CLI tools, scripts, wait): implemented — see [ADR 0007](decisions/0007-real-product-runs.md)
 - Console test sessions (parallel fixtures, long runs, shared accounts): implemented — see [ADR 0008](decisions/0008-console-test-sessions.md)
 - Cascading `lab.yaml` settings and run inputs bundles: implemented — see [ADR 0013](decisions/0013-cascading-lab-yaml.md)
-- M5 (scheduled runs), M6 (aggregating repeated runs), M7 (more use cases): not started — #20, #21, #22
+- M5 (scheduled runs): implemented, not yet deployed — #20, [ADR 0014](decisions/0014-scheduled-runs.md) (proposed)
+- M6 (aggregating repeated runs), M7 (more use cases): not started — #21, #22
 
 ## Customer Agent tools (M1)
 
@@ -87,7 +88,22 @@ The customer runtime downloads the inputs bundle and runs from it; there is no p
 copy in the bucket.
 ```
 
-Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: `make bundle`.
+Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: built by the CDK app when
+the sources changed (`make bundle` forces it).
+
+## Scheduled runs (M5, ADR 0014)
+
+```
+EventBridge Scheduler (group customer-agent-lab) ──StartExecution──▶ ScheduledRun state machine
+  start: copy schedules/<name>/inputs/ to runs/<run_id>/inputs/, start the Customer runtime
+  poll_run (every 2 min) ─▶ judge (Judge runtime, async) ─▶ poll_judge (every 1 min)
+  cleanup (Janitor Lambda) ─▶ record (schedules/<name>/runs/<run_id>.json)
+```
+
+One orchestrator Lambda (`lambdas/scheduled_run.py`) runs every step. A failed step goes
+to `cleanup` and `record`. `start` skips the run when 2 scheduled runs are in progress.
+`cloud schedule create` uploads the snapshot and `schedule.json` (model, approval,
+Janitor target, timeout), then creates the schedule with an end date.
 
 ## Account model and cleanup (M4)
 

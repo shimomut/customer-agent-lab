@@ -1,5 +1,8 @@
 """CDK app for the customer-agent-lab platform. Account/region come from the CLI profile.
 
+The runtime and Lambda bundles are rebuilt first when the sources changed, so
+``cdk deploy`` alone deploys current code (ADR 0014). ``CAL_SKIP_BUNDLE=1`` skips that.
+
 Context ``deployment`` (optional) names a separate, independent copy of the platform in the
 same account, for example ``-c deployment=perf``: stack ``CustomerAgentLabPlatform-perf``,
 suffixed runtime/sandbox names, its own targets file ``targets-perf.json``, and a Janitor
@@ -7,9 +10,17 @@ that only touches resources tagged ``deployment=perf``.
 """
 
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import aws_cdk as cdk
 from stack import PlatformStack, deployment_names
+
+if not os.environ.get("CAL_SKIP_BUNDLE"):
+    script = Path(__file__).resolve().parents[2] / "scripts" / "build_runtime_bundle.py"
+    # stdout carries the cloud assembly for some CDK commands; build output goes to stderr.
+    subprocess.run([sys.executable, str(script), "--if-stale"], check=True, stdout=sys.stderr)
 
 app = cdk.App()
 deployment = app.node.try_get_context("deployment") or ""
