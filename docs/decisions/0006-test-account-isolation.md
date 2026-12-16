@@ -1,6 +1,6 @@
 # 0006: Test account model, console sign-in, tag enforcement, cleanup (M4)
 
-- Status: accepted
+- Status: accepted; the AgentCore backend's rejection of `account_role_arn` is superseded by [ADR 0007](0007-real-product-runs.md) (cross-account on AgentCore)
 - Date: 2026-12-09
 
 ## Context

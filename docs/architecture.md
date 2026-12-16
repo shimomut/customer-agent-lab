@@ -110,7 +110,8 @@ Janitor target, timeout), then creates the schedule with an end date.
 ## Account model and cleanup (M4)
 
 - `target.account_role_arn` omitted: the platform's `CustomerRole` is the customer (same
-  account). Set: the local runner assumes it; the AgentCore backend rejects it for now.
+  account). Set: the local runner and the AgentCore Customer runtime both assume it (see
+  [Test accounts](#test-accounts-adr-0007)).
 - `CustomerRole` denies `s3:CreateBucket` without `product` and `run_id` request tags (D12).
 - Sign-in Lambda (`lambdas/signin_url.py`): assumes `CustomerRole` (session `cal-<run_id>`)
   and returns a console login URL to the `sign_in_to_console` tool only.
