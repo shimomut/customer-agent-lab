@@ -15,9 +15,11 @@ from customer_agent_lab.tools.node_command import (
     PLUGIN,
     NodeCommandRejected,
     build_spec,
+    call_limits,
     check,
     helper_argv,
     make_node_tool,
+    node_limit,
     parse_nodes,
     policy_from,
     summarize,
@@ -39,6 +41,55 @@ def policy():
 @pytest.mark.parametrize("command", ["nvidia-smi", "sinfo -N -l", "cat '/var/log/my file.log'"])
 def test_allowed(command, policy):
     assert check(command, policy)[0] in SPEC["allowed_commands"]
+
+
+@pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        # #52: shell metacharacters inside quotes are one plain argument.
+        (
+            'grep -E "^SlurmctldHost|^StorageHost|^StorageLoc" /etc/a.conf /etc/b.conf',
+            ["grep", "-E", "^SlurmctldHost|^StorageHost|^StorageLoc", "/etc/a.conf", "/etc/b.conf"],
+        ),
+        ("grep 'a;b&c<d>e(f){g}' x", ["grep", "a;b&c<d>e(f){g}", "x"]),
+        # Single quotes are literal: nothing is expanded there.
+        ("grep '$HOME `id` \\ !x #y' x", ["grep", "$HOME `id` \\ !x #y", "x"]),
+        ('grep "it\'s" x', ["grep", "it's", "x"]),
+        ("grep 'say \"hi\"' x", ["grep", 'say "hi"', "x"]),
+        ("grep -c 'a#b' x", ["grep", "-c", "a#b", "x"]),
+    ],
+)
+def test_quoted_metacharacters_are_allowed(command, words):
+    policy = policy_from({**SPEC, "allowed_commands": ["grep"]})
+    assert check(command, policy) == words
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'grep "$HOME" x',  # the shell expands these inside double quotes
+        'grep "`id`" x',
+        'grep "a\\|b" x',
+        'grep "!!" x',
+        'grep "a" | head',  # outside the quotes
+        "grep 'a'; id",
+        "grep 'a'' && id'x && id",
+        'grep "a"b; id',
+        "grep 'a' # comment",
+        "grep 'a\nb' x",  # a newline inside quotes too
+        "grep 'a\x03' x",  # control characters reach the terminal
+        "grep \\| x",  # backslash outside quotes
+    ],
+)
+def test_metacharacters_still_rejected(command):
+    policy = policy_from({**SPEC, "allowed_commands": ["grep"]})
+    with pytest.raises(NodeCommandRejected, match="one plain command"):
+        check(command, policy)
+
+
+def test_unterminated_double_quote(policy):
+    with pytest.raises(NodeCommandRejected, match="could not parse"):
+        check('cat "x', policy)
 
 
 @pytest.mark.parametrize(
@@ -171,6 +222,9 @@ def test_extract_takes_the_output_after_the_last_echo():
     line = node_shell.wrap("sinfo", "__cal_do", "ne_x__")
     raw = f"{line}\r\r\n{line}\r\nNODELIST\r\nnode-1\r\n\x1b[0m__cal_done_x__:3\r\nsh-5.2# "
     assert node_shell.extract(raw, "__cal_done_x__") == ("NODELIST\nnode-1", 3)
+    # Still running: the output so far, without the echo of the input line (#51).
+    raw = f"{line}\r\nstarted\r\n"
+    assert node_shell.extract(raw, "__cal_done_x__") == ("started", None)
 
 
 def test_summarize_groups_equal_results():
@@ -274,6 +328,25 @@ def test_helper_times_out(fake_aws):
     assert node_shell.main(spec)["nodes"][0]["status"] == "timed_out"
 
 
+def test_helper_stops_at_the_call_deadline_with_partial_output(fake_aws):
+    """#51: a command still running at the call's deadline returns what it printed."""
+    spec = {
+        "selector": _ids("i-0000000000000000e"),
+        "command": "echo started; sleep 30",
+        "deadline_seconds": 6,
+    }
+    [node] = node_shell.main(spec)["nodes"]
+    assert node["status"] == "timed_out", node
+    assert node["output"].endswith("started") and "time limit" in node["error"]
+    assert node["seconds"] < 15
+
+
+def test_helper_does_not_start_nodes_after_the_deadline(fake_aws):
+    spec = {"selector": _ids("i-0000000000000000e"), "command": "ls", "deadline_seconds": 0}
+    [node] = node_shell.main(spec)["nodes"]
+    assert node["status"] == "not_run" and "time limit" in node["error"]
+
+
 def test_helper_rejects_a_large_script(fake_aws):
     Path("big.sh").write_text("#" * 3000)
     with pytest.raises(node_shell.ShellError, match="larger than"):
@@ -323,6 +396,66 @@ def test_tool_reports_helper_errors(tmp_path, policy):
     runner = FakeRunner(CommandResult([], 1, "", "Traceback ...", 1.0))
     tool = make_node_tool(runner, EvidenceStore(tmp_path, "r2"), policy, "local")
     assert "helper failed" in tool(nodes="hyperpod:c", command="ls", purpose="x")["reason"]
+
+
+class RaisingRunner:
+    def __init__(self, error):
+        self.error = error
+        self.timeouts = []
+
+    def run(self, argv, timeout_seconds):
+        self.timeouts.append(timeout_seconds)
+        raise self.error
+
+
+def _saved(tmp_path, run_id, result):
+    return json.loads((tmp_path / run_id / result["evidence"]).read_text())
+
+
+def test_tool_records_a_backend_call_that_raises(tmp_path, policy):
+    """#51: the call is recorded with its error and duration, and the agent is told."""
+    store = EvidenceStore(tmp_path, "r1")
+    runner = RaisingRunner(TimeoutError("Read timeout on endpoint URL"))
+    tool = make_node_tool(runner, store, policy, "agentcore")
+    result = tool(nodes=NODE, command="sinfo", purpose="poll")
+    assert result["status"] == "error" and "Read timeout" in result["reason"]
+    saved = _saved(tmp_path, "r1", result)
+    assert saved["command"] == "sinfo" and saved["purpose"] == "poll"
+    assert "TimeoutError" in saved["error"] and saved["duration_seconds"] >= 0
+    journal = (tmp_path / "r1" / "journal.jsonl").read_text()
+    assert "Read timeout" in journal
+
+
+def test_tool_records_a_timed_out_helper_with_partial_output(tmp_path, policy):
+    store = EvidenceStore(tmp_path, "r1", Masker({"123456789012": "<account-id>"}))
+    partial = CommandResult([], 124, "", "acct 123456789012 progress", 290.0, timed_out=True)
+    tool = make_node_tool(FakeRunner(partial), store, policy, "agentcore")
+    result = tool(nodes=NODE, command="sinfo", purpose="poll")
+    assert result["status"] == "error" and "did not finish" in result["reason"]
+    saved = _saved(tmp_path, "r1", result)
+    assert saved["duration_seconds"] == 290.0
+    assert saved["partial"]["stderr"] == "acct <account-id> progress"
+
+
+def test_call_limits_stay_below_the_backend_limit():
+    """#51: on AgentCore the helper finishes before the client's read timeout."""
+    long = policy_from({**SPEC, "timeout_seconds": 600})
+    deadline, timeout = call_limits(long, 300)
+    assert timeout <= 300 - 15 and deadline < timeout
+    assert node_limit(long, 300) < deadline
+    local_deadline, _ = call_limits(long)
+    assert local_deadline > 8 * 600 and node_limit(long) == 600
+
+
+def test_the_helper_gets_the_deadline_and_the_runner_a_longer_timeout(tmp_path, policy):
+    runner = RaisingRunner(OSError("boom"))
+    runner.max_call_seconds = 300.0
+    tool = make_node_tool(runner, EvidenceStore(tmp_path, "r1"), policy, "agentcore")
+    tool(nodes=NODE, command="sinfo", purpose="x")
+    deadline, timeout = call_limits(policy, 300)
+    assert runner.timeouts == [timeout]
+    doc = tool.tool_spec["description"]
+    assert f"about {node_limit(policy, 300)} seconds" in doc and f"{deadline} seconds" in doc
 
 
 def test_tool_doc_lists_programs_and_scripts(tmp_path, policy):

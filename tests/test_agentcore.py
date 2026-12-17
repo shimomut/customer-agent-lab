@@ -92,6 +92,20 @@ def test_code_interpreter_runner_session_and_files():
     assert fake.calls[2][1]["content"][0]["blob"] == b"\xff\xfe"
 
 
+def test_code_interpreter_runner_reports_the_client_read_timeout():
+    """#51: tools that run long commands stay below the client's read timeout."""
+    from types import SimpleNamespace
+
+    from customer_agent_lab.tools.agentcore_backends import SDK_READ_TIMEOUT_SECONDS
+
+    runner = CodeInterpreterRunner("ci-1", "us-west-2", "eu-west-1", client=FakeCI())
+    assert runner.max_call_seconds == SDK_READ_TIMEOUT_SECONDS
+    config = SimpleNamespace(read_timeout=120)
+    client = SimpleNamespace(data_plane_client=SimpleNamespace(meta=SimpleNamespace(config=config)))
+    runner = CodeInterpreterRunner("ci-1", "us-west-2", "eu-west-1", client=client)
+    assert runner.max_call_seconds == 120
+
+
 class FakeS3:
     def __init__(self):
         self.objects = {}

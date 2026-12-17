@@ -221,19 +221,29 @@ Other options:
     node_commands:
       allowed_commands: [nvidia-smi, sinfo, squeue, df, ls, cat]
       denied_options: []          # optional
-      timeout_seconds: 120        # optional, per node (max 900)
+      timeout_seconds: 120        # optional, per node command (max 900; see below)
       allow_scripts: false        # optional: short bash scripts the agent wrote
   ```
 
   The harness checks each command before any session starts: one plain command (no
   pipes, `;`, `&&`, redirection, `$VAR`, backquotes, or subshells), a program from
-  `allowed_commands`, no instance metadata service, no process environments. Shells,
+  `allowed_commands`, no instance metadata service, no process environments. The check
+  follows the shell's quoting: `grep -E "a|b" file` is one plain command, because the
+  `|` is inside quotes. Inside double quotes, `$`, backquotes, backslashes, and `!` are
+  still rejected, because the shell expands them there; inside single quotes nothing is. Shells,
   `su`/`sudo`, `env`/`printenv`, and remote shells are never allowed. Commands often run
   as root on the node (HyperPod sessions start as root), so keep the list to what the
   guide needs. With `allow_scripts`, the agent can instead pass a bash script it wrote
   (at most 2500 bytes); scripts are not checked and are recorded in full. Output is
   masked like any other command. `run_cli` rejects `aws ssm start-session` and
   `aws ecs execute-command`.
+
+  A call has one time limit for all its nodes. A command still running then is reported
+  as timed out with the output so far, and the call is recorded in the evidence even if
+  it fails. On AgentCore, a call ends after about 255 seconds (below the Code
+  Interpreter client's 300-second read timeout), so a longer `timeout_seconds` does not
+  apply there; the agent is told the limit and splits longer polling into several calls
+  (ADR 0022). Locally, `timeout_seconds` applies as set.
 
   The customer's role needs `ssm:StartSession` on the nodes, plus the read calls that
   find them (`sagemaker:DescribeCluster` and `sagemaker:ListClusterNodes`, or

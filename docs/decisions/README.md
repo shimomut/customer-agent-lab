@@ -31,3 +31,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0017](0017-commands-on-nodes.md) | Commands on nodes through Session Manager | accepted |
 | [0018](0018-coding-agents-drive-the-cli.md) | Coding agents drive the CLI | proposed |
 | [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed |
+| [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed |
