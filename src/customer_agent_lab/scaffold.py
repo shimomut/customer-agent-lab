@@ -98,6 +98,10 @@ model:
   customer_agent: <bedrock-model-or-inference-profile-id>
   judge: <bedrock-model-or-inference-profile-id>
 
+# Where run and cleanup execute: local (this machine, the default) or agentcore (the
+# deployed platform, see cloud: below). --local / --agentcore override it (ADR 0019).
+# backend: local
+
 # Defaults for the CLI (command-line options win). Names only, never credentials.
 # run:
 #   target_profile: <test-account-profile>

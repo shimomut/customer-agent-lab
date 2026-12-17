@@ -1,4 +1,9 @@
-"""Command-line entry point. Local runs start here (no AgentCore required)."""
+# PYTHON_ARGCOMPLETE_OK
+"""Command-line entry point. Local runs start here (no AgentCore required).
+
+TAB completion (argcomplete, #46) runs this module on every TAB, up to ``autocomplete()``
+in ``main``. Keep module-level imports light; import heavy modules inside the commands.
+"""
 
 from __future__ import annotations
 
@@ -51,50 +56,132 @@ def _validate(roots: list[Path], quiet: bool = False) -> list[dict[str, Any]]:
     return results
 
 
-# CLI defaults from lab.yaml (ADR 0013): (section, key) per option attribute.
+# CLI defaults from lab.yaml (ADR 0013): (section, key) per option attribute, by backend
+# (ADR 0019). Commands without a backend choice have a single entry.
 _RUN_DEFAULTS = {
     "target_profile": ("run", "target_profile"),
     "platform_profile": ("run", "platform_profile"),
     "bedrock_region": ("run", "bedrock_region"),
     "model": ("run", "model"),
 }
-_DEFAULTS: dict[str, dict[str, tuple[str, str]]] = {
-    "run": _RUN_DEFAULTS,
-    "fixtures": {"target_profile": ("run", "target_profile")},
-    "cleanup": {"target_profile": ("run", "target_profile")},
-    "judge": {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")},
-    "aggregate": {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")},
-    "cloud": {
-        "profile": ("cloud", "profile"),
-        "region": ("cloud", "region"),
-        "stack": ("cloud", "stack"),
-        "model": ("cloud", "model"),
+_PLATFORM_DEFAULTS = {
+    "profile": ("cloud", "profile"),
+    "region": ("cloud", "region"),
+    "stack": ("cloud", "stack"),
+}
+_BEDROCK_DEFAULTS = {k: _RUN_DEFAULTS[k] for k in ("platform_profile", "bedrock_region")}
+_DEFAULTS: dict[str, dict[str, dict[str, tuple[str, str]]]] = {
+    "run": {
+        "local": _RUN_DEFAULTS,
+        "agentcore": {**_PLATFORM_DEFAULTS, "model": ("cloud", "model")},
     },
+    "cleanup": {
+        "local": {"target_profile": ("run", "target_profile")},
+        "agentcore": _PLATFORM_DEFAULTS,
+    },
+    "tail": {"local": {}, "agentcore": _PLATFORM_DEFAULTS},
+    "fixtures": {"local": {"target_profile": ("run", "target_profile")}},
+    "judge": {"local": _BEDROCK_DEFAULTS},
+    "aggregate": {"local": _BEDROCK_DEFAULTS},
+    "runs": {"local": {}},
+    "status": {"agentcore": _PLATFORM_DEFAULTS},
+    "finish": {"agentcore": _PLATFORM_DEFAULTS},
+    "fetch": {"agentcore": _PLATFORM_DEFAULTS},
+    "schedule": {"agentcore": {**_PLATFORM_DEFAULTS, "model": ("cloud", "model")}},
 }
 DEFAULT_STACK = "CustomerAgentLabPlatform"
+
+# Options that only one backend takes (ADR 0019): command -> backend -> {attr: flag}.
+# Giving one on the other backend is an error, not silently ignored.
+_PLATFORM_FLAGS = {"profile": "--profile", "region": "--region", "stack": "--stack"}
+_BACKEND_ONLY: dict[str, dict[str, dict[str, str]]] = {
+    "run": {
+        "local": {
+            "target_profile": "--target-profile",
+            "platform_profile": "--platform-profile",
+            "bedrock_region": "--bedrock-region",
+            "repeat": "--repeat",
+            "max_turns": "--max-turns",
+            "headed": "--headed",
+            "record_video": "--record-video",
+            "no_approvals": "--no-approvals",
+            "yes": "--yes",
+            "no_console": "--no-console",
+        },
+        "agentcore": {
+            **_PLATFORM_FLAGS,
+            "timeout_minutes": "--timeout-minutes",
+            "detach": "--detach",
+        },
+    },
+    "cleanup": {
+        "local": {"target_profile": "--target-profile"},
+        "agentcore": _PLATFORM_FLAGS,
+    },
+    "tail": {"local": {}, "agentcore": _PLATFORM_FLAGS},
+}
 
 
 def _settings_dir(args: argparse.Namespace) -> Path:
     """Where to look for lab.yaml defaults: the command's directory, else the cwd."""
-    for attr in ("test_dir", "lab_dir"):
+    for attr in ("test_dir",):
         if isinstance(getattr(args, attr, None), Path):
             return getattr(args, attr)
     return Path.cwd()
 
 
+def _resolve_backend(args: argparse.Namespace, found: Any) -> tuple[str, str]:
+    """The backend for run, cleanup, or tail, and where the choice came from (ADR 0019)."""
+    from customer_agent_lab import lab
+
+    if args.backend:
+        return args.backend, f"--{args.backend}"
+    if args.command == "tail":  # a run id names one run: follow it where it is
+        if (args.runs_dir / args.run_id / "journal.jsonl").is_file():
+            return "local", f"a local run in {args.runs_dir}"
+        return "agentcore", f"no local run in {args.runs_dir}"
+    if found is not None and "backend" in found.settings:
+        files = ", ".join(str(f) for f in found.origins.get("backend", []))
+        return found.settings["backend"], f"backend in {files}"
+    return lab.DEFAULT_BACKEND, "the default"
+
+
+def _reject_other_backend(args: argparse.Namespace, source: str) -> None:
+    for backend, flags in _BACKEND_ONLY[args.command].items():
+        if backend == args.backend:
+            continue
+        given = [
+            flag for attr, flag in flags.items() if getattr(args, attr, None) not in (None, False)
+        ]
+        if given:
+            raise ValueError(
+                f"{', '.join(given)} only {'works' if len(given) == 1 else 'work'} on the "
+                f"{backend} backend, and this {args.command} uses {args.backend} ({source}); "
+                f"pass --{backend} to use it"
+            )
+
+
 def _apply_defaults(args: argparse.Namespace) -> None:
-    """Fill options the user did not give from the merged lab.yaml (run:, cloud:,
-    runs_dir). Command-line options win."""
+    """Resolve the backend, then fill options the user did not give from the merged
+    lab.yaml (run:, cloud:, runs_dir). Command-line options win."""
     from customer_agent_lab import lab
 
     d = _settings_dir(args)
-    settings = lab.load(d).settings if d.is_dir() else {}
-    for attr, (section, key) in _DEFAULTS.get(args.command, {}).items():
-        if getattr(args, attr, None) is None and key in (settings.get(section) or {}):
-            setattr(args, attr, settings[section][key])
+    found = lab.load(d) if d.is_dir() else None
+    settings = found.settings if found is not None else {}
     if hasattr(args, "runs_dir") and args.runs_dir is None:
         args.runs_dir = Path(settings["runs_dir"]) if "runs_dir" in settings else Path("runs")
-    if args.command == "cloud" and args.stack is None:
+    table = _DEFAULTS[args.command]
+    if args.command in _BACKEND_ONLY:
+        args.backend, source = _resolve_backend(args, found)
+        _reject_other_backend(args, source)
+        defaults = table[args.backend]
+    else:
+        (defaults,) = table.values()
+    for attr, (section, key) in defaults.items():
+        if getattr(args, attr, None) is None and key in (settings.get(section) or {}):
+            setattr(args, attr, settings[section][key])
+    if "stack" in defaults and args.stack is None:
         args.stack = DEFAULT_STACK
     if getattr(args, "schedule_command", None) == "create":
         scheduled = (settings.get("cloud") or {}).get("schedule") or {}
@@ -113,6 +200,17 @@ def _target_settings(directory: Path) -> dict:
     return settings
 
 
+def _account_confirmed(confirmed: str, target: str) -> bool:
+    """--confirm-account: the account the user confirmed must be the run's target."""
+    if confirmed.strip() == target:
+        return True
+    print(
+        f"Refusing to run: the target is account {target}, not {confirmed} (--confirm-account).",
+        file=sys.stderr,
+    )
+    return False
+
+
 def _confirm_target(assume_yes: bool, account: str | None = None):
     def confirm(identity) -> bool:
         print(
@@ -122,14 +220,7 @@ def _confirm_target(assume_yes: bool, account: str | None = None):
             file=sys.stderr,
         )
         if account is not None:  # ADR 0018: the user confirmed this account by its ID
-            if account.strip() == identity.account:
-                return True
-            print(
-                f"Refusing to run: the target is account {identity.account}, "
-                f"not {account} (--confirm-account).",
-                file=sys.stderr,
-            )
-            return False
+            return _account_confirmed(account, identity.account)
         if assume_yes:
             return True
         if not sys.stdin.isatty():
@@ -244,6 +335,12 @@ def _show(args: argparse.Namespace) -> int:
                 "missing": found.missing(),
                 "settings": found.settings,
                 "origins": {k: [str(f) for f in v] for k, v in found.origins.items()},
+                "backend": {  # ADR 0019
+                    "value": found.settings.get("backend", lab.DEFAULT_BACKEND),
+                    "from": [str(f) for f in found.origins["backend"]]
+                    if "backend" in found.origins
+                    else "default",
+                },
             }
             print(json.dumps(info, indent=2, default=str))
         else:
@@ -281,7 +378,8 @@ def _plan(product: dict[str, Any], charter: dict[str, Any], bundle: Path, args) 
     from customer_agent_lab.runner import resolve_models
 
     budget = product["budget"]
-    repeat = getattr(args, "repeat", None) or charter.get("repeat", 1)
+    # A run on AgentCore is one run (no repeat).
+    repeat = 1 if args.backend == "agentcore" else args.repeat or charter.get("repeat", 1)
     setup = fixtures.setup_minutes(product, charter, bundle)
     return {
         "test": charter["id"],
@@ -340,23 +438,29 @@ def _run_check(args: argparse.Namespace) -> int:
     finally:
         prepared.close()
     info = {"target": {"account": ident["Account"], "arn": ident["Arn"]}, "plan": plan}
-    if args.json:
-        print(json.dumps(info, indent=2))
-    else:
-        import yaml
-
-        print(yaml.safe_dump(info, sort_keys=False, allow_unicode=True), end="")
-        print(
-            f"\nTo run: confirm with the user that {ident['Account']} is a dedicated test "
-            f"account, then add --confirm-account {ident['Account']}."
-        )
+    _print_check(info, ident["Account"], args.json)
     return 0
+
+
+def _print_check(info: dict[str, Any], account: str, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return
+    import yaml
+
+    print(yaml.safe_dump(info, sort_keys=False, allow_unicode=True), end="")
+    print(
+        f"\nTo run: confirm with the user that {account} is a dedicated test "
+        f"account, then add --confirm-account {account}."
+    )
 
 
 def _run(args: argparse.Namespace) -> int:
     from customer_agent_lab.runner import RunError, RunOptions, run_test
     from customer_agent_lab.tools.journal import ConsoleApproval, DenyAll, StandingApproval
 
+    if args.backend == "agentcore":
+        return _run_agentcore(args)
     if not args.target_profile:
         print("error: give --target-profile, or run.target_profile in lab.yaml", file=sys.stderr)
         return 1
@@ -385,7 +489,7 @@ def _run(args: argparse.Namespace) -> int:
         bedrock_region=args.bedrock_region,
         model_override=args.model,
         repeat=args.repeat,
-        max_turns=args.max_turns,
+        max_turns=args.max_turns or 150,
         headless=not args.headed,
         record_video=args.record_video,
         approvals=approvals,
@@ -430,8 +534,13 @@ def _janitor_summary(path: Path) -> str:
 
 
 def _cleanup(args: argparse.Namespace) -> int:
-    """Local Janitor: delete what a run created, using the target credentials."""
-    import json
+    """Janitor for one run or a TTL sweep: locally with the target credentials, or the
+    platform's Janitor Lambda (agentcore backend)."""
+    if args.backend == "agentcore":
+        return _cleanup_agentcore(args)
+    if args.test_dir is None:
+        print("error: local cleanup needs the test directory (its target)", file=sys.stderr)
+        return 1
 
     from customer_agent_lab.cloud.client import summarize_janitor
     from customer_agent_lab.lambdas import janitor
@@ -639,115 +748,186 @@ def _review(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cloud(args: argparse.Namespace) -> int:
+def _on_platform(args: argparse.Namespace, action: Any) -> int:
+    """Call ``action(session, platform)`` against the deployed platform (profile, region,
+    stack). Errors print and return 1."""
     import boto3
 
     from customer_agent_lab.cloud import client
 
-    session = boto3.Session(profile_name=args.profile, region_name=args.region)
     try:
+        session = boto3.Session(profile_name=args.profile, region_name=args.region)
         platform = client.load_platform(session, args.stack)
-        if args.cloud_command == "run":
-            from customer_agent_lab import fixtures
-            from customer_agent_lab.runner import RunError, prepare
-
-            _print_merged(args.test_dir)
-            try:
-                prepared = prepare(args.test_dir)
-            except RunError as e:
-                raise ValueError(str(e)) from e
-            try:
-                product, charter = prepared.product, prepared.charter
-                # The agent's budget starts after the fixtures are ready.
-                timeout = args.timeout_minutes or (
-                    product["budget"]["max_minutes_per_run"]
-                    + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
-                    + 15
-                )
-                if args.check:
-                    ident = session.client("sts").get_caller_identity()
-                    info = {
-                        "platform": {"account": ident["Account"], "stack": args.stack},
-                        "plan": _plan(product, charter, prepared.bundle_dir, args),
-                        "timeout_minutes": timeout,
-                    }
-                    print(json.dumps(info, indent=2))
-                    return 0
-                log = lambda m: print(m, file=sys.stderr)  # noqa: E731
-                run_id = client.start_run(
-                    session,
-                    platform,
-                    prepared.bundle_dir,
-                    args.model,
-                    timeout,
-                    judge=not args.no_judge,
-                    cleanup=not args.no_cleanup,
-                    janitor_target=client.janitor_target(product),
-                    mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
-                    approval=args.approve,
-                    log=log,
-                )
-            finally:
-                prepared.close()
-            if args.detach:
-                if args.json:
-                    print(json.dumps({"run_id": run_id, "state": "running"}))
-                else:
-                    print(f"run id: {run_id}")
-                    print(f"follow: customer-agent-lab cloud status {run_id}")
-                    print(f"finish: customer-agent-lab cloud finish {run_id}")
-                return 0
-            run_dir = client.finish_run(session, platform, run_id, args.runs_dir, log=log)
-            _print_cloud_result(run_dir, args.json)
-        elif args.cloud_command == "finish":
-            run_dir = client.finish_run(
-                session,
-                platform,
-                args.run_id,
-                args.runs_dir,
-                log=lambda m: print(m, file=sys.stderr),
-                timeout_minutes=args.timeout_minutes,
-                judge=False if args.no_judge else None,
-                cleanup=False if args.no_cleanup else None,
-            )
-            _print_cloud_result(run_dir, args.json)
-        elif args.cloud_command == "status":
-            info = client.run_status(session, platform, args.run_id, args.runs_dir)
-            if args.json:
-                print(json.dumps(info, indent=2))
-            else:
-                for key, value in info.items():
-                    print(f"{key + ':':<12} {value}")
-        elif args.cloud_command in ("cleanup", "sweep"):
-            event: dict = {"dry_run": args.dry_run}
-            if args.lab_dir:
-                event.update(client.janitor_target(_target_settings(args.lab_dir)))
-            if args.cloud_command == "sweep":
-                event.update(sweep=True, ttl_hours=args.ttl_hours)
-            else:
-                event["run_id"] = args.run_id
-            print(client.summarize_janitor(client.invoke_janitor(session, platform, event)))
-        elif args.cloud_command == "schedule":
-            _cloud_schedule(args, session, platform)
-        elif args.cloud_command == "tail":
-            client.tail_run(session, platform, args.run_id, follow=not args.once)
-        elif args.cloud_command == "fetch":
-            print(
-                "run downloaded: "
-                + str(
-                    client.fetch_run(
-                        session,
-                        platform,
-                        args.run_id,
-                        args.runs_dir,
-                        log=lambda m: print(m, file=sys.stderr),
-                    )
-                )
-            )
+        return action(session, platform) or 0
     except (client.CloudError, config.ValidationError, OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    return 0
+
+
+def _log(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def _run_agentcore(args: argparse.Namespace) -> int:
+    """A run on the deployed platform: upload the inputs, start it, and (unless --detach)
+    wait, judge, download, and clean up (ADR 0005, 0018)."""
+
+    def act(session: Any, platform: Any) -> int:
+        from customer_agent_lab import fixtures
+        from customer_agent_lab.cloud import client
+        from customer_agent_lab.runner import RunError, prepare, target_role_arn
+
+        _print_merged(args.test_dir)
+        try:
+            prepared = prepare(args.test_dir)
+        except RunError as e:
+            raise ValueError(str(e)) from e
+        try:
+            product, charter = prepared.product, prepared.charter
+            try:
+                role_arn = target_role_arn(product)
+                plan = _plan(product, charter, prepared.bundle_dir, args) if args.check else {}
+            except RunError as e:
+                raise ValueError(str(e)) from e
+            # The agent's budget starts after the fixtures are ready.
+            timeout = args.timeout_minutes or (
+                product["budget"]["max_minutes_per_run"]
+                + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
+                + 15
+            )
+            ident = session.client("sts").get_caller_identity()
+            target = client.run_target(role_arn, platform, ident["Account"])
+            if args.check:  # #54: the account the run acts in, not only the platform's
+                info = {
+                    "target": target,
+                    "platform": {"account": ident["Account"], "stack": args.stack},
+                    "plan": plan,
+                    "timeout_minutes": timeout,
+                }
+                _print_check(info, target["account"], args.json)
+                return 0
+            _log(
+                f"Target account: {target['account']}\nRole:           {target['role']}\n"
+                "The Customer Agent will create and delete real resources here."
+            )
+            if args.confirm_account is not None and not _account_confirmed(
+                args.confirm_account, target["account"]
+            ):
+                return 1
+            if charter.get("repeat", 1) != 1:
+                _log(f"note: a run on AgentCore runs once (repeat {charter['repeat']} is local)")
+            run_id = client.start_run(
+                session,
+                platform,
+                prepared.bundle_dir,
+                args.model,
+                timeout,
+                judge=not args.no_judge,
+                cleanup=not args.no_cleanup,
+                janitor_target=client.janitor_target(product),
+                mask_accounts=product.get("evidence", {}).get("mask_account_ids", True),
+                approval=args.approve,
+                log=_log,
+            )
+        finally:
+            prepared.close()
+        if args.detach:
+            if args.json:
+                print(json.dumps({"run_id": run_id, "state": "running"}))
+            else:
+                print(f"run id: {run_id}")
+                print(f"follow: customer-agent-lab status {run_id}")
+                print(f"finish: customer-agent-lab finish {run_id}")
+            return 0
+        run_dir = client.finish_run(session, platform, run_id, args.runs_dir, log=_log)
+        _print_cloud_result(run_dir, args.json)
+        return 0
+
+    return _on_platform(args, act)
+
+
+def _finish(args: argparse.Namespace) -> int:
+    def act(session: Any, platform: Any) -> None:
+        from customer_agent_lab.cloud import client
+
+        run_dir = client.finish_run(
+            session,
+            platform,
+            args.run_id,
+            args.runs_dir,
+            log=_log,
+            timeout_minutes=args.timeout_minutes,
+            judge=False if args.no_judge else None,
+            cleanup=False if args.no_cleanup else None,
+        )
+        _print_cloud_result(run_dir, args.json)
+
+    return _on_platform(args, act)
+
+
+def _status(args: argparse.Namespace) -> int:
+    def act(session: Any, platform: Any) -> None:
+        from customer_agent_lab.cloud import client
+
+        info = client.run_status(session, platform, args.run_id, args.runs_dir)
+        if args.json:
+            print(json.dumps(info, indent=2))
+        else:
+            for key, value in info.items():
+                print(f"{key + ':':<12} {value}")
+
+    return _on_platform(args, act)
+
+
+def _cleanup_agentcore(args: argparse.Namespace) -> int:
+    def act(session: Any, platform: Any) -> None:
+        from customer_agent_lab.cloud import client
+
+        event: dict = {"dry_run": args.dry_run}
+        if args.test_dir is not None:  # the test account and region of its target
+            event.update(client.janitor_target(_target_settings(args.test_dir)))
+        if args.sweep:
+            event.update(sweep=True, ttl_hours=args.ttl_hours)
+        else:
+            event["run_id"] = args.run_id
+        result = client.invoke_janitor(session, platform, event)
+        print(
+            json.dumps(result, indent=2, default=str)
+            if args.json
+            else client.summarize_janitor(result)
+        )
+
+    return _on_platform(args, act)
+
+
+def _tail(args: argparse.Namespace) -> int:
+    from customer_agent_lab import tail
+
+    fmt = tail.TimeFormat(utc=args.utc, long=args.long)
+    if args.backend == "local":
+        run_dir = args.runs_dir / args.run_id
+        if not run_dir.is_dir():
+            print(f"error: no local run {run_dir}", file=sys.stderr)
+            return 1
+        tail.tail_local(run_dir, follow=not args.once, fmt=fmt)
+        return 0
+
+    def act(session: Any, platform: Any) -> None:
+        from customer_agent_lab.cloud import client
+
+        client.tail_run(session, platform, args.run_id, follow=not args.once, fmt=fmt)
+
+    return _on_platform(args, act)
+
+
+def _fetch(args: argparse.Namespace) -> int:
+    def act(session: Any, platform: Any) -> None:
+        from customer_agent_lab.cloud import client
+
+        run_dir = client.fetch_run(session, platform, args.run_id, args.runs_dir, log=_log)
+        print(f"run downloaded: {run_dir}")
+
+    return _on_platform(args, act)
 
 
 def _print_cloud_result(run_dir: Path, as_json: bool) -> None:
@@ -761,7 +941,11 @@ def _print_cloud_result(run_dir: Path, as_json: bool) -> None:
         print(f"report:         {run_dir}/report.md")
 
 
-def _cloud_schedule(args: argparse.Namespace, session: Any, platform: Any) -> None:
+def _schedule(args: argparse.Namespace) -> int:
+    return _on_platform(args, lambda session, platform: _schedule_on(args, session, platform))
+
+
+def _schedule_on(args: argparse.Namespace, session: Any, platform: Any) -> None:
     from customer_agent_lab.cloud import schedules
 
     if args.schedule_command == "create":
@@ -817,6 +1001,99 @@ def _cloud_schedule(args: argparse.Namespace, session: Any, platform: Any) -> No
         print(f"deleted schedule {args.name} (its inputs and run records stay in S3)")
 
 
+def _add_backend_options(
+    p: argparse.ArgumentParser,
+    local: str = "run on this machine",
+    agentcore: str = "run on the deployed AgentCore platform",
+) -> None:
+    g = p.add_mutually_exclusive_group()
+    g.add_argument(
+        "--local",
+        dest="backend",
+        action="store_const",
+        const="local",
+        help=f"{local} (overrides backend in lab.yaml)",
+    )
+    g.add_argument(
+        "--agentcore",
+        dest="backend",
+        action="store_const",
+        const="agentcore",
+        help=f"{agentcore} (overrides backend in lab.yaml)",
+    )
+
+
+def _add_platform_options(p: argparse.ArgumentParser, mark: str = "") -> None:
+    p.add_argument(
+        "--profile", help=f"{mark}AWS profile for the platform account (default: cloud.profile)"
+    )
+    p.add_argument("--region", help=f"{mark}platform region (default: cloud.region)")
+    p.add_argument(
+        "--stack", help=f"{mark}platform stack name (default: cloud.stack, else {DEFAULT_STACK})"
+    )
+
+
+# -- TAB completion (#46) -----------------------------------------------------------------
+
+_FILE_DESTS = frozenset({"output", "baseline"})  # files: argcomplete's default completion
+
+
+def _runs_root(parsed_args: argparse.Namespace) -> Path:
+    return getattr(parsed_args, "runs_dir", None) or Path("runs")
+
+
+def _complete_dirs(prefix: str, **_: Any) -> list[str]:
+    """Directories only, like a shell's ``cd`` completion."""
+    head, slash, tail = prefix.rpartition("/")
+    head += slash  # "" or "<dir>/"
+    try:
+        entries = sorted(p for p in Path(head or ".").expanduser().iterdir() if p.is_dir())
+    except OSError:
+        return []
+    hidden = tail.startswith(".")
+    return [f"{head}{p.name}/" for p in entries if hidden or not p.name.startswith(".")]
+
+
+def _complete_run_dirs(prefix: str, parsed_args: argparse.Namespace, **_: Any) -> list[str]:
+    """Run folders under runs/ (or --runs-dir); other paths complete as directories."""
+    root = _runs_root(parsed_args)
+    runs = [f"{root}/{name}/" for name in _complete_run_ids(prefix, parsed_args)]
+    return [r for r in runs if r.startswith(prefix)] or _complete_dirs(prefix)
+
+
+def _complete_run_ids(prefix: str, parsed_args: argparse.Namespace, **_: Any) -> list[str]:
+    """Run ids of the local runs (runs/ or --runs-dir), newest first."""
+    try:
+        dirs = [p for p in _runs_root(parsed_args).iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    return sorted((p.name for p in dirs if p.name != "aggregates"), reverse=True)
+
+
+def _set_completers(parser: argparse.ArgumentParser) -> None:
+    """Attach completers by argument name, through every subcommand."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in set(action.choices.values()):
+                _set_completers(sub)
+        elif action.dest == "run_dirs":
+            action.completer = _complete_run_dirs  # type: ignore[attr-defined]
+        elif action.dest == "run_id":
+            action.completer = _complete_run_ids  # type: ignore[attr-defined]
+        elif action.type is Path and action.nargs != 0 and action.dest not in _FILE_DESTS:
+            action.completer = _complete_dirs  # type: ignore[attr-defined]
+
+
+def _autocomplete(parser: argparse.ArgumentParser) -> None:
+    """Answer a TAB completion request and exit; no-op unless the shell asked (#46)."""
+    if "_ARGCOMPLETE" not in os.environ:
+        return
+    import argcomplete
+
+    _set_completers(parser)
+    argcomplete.autocomplete(parser)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="customer-agent-lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -841,37 +1118,54 @@ def main(argv: list[str] | None = None) -> int:
     p_runs.add_argument("--runs-dir", type=Path, help="default: runs_dir in lab.yaml, else ./runs")
     p_runs.add_argument("--json", action="store_true", help="print as JSON")
 
-    p_run = sub.add_parser("run", help="run a test locally and collect evidence")
+    p_run = sub.add_parser(
+        "run",
+        help="run a test, judge it, and clean up: on this machine or on AgentCore (backend)",
+        description="Run a test. Where it runs comes from backend in lab.yaml (default "
+        "local); --local / --agentcore override it. Options marked [local] or [agentcore] "
+        "work only on that backend.",
+    )
     p_run.add_argument(
         "test_dir", type=Path, help="a directory whose lab.yaml settings are complete"
     )
+    _add_backend_options(p_run)
     p_run.add_argument(
         "--target-profile",
-        help="AWS profile with customer-equivalent permissions in a dedicated test account "
-        "(default: run.target_profile in lab.yaml)",
+        help="[local] AWS profile with customer-equivalent permissions in a dedicated test "
+        "account (default: run.target_profile in lab.yaml)",
     )
     p_run.add_argument(
         "--platform-profile",
-        help="AWS profile used to call Amazon Bedrock (default: default chain)",
+        help="[local] AWS profile used to call Amazon Bedrock (default: default chain)",
     )
-    p_run.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
-    p_run.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
-    p_run.add_argument("--repeat", type=int, help="override the test's repeat count")
-    p_run.add_argument("--max-turns", type=int, default=150)
+    p_run.add_argument("--bedrock-region", help="[local] region for Amazon Bedrock calls")
+    p_run.add_argument(
+        "--model",
+        help="Bedrock model or inference profile ID for all agents "
+        "(default: run.model, or cloud.model on agentcore)",
+    )
+    p_run.add_argument("--repeat", type=int, help="[local] override the test's repeat count")
+    p_run.add_argument("--max-turns", type=int, help="[local] turn cap (default 150)")
     p_run.add_argument("--runs-dir", type=Path, help="default: runs_dir in lab.yaml, else ./runs")
-    p_run.add_argument("--headed", action="store_true", help="show the browser window")
-    p_run.add_argument("--record-video", action="store_true", help="record browser video")
-    p_run.add_argument("--no-approvals", action="store_true", help="deny all approval requests")
-    p_run.add_argument("--yes", action="store_true", help="skip the target-account confirmation")
+    p_run.add_argument("--headed", action="store_true", help="[local] show the browser window")
+    p_run.add_argument("--record-video", action="store_true", help="[local] record browser video")
+    p_run.add_argument(
+        "--no-approvals", action="store_true", help="[local] deny all approval requests"
+    )
+    p_run.add_argument(
+        "--yes", action="store_true", help="[local] skip the target-account confirmation"
+    )
     p_run.add_argument(
         "--check",
         action="store_true",
-        help="print the target identity and the run plan, and exit without running",
+        help="print the target account (and identity, or role on agentcore) and the run "
+        "plan, and exit without running",
     )
     p_run.add_argument(
         "--confirm-account",
         metavar="ACCOUNT_ID",
-        help="run only if the target identity is in this account (no terminal needed)",
+        help="run only if the target account is this one (no terminal needed); agentcore: "
+        "the account of target.account_role_arn, or the platform account",
     )
     p_run.add_argument(
         "--approve",
@@ -883,8 +1177,19 @@ def main(argv: list[str] | None = None) -> int:
         "--json", action="store_true", help="print the result as JSON (progress on stderr)"
     )
     p_run.add_argument("--no-judge", action="store_true", help="collect evidence only")
-    p_run.add_argument("--no-console", action="store_true", help="no console sign-in tool")
+    p_run.add_argument("--no-console", action="store_true", help="[local] no console sign-in tool")
     p_run.add_argument("--no-cleanup", action="store_true", help="skip the Janitor after runs")
+    p_run.add_argument(
+        "--timeout-minutes",
+        type=int,
+        help="[agentcore] how long to wait (default: run budget + fixture setup + 15)",
+    )
+    p_run.add_argument(
+        "--detach",
+        action="store_true",
+        help="[agentcore] start the run and exit (then: status, finish)",
+    )
+    _add_platform_options(p_run, "[agentcore] ")
 
     p_fix = sub.add_parser(
         "fixtures", help="create a test's fixtures without a run (e.g. to inspect by hand)"
@@ -892,15 +1197,28 @@ def main(argv: list[str] | None = None) -> int:
     p_fix.add_argument("test_dir", type=Path)
     p_fix.add_argument("--fixture", action="append", help="fixture name (default: all defined)")
     p_fix.add_argument("--target-profile", help="AWS profile for the test account")
-    p_clean = sub.add_parser("cleanup", help="delete resources a run created (Janitor, local)")
-    p_clean.add_argument("test_dir", type=Path, help="a directory whose lab.yaml gives target")
+    p_clean = sub.add_parser(
+        "cleanup",
+        help="delete resources a run created (Janitor): locally or the platform's Janitor",
+        description="Run the Janitor for one run, or a TTL sweep. local: with the target "
+        "credentials of the test directory. agentcore: the platform's Janitor Lambda; the "
+        "test directory, if given, names the test account and region.",
+    )
+    p_clean.add_argument(
+        "test_dir",
+        type=Path,
+        nargs="?",
+        help="a directory whose lab.yaml gives target (required on local)",
+    )
+    _add_backend_options(p_clean)
     which = p_clean.add_mutually_exclusive_group(required=True)
     which.add_argument("--run-id", help="clean up one run")
     which.add_argument("--sweep", action="store_true", help="TTL sweep of tagged resources")
     p_clean.add_argument("--ttl-hours", type=float, default=24)
-    p_clean.add_argument("--target-profile", help="AWS profile for the test account")
+    p_clean.add_argument("--target-profile", help="[local] AWS profile for the test account")
     p_clean.add_argument("--dry-run", action="store_true", help="only list what would go")
     p_clean.add_argument("--json", action="store_true", help="print the full result")
+    _add_platform_options(p_clean, "[agentcore] ")
 
     p_judge = sub.add_parser("judge", help="judge finished runs and write report.json/report.md")
     p_judge.add_argument("run_dirs", nargs="+", type=Path)
@@ -950,55 +1268,43 @@ def main(argv: list[str] | None = None) -> int:
     p_review.add_argument("--note", help="a note shown with the finding")
     p_review.add_argument("--reviewer", help="default: $CAL_REVIEWER, else the login name")
 
-    p_cloud = sub.add_parser("cloud", help="run on Amazon Bedrock AgentCore (deployed platform)")
-    p_cloud.add_argument("--profile", help="AWS profile for the platform account")
-    p_cloud.add_argument("--region", help="platform region")
-    p_cloud.add_argument("--stack", help=f"platform stack name (default: {DEFAULT_STACK})")
-    p_cloud.add_argument("--runs-dir", type=Path)
-    cloud_sub = p_cloud.add_subparsers(dest="cloud_command", required=True)
-    p_crun = cloud_sub.add_parser("run", help="run a test in the cloud and download results")
-    p_crun.add_argument("test_dir", type=Path)
-    p_crun.add_argument("--model", help="Bedrock model or inference profile ID for all agents")
-    p_crun.add_argument("--timeout-minutes", type=int, help="default: run budget + 15")
-    p_crun.add_argument("--no-judge", action="store_true")
-    p_crun.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
-    p_crun.add_argument(
-        "--approve",
-        metavar="STATEMENT",
-        help="approve the charter's require_approval actions in advance (cloud runs have no "
-        "terminal); every request is approved and recorded with this statement",
+    # Commands for runs on the deployed platform (ADR 0019: no `cloud` prefix).
+    p_status = sub.add_parser("status", help="where a run on AgentCore is (from S3)")
+    p_status.add_argument("run_id")
+    p_status.add_argument("--json", action="store_true")
+    p_finish = sub.add_parser(
+        "finish",
+        help="wait for a run started on AgentCore, judge, download, and clean up (repeatable)",
     )
-    p_crun.add_argument(
-        "--detach", action="store_true", help="start the run and exit (then: status, finish)"
+    p_finish.add_argument("run_id")
+    p_finish.add_argument("--timeout-minutes", type=int, help="default: the run's own timeout")
+    p_finish.add_argument("--no-judge", action="store_true")
+    p_finish.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
+    p_finish.add_argument("--json", action="store_true")
+    p_tail = sub.add_parser(
+        "tail",
+        help="follow a run's journal: a local run in runs/, else the run on AgentCore",
     )
-    p_crun.add_argument(
-        "--check", action="store_true", help="print the platform account and the plan; no run"
+    p_tail.add_argument("run_id")
+    _add_backend_options(p_tail, "read the local run's journal", "read the journal in S3")
+    p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
+    p_tail.add_argument(
+        "--utc", action="store_true", help="times in UTC, marked Z (default: local time)"
     )
-    p_crun.add_argument("--json", action="store_true", help="print the result as JSON")
-    p_cstatus = cloud_sub.add_parser("status", help="where a cloud run is (from S3)")
-    p_cstatus.add_argument("run_id")
-    p_cstatus.add_argument("--json", action="store_true")
-    p_cfinish = cloud_sub.add_parser(
-        "finish", help="wait for a started run, judge, download, and clean up (repeatable)"
+    p_tail.add_argument(
+        "--long",
+        action="store_true",
+        help="times with the date and UTC offset, e.g. 2026-12-16 14:03:22+09:00",
     )
-    p_cfinish.add_argument("run_id")
-    p_cfinish.add_argument("--timeout-minutes", type=int, help="default: the run's own timeout")
-    p_cfinish.add_argument("--no-judge", action="store_true")
-    p_cfinish.add_argument("--no-cleanup", action="store_true", help="skip the Janitor")
-    p_cfinish.add_argument("--json", action="store_true")
-    p_cclean = cloud_sub.add_parser("cleanup", help="invoke the Janitor for one run")
-    p_cclean.add_argument("run_id")
-    p_sweep = cloud_sub.add_parser("sweep", help="invoke the Janitor's TTL sweep")
-    p_sweep.add_argument("--ttl-hours", type=float, default=24)
-    for p in (p_cclean, p_sweep):
-        p.add_argument("--dry-run", action="store_true")
-        p.add_argument(
-            "--lab",
-            dest="lab_dir",
-            type=Path,
-            help="directory whose lab.yaml target gives the test account and region",
-        )
-    p_sched = cloud_sub.add_parser("schedule", help="scheduled cloud runs (ADR 0014)")
+    p_fetch = sub.add_parser("fetch", help="download a run on AgentCore from S3")
+    p_fetch.add_argument("run_id")
+    for p in (p_status, p_finish, p_fetch, p_tail):
+        p.add_argument("--runs-dir", type=Path, help="default: runs_dir in lab.yaml, else ./runs")
+    for p in (p_status, p_finish, p_fetch):
+        _add_platform_options(p)
+    _add_platform_options(p_tail, "[agentcore] ")
+
+    p_sched = sub.add_parser("schedule", help="scheduled runs on AgentCore (ADR 0014)")
     sched_sub = p_sched.add_subparsers(dest="schedule_command", required=True)
     p_screate = sched_sub.add_parser(
         "create", help="snapshot a test and run it on a schedule (no redeploy)"
@@ -1019,14 +1325,12 @@ def main(argv: list[str] | None = None) -> int:
     p_screate.add_argument(
         "--replace", action="store_true", help="update an existing schedule and its snapshot"
     )
-    sched_sub.add_parser("list", help="list schedules")
+    sched_parsers = [p_screate, sched_sub.add_parser("list", help="list schedules")]
     for cmd, text in (("show", "a schedule and its recent runs"), ("delete", "delete a schedule")):
-        sched_sub.add_parser(cmd, help=text).add_argument("name")
-    p_tail = cloud_sub.add_parser("tail", help="follow a running cloud run's journal")
-    p_tail.add_argument("run_id")
-    p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
-    p_fetch = cloud_sub.add_parser("fetch", help="download a run from S3")
-    p_fetch.add_argument("run_id")
+        sched_parsers.append(sched_sub.add_parser(cmd, help=text))
+        sched_parsers[-1].add_argument("name")
+    for p in sched_parsers:
+        _add_platform_options(p)
 
     p_new = sub.add_parser(
         "new",
@@ -1076,8 +1380,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
+    _autocomplete(parser)
     args = parser.parse_args(argv)
-    if args.command in ("run", "fixtures", "cleanup", "judge", "aggregate", "cloud", "runs"):
+    if args.command in _DEFAULTS:
         try:
             _apply_defaults(args)
         except (config.ValidationError, ValueError) as e:
@@ -1110,8 +1415,16 @@ def main(argv: list[str] | None = None) -> int:
         return _fixtures(args)
     if args.command == "cleanup":
         return _cleanup(args)
-    if args.command == "cloud":
-        return _cloud(args)
+    if args.command == "status":
+        return _status(args)
+    if args.command == "finish":
+        return _finish(args)
+    if args.command == "tail":
+        return _tail(args)
+    if args.command == "fetch":
+        return _fetch(args)
+    if args.command == "schedule":
+        return _schedule(args)
     if args.command == "new":
         return _new(args)
     if args.command == "migrate":

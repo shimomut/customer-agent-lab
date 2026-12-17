@@ -381,7 +381,7 @@
           "description": "Model used inside the browser tool. Defaults to customer_agent."
         }
       },
-      "description": "Bedrock model or inference profile IDs for each agent (D7). The --model option of run and cloud run overrides all of them."
+      "description": "Bedrock model or inference profile IDs for each agent (D7). The --model option of run overrides all of them."
     },
     "evidence": {
       "type": "object",
@@ -527,6 +527,13 @@
         ]
       }
     },
+    "backend": {
+      "enum": [
+        "local",
+        "agentcore"
+      ],
+      "description": "Where `run` and `cleanup` execute (ADR 0019): `local` (this machine, the default) or `agentcore` (the deployed platform, see `cloud`). Cascades like other settings, so a parent lab.yaml can send every test below it to AgentCore. --local / --agentcore override it for one call. A CLI default, not part of the test."
+    },
     "run": {
       "type": "object",
       "additionalProperties": false,
@@ -553,7 +560,7 @@
     "cloud": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Defaults for cloud commands: the deployed AgentCore platform. Command-line options win.",
+      "description": "Defaults for commands that call the deployed AgentCore platform: run and cleanup on the agentcore backend, status, finish, tail, fetch, and schedule. Command-line options win.",
       "properties": {
         "profile": {
           "$ref": "#/$defs/name",
@@ -570,12 +577,12 @@
         },
         "model": {
           "$ref": "#/$defs/name",
-          "description": "Bedrock model or inference profile ID for `cloud run` and `cloud schedule create` (--model)."
+          "description": "Bedrock model or inference profile ID for runs on the agentcore backend and `schedule create` (--model)."
         },
         "schedule": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Defaults for `cloud schedule create` (ADR 0014). Creating the schedule is still an explicit command.",
+          "description": "Defaults for `schedule create` (ADR 0014). Creating the schedule is still an explicit command.",
           "properties": {
             "expression": {
               "type": "string",

@@ -252,7 +252,7 @@ def test_status_of_a_running_and_a_failed_run(tmp_path):
     session = SimpleNamespace(client=lambda name: s3)
     status = client.run_status(session, PLATFORM, R, tmp_path)
     assert status["state"] == "running" and status["journal"]["last"] == "step 2"
-    assert status["next"] == f"cloud finish {R}"
+    assert status["next"] == f"finish {R}"
     s3.objects[f"runs/{R}/error.json"] = b'{"error": "boom"}'
     assert client.run_status(session, PLATFORM, R, tmp_path)["state"] == "failed"
     with pytest.raises(client.CloudError, match="no objects"):

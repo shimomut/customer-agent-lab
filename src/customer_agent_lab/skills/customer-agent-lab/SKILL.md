@@ -64,9 +64,10 @@ existing `lab.yaml` files (`show <dir>`).
 - Where tests live: an existing campaign directory, or a new one. Non-public values
   (account IDs, role ARNs, non-public stages) go in a `lab.yaml` outside any public
   repository.
-- Local run or the deployed platform (`cloud run`). For local runs: the AWS profile for
-  the **dedicated test account** (`run.target_profile`), the profile and region for
-  Amazon Bedrock, and the model ID. For cloud runs: the platform profile and region.
+- Local run or the deployed platform: `backend: local` (default) or `backend: agentcore`
+  in `lab.yaml`. For local runs: the AWS profile for the **dedicated test account**
+  (`run.target_profile`), the profile and region for Amazon Bedrock, and the model ID.
+  For AgentCore: the platform profile and region (`cloud:`).
 - The limits: minutes and USD per run, and how many runs (`repeat`).
 - Insider knowledge the Judge should have (rubric, references), and preconditions to
   build with fixtures.
@@ -94,7 +95,8 @@ customer-agent-lab validate <dir>            # --json for one result per directo
 ```
 
 - Shared settings: `product`, guide, region, `account_role_arn` (a customer-equivalent role in a **dedicated
-  test account**), budget, tags, model IDs, and `run:` / `cloud:` CLI defaults.
+  test account**), budget, tags, model IDs, `backend`, and `run:` / `cloud:` CLI
+  defaults.
 - Charter: an exploratory instruction, **not a script**.
   - `persona`: who the customer is and what they already know.
   - `goal`: an outcome in the customer's terms.
@@ -127,6 +129,10 @@ only is listed as hidden. Look for insider knowledge, and fix the files if you f
 
 A run creates real resources in the test account and costs money: model usage, plus what
 the agent creates. Before every run, tell the user what it will do and get a yes.
+
+The same commands work on both backends. `run` and `cleanup` go where `backend` in
+`lab.yaml` says (`show <dir>` prints where it came from); `--local` or `--agentcore`
+overrides it for one call. An option of the other backend is an error, not ignored.
 
 ### Locally
 
@@ -163,22 +169,31 @@ customer-agent-lab run <test-dir> --confirm-account <account-id> \
 ### On the deployed platform
 
 ```bash
-customer-agent-lab cloud run <test-dir> --check    # platform account and plan; runs nothing
-customer-agent-lab cloud run <test-dir> --detach --json   # starts it and prints the run id
-customer-agent-lab cloud status <run_id> --json     # running, failed, ran, judged; cleaned up?
-customer-agent-lab cloud tail <run_id> --once       # the journal so far
-customer-agent-lab cloud finish <run_id> --json     # wait, judge, download, clean up
+customer-agent-lab run <test-dir> --agentcore --check    # target account, role, plan; runs nothing
+customer-agent-lab run <test-dir> --agentcore --confirm-account <account-id> \
+  --detach --json                               # starts it, prints the run id
+customer-agent-lab status <run_id> --json     # running, failed, ran, judged; cleaned up?
+customer-agent-lab tail <run_id> --once       # the journal so far
+customer-agent-lab finish <run_id> --json     # wait, judge, download, clean up
 ```
 
-- Prefer `--detach`. Without it, `cloud run` waits in your shell, and if the shell ends,
-  judging and cleanup don't happen. `cloud finish` completes the run at any time, and you
-  can repeat it. If `cloud status` shows `next`, run that command.
+- `--agentcore` is not needed when `backend: agentcore` is set in `lab.yaml`.
+- `--check` prints the **target** account and role: the account of
+  `target.account_role_arn`, or the platform account when it is not set. That is where
+  the Customer Agent acts. Ask the user the same questions as for a local run, and pass
+  the account they confirmed with `--confirm-account`. The run refuses to start in any
+  other account.
+- Prefer `--detach`. Without it, `run` waits in your shell, and if the shell ends,
+  judging and cleanup don't happen. `finish` completes the run at any time, and you
+  can repeat it. If `status` shows `next`, run that command.
 - Approvals: `--approve "<statement>"`, given by the user, as for local runs.
-- `cloud fetch <run_id>` downloads partial evidence while a run is in progress.
-- On a schedule: `customer-agent-lab cloud schedule create <test-dir> --expression
+- `fetch <run_id>` downloads partial evidence while a run is in progress.
+- `status`, `finish`, `tail`, `fetch`, and `schedule` take `--profile`, `--region`, and
+  `--stack`; the defaults come from `cloud:` in `lab.yaml`.
+- On a schedule: `customer-agent-lab schedule create <test-dir> --expression
   'cron(0 3 * * ? *)'` (at most 4 runs a day, ends after 30 days by default). Creating a
   schedule starts recurring cost: confirm the expression and duration with the user first.
-  `cloud schedule show <name>` lists recent runs.
+  `schedule show <name>` lists recent runs.
 
 ### Other commands
 
@@ -186,9 +201,11 @@ customer-agent-lab cloud finish <run_id> --json     # wait, judge, download, cle
   to look at a precondition by hand. It prints a run id. Remove them with
   `cleanup <test-dir> --run-id <id>`. Confirm with the user first, because they are real
   resources.
-- `customer-agent-lab cleanup <test-dir> --run-id <id>` (local) or `cloud cleanup
-  <run_id>` runs the Janitor for one run. `--sweep` (local) or `cloud sweep` removes
-  tagged leftovers past their TTL. Run `--dry-run` first, and show the user the list.
+- `customer-agent-lab cleanup <test-dir> --run-id <id>` runs the Janitor for one run,
+  locally or the platform's Janitor, by `backend`. `--sweep` instead of `--run-id`
+  removes tagged leftovers past their TTL. Run `--dry-run` first, and show the user the
+  list.
+- `tail <run_id>` follows a local run in `runs/` too.
 
 ### When something fails
 
@@ -199,7 +216,8 @@ customer-agent-lab cloud finish <run_id> --json     # wait, judge, download, cle
 | `AccessDeniedException` from Bedrock, or the model is not found | The platform profile has no access to that model in that region. Ask the user. |
 | `no guide pages could be loaded`, or the agent can't open a page | A wrong URL, or a host missing from `allowed_domains`. |
 | `approval ... denied` in the journal | No `--approve`, and no terminal. Expected unless the user approved in advance. |
-| `platform stack ... not found` | `cloud --profile`, `--region`, or `--stack` does not match the deployed platform. |
+| `platform stack ... not found` | `--profile`, `--region`, or `--stack` (or `cloud:` in `lab.yaml`) does not match the deployed platform. |
+| `... only works on the local backend` (or `agentcore`) | The option belongs to the other backend. Check `backend` with `show <dir>`, or pass `--local` / `--agentcore`. |
 | The run ends early with `budget_exhausted` | The limits are too low for the goal: raise `budget` or narrow the charter. |
 
 Report errors to the user with their full text. Don't retry runs on your own: each run

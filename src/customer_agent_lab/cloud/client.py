@@ -20,6 +20,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from customer_agent_lab import tail
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import new_run_id
 from customer_agent_lab.lambdas import endpoints
@@ -41,6 +42,8 @@ class Platform:
     state_machine_arn: str | None = None
     schedule_group: str | None = None
     scheduler_role: str | None = None
+    # The same-account customer role (ADR 0006); None on old platforms.
+    customer_role_arn: str | None = None
 
 
 def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
@@ -58,6 +61,7 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
             outputs.get("ScheduledRunStateMachineArn"),
             outputs.get("ScheduleGroupName"),
             outputs.get("SchedulerRoleArn"),
+            outputs.get("CustomerRoleArn"),
         )
     except KeyError as e:
         raise CloudError(f"platform stack is missing output {e}") from e
@@ -182,7 +186,7 @@ def finish_run(
         if time.time() > deadline:
             raise CloudError(
                 f"run {run_id} did not finish within {minutes} minutes "
-                "(check with `cloud status`; pass --timeout-minutes to wait longer)"
+                "(check with `status`; pass --timeout-minutes to wait longer)"
             )
         time.sleep(poll_seconds)
     log(f"evidence ready: s3://{platform.bucket}/{prefix}")
@@ -205,7 +209,7 @@ def finish_run(
         result = endpoints.redact(result, event.get("endpoint_overrides"))
         if opts.get("mask_accounts", True):
             result = mask_janitor(result)
-        try:  # lets `cloud status` see the cleanup from any machine
+        try:  # lets `status` see the cleanup from any machine
             _put_json(s3, platform.bucket, prefix + "janitor.json", result)
         except ClientError as e:
             log(f"could not record the cleanup in S3: {e}")
@@ -287,7 +291,7 @@ def run_status(
     out["cleaned_up"] = "janitor.json" in keys or (runs_root / run_id / "janitor.json").exists()
     out["downloaded"] = (runs_root / run_id / "manifest.json").exists()
     if out["state"] in ("running", "ran") or not out["cleaned_up"]:
-        out["next"] = f"cloud finish {run_id}"
+        out["next"] = f"finish {run_id}"
     return out
 
 
@@ -302,6 +306,15 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
     if resp.get("FunctionError"):
         raise CloudError(f"janitor failed: {data.get('errorMessage', data)}")
     return data
+
+
+def run_target(role_arn: str | None, platform: Platform, platform_account: str) -> dict[str, str]:
+    """Where a run on AgentCore acts (#54): the test account of ``target.account_role_arn``
+    (ADR 0007), or the platform account with its customer role (ADR 0006)."""
+    if role_arn:
+        return {"account": role_arn.split(":")[4], "role": role_arn}
+    role = platform.customer_role_arn or "the platform's CustomerRole"
+    return {"account": platform_account, "role": role}
 
 
 def janitor_target(product: dict[str, Any]) -> dict[str, Any]:
@@ -351,6 +364,7 @@ def tail_run(
     follow: bool = True,
     out: Callable[[str], None] = print,
     poll_seconds: int = 30,
+    fmt: tail.TimeFormat = tail.LOCAL_TIME,
 ) -> None:
     """Print a running cloud run's journal as it grows (masked; updated every minute)."""
     s3 = session.client("s3")
@@ -364,15 +378,13 @@ def tail_run(
             if e.response["Error"]["Code"] not in ("NoSuchKey", "404"):
                 raise
             body = b""
-        lines = body.decode().splitlines()
-        for line in lines[seen:]:
-            item = json.loads(line)
-            at = item.get("recorded_at", "")[11:19]
-            seq, kind = item.get("seq", "?"), item.get("kind", "")
-            out(f"{at} #{seq:>4} {kind:<10} {item.get('summary', '')}")
-            if (path := item.get("path")) and path.endswith(".png"):
-                out(f"{'':>15} s3://{platform.bucket}/runs/{run_id}/{path}")
-        seen = max(seen, len(lines))
+        seen = tail.print_new(
+            tail.complete_lines(body.decode()),
+            seen,
+            out,
+            lambda p: f"s3://{platform.bucket}/runs/{run_id}/{p}",
+            fmt,
+        )
         if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
             out("-- run finished (manifest.json written)")
             return

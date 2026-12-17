@@ -50,7 +50,7 @@
 <text x="42" y="788" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab new &lt;dir&gt; [--shared]   commented template</text>
 <text x="42" y="808" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab validate &lt;dir&gt;         every lab.yaml + test</text>
 <text x="42" y="828" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab show &lt;test-dir&gt;        merged, with sources</text>
-<text x="42" y="848" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab run / cloud run &lt;test-dir&gt;</text>
+<text x="42" y="848" font-family="Menlo, Consolas, monospace" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">customer-agent-lab run &lt;test-dir&gt;         backend: local or agentcore</text>
 <text x="560" y="112" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="bold" fill="#374151" text-anchor="start" xml:space="preserve">lab.yaml keys, by who uses them</text>
 <rect x="560" y="122" width="520" height="106" rx="8" fill="#EEF4FB" stroke="#2F6DB5" stroke-width="1.5"/>
 <text x="570" y="142" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#2F6DB5" text-anchor="start" xml:space="preserve">Where and what  (usually in parent lab.yaml)</text>

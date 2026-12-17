@@ -230,7 +230,7 @@ def test_cloud_run_uploads_inputs_before_starting(tmp_path, monkeypatch):
     with pytest.raises(client.CloudError, match="stop here"):
         client.cloud_run(session, platform, bundle, None, 10, tmp_path, log=lambda m: None)
     assert calls[0] == ("upload", bundle, f"runs/{RUN_ID}/inputs")
-    assert calls[1] == ("put", f"runs/{RUN_ID}/client.json")  # for `cloud finish` (ADR 0018)
+    assert calls[1] == ("put", f"runs/{RUN_ID}/client.json")  # for `finish` (ADR 0018)
     assert calls[2] == ("invoke", {"run_id": RUN_ID})
 
 
@@ -256,6 +256,7 @@ def test_tail_run_prints_new_journal_lines():
 
     from botocore.exceptions import ClientError
 
+    from customer_agent_lab import tail
     from customer_agent_lab.cloud import client
 
     lines = [
@@ -288,9 +289,11 @@ def test_tail_run_prints_new_journal_lines():
 
     out = []
     session = type("S", (), {"client": lambda self, n: S3()})()
-    client.tail_run(session, client.Platform("b", "c", "j"), "r", out=out.append, poll_seconds=0)
-    assert out[0].startswith("10:00:01 #   1 note") and out[-1].startswith("-- run finished")
-    assert out[2].strip() == "s3://b/runs/r/evidence/0002-screenshot.png"
+    utc = tail.TimeFormat(utc=True)
+    platform = client.Platform("b", "c", "j")
+    client.tail_run(session, platform, "r", out=out.append, poll_seconds=0, fmt=utc)
+    assert out[0].startswith("10:00:01Z #   1 note") and out[-1].startswith("-- run finished")
+    assert out[2] == " " * 16 + "s3://b/runs/r/evidence/0002-screenshot.png"
 
 
 class _RecordingS3:
