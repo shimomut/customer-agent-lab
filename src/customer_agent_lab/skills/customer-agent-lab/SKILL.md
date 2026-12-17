@@ -226,7 +226,11 @@ the cleanup result. `report.json` has the same content as data.
   new or still open against an earlier set. Problems that were not seen are not proof
   of a fix.
 - Re-judge a run with `customer-agent-lab judge runs/<run_id>`. It uses the inputs the run
-  recorded in `runs/<run_id>/inputs/`.
+  recorded in `runs/<run_id>/inputs/`. After the user changes the test's rubric or
+  references, add `--inputs-from <test-dir>` (or `--rubric <file> --references <file>...`)
+  to re-judge with the new files instead of running again. Never edit files under
+  `runs/<run_id>/inputs/` or `evidence/`. The earlier report is kept as
+  `report.<judged_at>.json`.
 - Check the *Cleanup* section. Leftovers need the user to check the test account.
 - Evidence may contain names the user considers private. Remind them to review it before
   sharing.

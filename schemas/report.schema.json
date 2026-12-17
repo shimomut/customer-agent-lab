@@ -21,6 +21,10 @@
     "judged_at": {
       "type": "string"
     },
+    "previous_report": {
+      "type": "string",
+      "description": "The earlier report.json this one replaced, kept as report.<judged_at>.json in the run directory."
+    },
     "judge": {
       "type": "object",
       "additionalProperties": false,
@@ -35,6 +39,10 @@
         "rubric": {
           "type": "string",
           "description": "Rubric used, with its source: built-in, product, or charter."
+        },
+        "rubric_sha256": {
+          "type": "string",
+          "description": "sha256 of the rubric text the Judge used."
         },
         "references": {
           "type": "array",
@@ -53,6 +61,32 @@
               "sha256": {
                 "type": "string"
               }
+            }
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source"
+          ],
+          "description": "Where the rubric and references came from. Re-judging with other files never changes the run's recorded inputs (ADR 0020).",
+          "properties": {
+            "source": {
+              "enum": [
+                "run",
+                "files",
+                "test"
+              ],
+              "description": "run: the run's own inputs/; files: --rubric/--references; test: --inputs-from, the test's current lab.yaml."
+            },
+            "dir": {
+              "type": "string",
+              "description": "For files and test: the folder in the run that holds a copy of what was used (judge-inputs/<time>/)."
+            },
+            "test": {
+              "type": "string",
+              "description": "For test: the test directory, relative to the top of its lab.yaml cascade."
             }
           }
         },

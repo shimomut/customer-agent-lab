@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-16
-- Issues: #49
+- Issues: #49, #56
 
 ## Context
 
@@ -13,6 +13,10 @@ Using the reports showed a gap between what the Judge writes and what a reader n
   Judge reported "the timings match the guide and the reference notes" as an `info` /
   `bug` finding. Readers took it for a problem, and it was counted with the real ones.
   The rubrics define `info` as suggestions or context, not as positive results.
+- `judge runs/<run_id>` re-judges with the run's recorded inputs only. After reading a
+  report, a test author often fixes the rubric or a reference ("this behavior is
+  expected"). The only way to apply that to an existing run was to edit
+  `runs/<run_id>/inputs/` by hand, which hides what the run was first judged with.
 
 ## Decision
 
@@ -29,6 +33,26 @@ Using the reports showed a gap between what the Judge writes and what a reader n
 - `report.md` renders both under *5. Confirmed behavior*, after the finding details. They
   are not findings and are not in the severity counts. The summary shows how many
   promised values were experienced.
+
+### Re-judging with an updated rubric or references (#56)
+- `judge <run_dir> --rubric <file> --references <file>...` replaces what is given and
+  takes the rest from the run. `--inputs-from <test-dir>` takes the rubric and references
+  from the test's current merged `lab.yaml` (bundled to a temporary folder with the same
+  checks as a run), and the built-in rubric if the test names none. The test must be the
+  run's test (same name and product tag).
+- Only the Judge's own material changes. The charter, the guide snapshots, and the
+  evidence stay the ones the run recorded, and the run's `inputs/` and `evidence/` are
+  never written to. The purpose, and so the built-in rubric, comes from the recorded
+  charter.
+- A copy of the rubric and references used goes to `judge-inputs/<time>/` in the run, so
+  the run directory still holds everything every report was judged with. A later plain
+  `judge` uses the recorded inputs again; nothing is made "current".
+- An existing `report.json` is renamed to `report.<judged_at>.json` (timestamp without
+  separators, so it is safe as a file name) before the new one is written, and the new
+  report names it in `previous_report`.
+- `report.json` records `judge.rubric_sha256` next to the reference sha256s, and
+  `judge.inputs` (`source`: `run`, `files`, or `test`, with the copy's folder). *Run
+  conditions* in `report.md` shows them.
 
 ## Consequences
 

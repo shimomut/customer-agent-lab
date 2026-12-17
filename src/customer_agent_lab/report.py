@@ -84,12 +84,18 @@ def render(
         w(f"- Guide ({g['type']}): {g['value']} (sha256 `{g['sha256'][:12]}`)")
     models = {**cond["models"], "judge": report["judge"]["model"]}  # the judge that wrote this
     w("- Models: " + ", ".join(f"{k}: `{v}`" for k, v in models.items()))
-    w(f"- Rubric: {report['judge']['rubric']}")
+    rubric_sha = report["judge"].get("rubric_sha256")
+    w(
+        f"- Rubric: {report['judge']['rubric']}"
+        + (f" (sha256 `{rubric_sha[:12]}`)" if rubric_sha else "")
+    )
     if refs := report["judge"].get("references"):
         w(
             "- Judge references: "
             + ", ".join(f"{r['name']} (sha256 `{r['sha256'][:12]}`)" for r in refs)
         )
+    if line := _rejudge_line(report):
+        w(line)
     if injected := [i for i in manifest["items"] if i["kind"] == "fault"]:
         w(
             "- Faults (harness): "
@@ -204,6 +210,21 @@ def render(
 
 def _seqs(evidence: list[int] | None) -> str:
     return ", ".join(f"#{n}" for n in evidence or [])
+
+
+def _rejudge_line(report: dict[str, Any]) -> str:
+    """How the Judge's inputs were chosen, when not from the run's own inputs (ADR 0020)."""
+    inputs = report["judge"].get("inputs") or {"source": "run"}
+    parts = []
+    if inputs["source"] == "files":
+        parts.append("re-judged with files given on the command line")
+    elif inputs["source"] == "test":
+        parts.append(f"re-judged with the current rubric and references of `{inputs.get('test')}`")
+    if inputs.get("dir"):
+        parts.append(f"copies in `{inputs['dir']}`")
+    if previous := report.get("previous_report"):
+        parts.append(f"earlier report kept as `{previous}`")
+    return "- Judge inputs: " + "; ".join(parts) if parts else ""
 
 
 def _render_confirmed(w: Any, report: dict[str, Any]) -> None:

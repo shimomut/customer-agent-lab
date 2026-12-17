@@ -469,8 +469,23 @@ Notes:
 - `customer-agent-lab runs` lists local runs with their outcome, findings by severity,
   and cleanup result (`--json` for data).
 - `customer-agent-lab judge runs/<run_id>` re-judges a run with the inputs it ran with.
-  To try a changed rubric, edit `runs/<run_id>/inputs/rubric.md` there, or run again.
   `report` re-renders `report.md` without a model.
+- After you change the rubric or a reference (for example "this behavior is expected"),
+  re-judge the run with the new files instead of running it again
+  ([ADR 0020](decisions/0020-judge-output-and-human-review.md)):
+
+  ```bash
+  customer-agent-lab judge runs/<run_id> --inputs-from <test-dir>   # the test's current lab.yaml
+  customer-agent-lab judge runs/<run_id> --rubric my-rubric.md --references notes.md
+  ```
+
+  `--inputs-from` takes the rubric and references from the test's merged settings (the
+  built-in rubric if it names none). `--rubric` and `--references` replace only what you
+  give. The charter, the guide, and the evidence stay the ones the run recorded: re-judging
+  never changes `inputs/` or `evidence/`. A copy of the files used goes to
+  `runs/<run_id>/judge-inputs/<time>/`, and the earlier `report.json` is kept as
+  `report.<judged_at>.json`. *Run conditions* shows the rubric and references with their
+  sha256, and that the run was re-judged.
 - Model usage is in the summary. AWS cost of what the agent created shows up in the test
   account's billing, under the run's tags.
 - Review evidence before sharing it. Account IDs are masked by default and credentials

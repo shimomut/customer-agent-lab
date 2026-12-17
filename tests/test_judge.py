@@ -312,3 +312,151 @@ def test_render_without_confirmations(run_dir):
     report = _report([])
     del report["value_assessment"]
     assert "## 5. Confirmed behavior\n\nNothing recorded." in render(manifest, report)
+
+
+# --- re-judging with other rubric and references (#56, ADR 0020) ---------------------
+
+
+def _tree_digest(path):
+    return {
+        p.relative_to(path).as_posix(): p.read_bytes()
+        for p in sorted(path.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _share_run(tmp_path, run_dir):
+    """A run of a copy of the example's share-with-teammate test (rubric + references)."""
+    import shutil
+
+    product = tmp_path / "example"
+    shutil.copytree(EXAMPLE, product)
+    test_dir = product / "share-with-teammate"
+    d = tmp_path / "20261210T000000Z-5ba7ed"
+    shutil.copytree(run_dir / "evidence", d / "evidence")
+    lab.bundle(lab.load(test_dir), d / "inputs")
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    manifest["run_id"] = d.name
+    manifest["test"] = {
+        "name": "share-with-teammate",
+        "product": "example",
+        "sha256": lab.bundle_sha256(d / "inputs"),
+    }
+    (d / "manifest.json").write_text(json.dumps(manifest))
+    return d, test_dir
+
+
+def _verdict():
+    return JudgeVerdict(goal_achieved="yes", goal_assessment="ok", findings=[_finding("low")])
+
+
+def test_rejudge_with_files_keeps_the_earlier_report_and_the_inputs(run_dir, monkeypatch):
+    prompts = []
+    fake_judge(monkeypatch, _verdict(), prompts)
+    first = judge.judge_run(run_dir, model=None, model_id="judge-model")
+    assert first["judge"]["inputs"] == {"source": "run"}
+    assert "previous_report" not in first
+    before = _tree_digest(run_dir / "inputs"), _tree_digest(run_dir / "evidence")
+
+    rubric = run_dir.parent / "new-rubric.md"
+    rubric.write_text("# Rubric: revised\nTimings within 5 minutes are expected.\n")
+    note = run_dir.parent / "behavior.md"
+    note.write_text("Uploads finish in under a minute.\n")
+    inputs = lambda d, c, m: judge.file_inputs(d, c, rubric, [note])  # noqa: E731
+    second = judge.judge_run(run_dir, model=None, model_id="judge-model", inputs=inputs)
+
+    assert "Timings within 5 minutes" in prompts[-1] and "Uploads finish" in prompts[-1]
+    assert (_tree_digest(run_dir / "inputs"), _tree_digest(run_dir / "evidence")) == before
+    stamp = first["judged_at"].replace("-", "").replace(":", "")
+    kept = run_dir / f"report.{stamp}.json"
+    assert json.loads(kept.read_text()) == first
+    assert second["previous_report"] == kept.name
+    j = second["judge"]
+    assert j["rubric"] == "new-rubric.md (file)"
+    assert j["rubric_sha256"] == judge.hashlib.sha256(rubric.read_bytes()).hexdigest()
+    assert j["references"] == [
+        {"name": "behavior.md", "sha256": judge.hashlib.sha256(note.read_bytes()).hexdigest()}
+    ]
+    assert j["inputs"]["source"] == "files"
+    copies = run_dir / j["inputs"]["dir"]
+    assert (copies / "rubric.md").read_text() == rubric.read_text()
+    assert (copies / "references/behavior.md").read_text() == note.read_text()
+    config.validate("report", second)
+    md = write_report(run_dir).read_text()
+    assert "- Judge inputs: re-judged with files given on the command line" in md
+    assert f"earlier report kept as `{kept.name}`" in md
+
+    # Re-judging again keeps both earlier reports, even within the same second.
+    judge.judge_run(run_dir, model=None, model_id="judge-model")
+    assert len(list(run_dir.glob("report.*.json"))) == 2
+
+
+def test_rejudge_with_only_a_rubric_keeps_the_runs_references(tmp_path, run_dir, monkeypatch):
+    d, _ = _share_run(tmp_path, run_dir)
+    charter = load_charter_for_run(d, json.loads((d / "manifest.json").read_text()))
+    rubric = tmp_path / "r.md"
+    rubric.write_text("# Rubric\n")
+    chosen = judge.file_inputs(d, charter, rubric=rubric)
+    assert [r.name for r in chosen.references] == ["s3-sharing-notes.md"]
+    assert chosen.rubric == "# Rubric\n"
+
+
+def test_rejudge_inputs_from_the_tests_current_lab_yaml(tmp_path, run_dir, monkeypatch):
+    d, test_dir = _share_run(tmp_path, run_dir)
+    before = _tree_digest(d / "inputs")
+    (test_dir / "judge/rubric.md").write_text("# Rubric: updated\nSlow listing is expected.\n")
+    (test_dir / "judge/s3-sharing-notes.md").write_text("Presigned URLs last 1 hour.\n")
+    prompts = []
+    fake_judge(monkeypatch, _verdict(), prompts)
+    report = judge.judge_run(
+        d,
+        model=None,
+        model_id="judge-model",
+        inputs=lambda rd, c, m: judge.test_inputs(c, m, test_dir),
+    )
+    assert "Slow listing is expected" in prompts[-1] and "1 hour" in prompts[-1]
+    assert _tree_digest(d / "inputs") == before
+    j = report["judge"]
+    assert j["inputs"]["source"] == "test" and j["inputs"]["test"] == "share-with-teammate"
+    assert j["rubric"] == "share-with-teammate/judge/rubric.md (test)"
+    assert j["references"][0]["name"] == "s3-sharing-notes.md"
+    assert (d / j["inputs"]["dir"] / "rubric.md").read_text().startswith("# Rubric: updated")
+    md = write_report(d).read_text()
+    assert "current rubric and references of `share-with-teammate`" in md
+
+
+def test_rejudge_inputs_from_another_test_is_refused(tmp_path, run_dir):
+    d, test_dir = _share_run(tmp_path, run_dir)
+    manifest = json.loads((d / "manifest.json").read_text())
+    charter = load_charter_for_run(d, manifest)
+    with pytest.raises(JudgeError, match="but the run is of example/share-with-teammate"):
+        judge.test_inputs(charter, manifest, test_dir.parent / "first-time-setup")
+
+
+def test_rejudge_reference_files_are_checked(run_dir, tmp_path):
+    charter = load_charter_for_run(run_dir, json.loads((run_dir / "manifest.json").read_text()))
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"\xff\xfe")
+    with pytest.raises(JudgeError, match="not UTF-8"):
+        judge.file_inputs(run_dir, charter, refs=[bad])
+    with pytest.raises(JudgeError, match="not found"):
+        judge.file_inputs(run_dir, charter, refs=[tmp_path / "missing.md"])
+
+
+def test_cli_judge_passes_the_chosen_inputs(run_dir, tmp_path, monkeypatch):
+    from customer_agent_lab import cli, runner
+
+    seen = []
+    monkeypatch.setattr(
+        runner, "judge_and_report", lambda d, m, mid, inputs=None: seen.append(inputs) or d
+    )
+    monkeypatch.setattr("customer_agent_lab.models.bedrock_model", lambda *a, **k: None)
+    rubric = tmp_path / "r.md"
+    rubric.write_text("# R\n")
+    argv = ["judge", str(run_dir), "--model", "m", "--rubric", str(rubric)]
+    assert cli.main(argv) == 0
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    charter = load_charter_for_run(run_dir, manifest)
+    assert seen[0](run_dir, charter, manifest).rubric == "# R\n"
+    both = [*argv, "--inputs-from", str(EXAMPLE / "first-time-setup")]
+    assert cli.main(both) == 2

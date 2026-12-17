@@ -20,7 +20,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0006](0006-test-account-isolation.md) | Test account model, console sign-in, tag enforcement, cleanup (M4) | accepted |
 | [0007](0007-real-product-runs.md) | Running real products in a separate test account | accepted, partly superseded by 0013 |
 | [0008](0008-console-test-sessions.md) | Scripted console test sessions and shared accounts | accepted, partly superseded by 0013 |
-| [0009](0009-judge-references.md) | Judge-only reference material | accepted, partly superseded by 0013 |
+| [0009](0009-judge-references.md) | Judge-only reference material | accepted, partly superseded by 0013, extended by 0020 |
 | [0010](0010-product-cli-tools.md) | Product-defined CLI tools | accepted |
 | [0011](0011-fault-injection.md) | Fault injection by the harness | accepted, partly superseded by 0013 |
 | [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted |

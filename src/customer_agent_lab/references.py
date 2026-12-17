@@ -66,6 +66,29 @@ def resolve(bundle_dir: Path, product: dict[str, Any], charter: dict[str, Any]) 
     return paths
 
 
+def read_files(paths: list[Path]) -> list[Reference]:
+    """References given as files (re-judging, ADR 0020), checked like a test's own."""
+    refs, total, seen = [], 0, set()
+    for path in paths:
+        if not NAME_RE.match(path.name):
+            raise ReferenceError(f"invalid reference file name: {path.name}")
+        if path.name in seen:
+            raise ReferenceError(f"two references are named {path.name}")
+        if not path.is_file():
+            raise ReferenceError(f"reference file {path} not found")
+        data = path.read_bytes()
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise ReferenceError(f"reference {path.name} is not UTF-8 text") from e
+        seen.add(path.name)
+        total += len(data)
+        refs.append(Reference(path.name, text, hashlib.sha256(data).hexdigest()))
+    if total > MAX_TOTAL_BYTES:
+        raise ReferenceError(f"references total {total} bytes; the limit is {MAX_TOTAL_BYTES}")
+    return sorted(refs, key=lambda r: r.name)
+
+
 def load(run_dir: Path) -> list[Reference]:
     """The references snapshotted into a run, in name order."""
     folder = run_dir / SNAPSHOT_DIR
