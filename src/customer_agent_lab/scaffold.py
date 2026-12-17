@@ -64,8 +64,9 @@ target:
   # cli_tools: [kubectl]
   # Commands on instances and cluster nodes through Session Manager (ADR 0017).
   # node_commands:
-  #   document: CustomerAgentLab-NodeCommand
   #   allowed_commands: [nvidia-smi, sinfo]
+  #   timeout_seconds: 120   # per node session
+  #   allow_scripts: false   # short bash scripts the agent wrote
   # Non-public stage endpoints (service -> https URL). Set these only in a lab.yaml
   # outside the repository (D13).
   # endpoint_overrides:

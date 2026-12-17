@@ -1,8 +1,10 @@
 """Scaffolding commands (issue #3)."""
 
 import json
+import re
 
 import pytest
+import yaml
 
 from customer_agent_lab import lab, scaffold
 from customer_agent_lab.cli import main
@@ -93,3 +95,30 @@ def test_skill_check_warns_about_an_old_copy(tmp_path, capsys, monkeypatch):
 def test_skill_install_refuses_to_replace_another_directory(tmp_path):
     (tmp_path / "customer-agent-lab").mkdir()
     assert main(["skill", "--install", str(tmp_path), "--force"]) == 1
+
+
+# A commented YAML line: a key or a list item after "# ". Prose comments do not match.
+_COMMENTED_YAML = re.compile(r"^(\s*)# ( *)((?:[a-z_]+|<[a-z-]+>):(?: |$)|- )(.*)$")
+
+
+def _uncomment(text: str) -> str:
+    """Turn the scaffold's commented examples into settings (#53)."""
+    lines = []
+    for line in text.splitlines():
+        if m := _COMMENTED_YAML.match(line):
+            line = m[1] + m[2] + m[3] + m[4]
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_commented_examples_validate_when_uncommented(tmp_path, shared):
+    """#53: every commented example in the scaffold uses current fields."""
+    path, _ = scaffold.new_lab(tmp_path / "p", shared=shared)
+    text = path.read_text()
+    uncommented = _uncomment(text)
+    assert "node_commands:\n    allowed_commands:" in uncommented
+    # Placeholders that a value pattern rejects, filled in as a test author would.
+    data = yaml.safe_load(uncommented.replace("<service>:", "sagemaker:"))
+    assert data["target"]["node_commands"]["allowed_commands"] == ["nvidia-smi", "sinfo"]
+    lab.validate_file(data, str(path))
