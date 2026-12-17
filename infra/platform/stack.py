@@ -95,6 +95,7 @@ class PlatformStack(Stack):
         *,
         customer_bucket_prefix: str,
         deployment: str = "",
+        version: str = "",
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
@@ -484,6 +485,8 @@ class PlatformStack(Stack):
         )
         state_machine.grant_start_execution(scheduler_role)
 
+        if version:  # which code this platform runs (#59)
+            CfnOutput(self, "PlatformVersion", value=version)
         CfnOutput(self, "BucketName", value=bucket.bucket_name)
         CfnOutput(self, "CustomerRuntimeArn", value=customer_rt.agent_runtime_arn)
         CfnOutput(self, "JudgeRuntimeArn", value=judge_rt.agent_runtime_arn)

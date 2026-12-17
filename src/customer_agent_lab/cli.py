@@ -88,6 +88,7 @@ _DEFAULTS: dict[str, dict[str, dict[str, tuple[str, str]]]] = {
     "finish": {"agentcore": _PLATFORM_DEFAULTS},
     "fetch": {"agentcore": _PLATFORM_DEFAULTS},
     "schedule": {"agentcore": {**_PLATFORM_DEFAULTS, "model": ("cloud", "model")}},
+    "version": {"agentcore": _PLATFORM_DEFAULTS},
 }
 DEFAULT_STACK = "CustomerAgentLabPlatform"
 
@@ -1001,6 +1002,71 @@ def _schedule_on(args: argparse.Namespace, session: Any, platform: Any) -> None:
         print(f"deleted schedule {args.name} (its inputs and run records stay in S3)")
 
 
+class _VersionAction(argparse.Action):
+    """``--version``: computed only when given (it runs git), not on every TAB."""
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: Any) -> None:
+        super().__init__(option_strings, dest, nargs=0, default=argparse.SUPPRESS, **kwargs)
+
+    def __call__(self, parser: argparse.ArgumentParser, *_: Any) -> None:
+        from customer_agent_lab.version import full_version
+
+        print(f"{parser.prog} {full_version()}")
+        parser.exit()
+
+
+def _version(args: argparse.Namespace) -> int:
+    """This CLI's version and the deployed platform's (#59)."""
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    from customer_agent_lab.cloud import client
+    from customer_agent_lab.version import full_version
+
+    cli_version = full_version()
+    try:
+        session = boto3.Session(profile_name=args.profile, region_name=args.region)
+        platform: dict[str, Any] | None = client.platform_version(session, args.stack)
+        error = None
+    except (client.CloudError, BotoCoreError, ClientError) as e:  # no credentials, no stack
+        platform, error = None, str(e)
+    if args.json:
+        out: dict[str, Any] = {"cli": cli_version, "platform": platform}
+        if error:
+            out["platform_error"] = error
+        print(json.dumps(out, indent=2))
+        return 1 if error else 0
+    print(f"customer-agent-lab {cli_version}")
+    if platform is None:
+        print(f"platform           unavailable: {error}", file=sys.stderr)
+        return 1
+    shown = platform["version"] or "unknown (deployed before versions were recorded)"
+    print(
+        f"platform           {shown} (stack {platform['stack']}, {platform['status']}, "
+        f"last deployed {platform['updated']})"
+    )
+    note = _version_note(cli_version, platform["version"])
+    if note:
+        print(f"note: {note}")
+    return 0
+
+
+def _version_note(cli_version: str, platform_version: str | None) -> str | None:
+    """Whether this CLI and the platform may run different code. An installed CLI has no
+    commit (``0.0.1``), so only its release is compared."""
+    if not platform_version:
+        return None
+    if "+" not in cli_version:
+        if platform_version.split("+")[0] != cli_version:
+            return "the platform runs a different release than this CLI"
+        return None
+    if platform_version != cli_version:
+        return "the platform was deployed from different code; `make cdk-diff` shows it"
+    if platform_version.endswith(".dirty"):
+        return "deployed with uncommitted changes; `make cdk-diff` shows any difference"
+    return None
+
+
 def _add_backend_options(
     p: argparse.ArgumentParser,
     local: str = "run on this machine",
@@ -1096,6 +1162,9 @@ def _autocomplete(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="customer-agent-lab")
+    parser.add_argument(
+        "--version", action=_VersionAction, help="print this CLI's version and exit"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     p_validate = sub.add_parser(
         "validate", help="check lab.yaml files and every complete test under the directories"
@@ -1378,6 +1447,9 @@ def main(argv: list[str] | None = None) -> int:
         "install-browser",
         help="install the Chromium build Playwright needs for local runs (once per machine)",
     )
+    p_version = sub.add_parser("version", help="this CLI's version and the deployed platform's")
+    _add_platform_options(p_version)
+    p_version.add_argument("--json", action="store_true", help="print as JSON")
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     _autocomplete(parser)
@@ -1446,6 +1518,8 @@ def main(argv: list[str] | None = None) -> int:
 
         # The tool's own interpreter, so the browser matches the installed Playwright.
         return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium"])
+    if args.command == "version":
+        return _version(args)
     if args.command == "schema":
         print(json.dumps(config.load_schema(args.kind), indent=2))
         return 0

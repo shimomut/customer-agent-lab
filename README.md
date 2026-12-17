@@ -49,6 +49,7 @@ let your coding agent write and run the tests:
 ```bash
 uv tool install git+https://github.com/shimomut/customer-agent-lab@<version>   # the platform's version
 customer-agent-lab install-browser                  # Chromium for local runs, once per machine
+customer-agent-lab version                          # this CLI's version and the platform's
 cd my-campaign
 customer-agent-lab skill --install .claude/skills   # Claude Code; `skill` prints it for other agents
 ```
@@ -147,6 +148,7 @@ container engine is needed; Node.js is needed for the CDK CLI (`npx aws-cdk@2`).
 ```bash
 make cdk-diff   PLATFORM_PROFILE=<profile>   # rebuild the bundle if stale, review changes
 make cdk-deploy PLATFORM_PROFILE=<profile>
+uv run customer-agent-lab version --profile <profile>  # which code the platform runs
 make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-profile-id>
 ```
 

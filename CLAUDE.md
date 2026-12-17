@@ -59,6 +59,7 @@ uv run customer-agent-lab cleanup --help         # Janitor for a run (or --sweep
 make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
 make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-run <test_dir>")
 uv run customer-agent-lab schedule --help        # scheduled cloud runs (ADR 0014)
+uv run customer-agent-lab version                # this CLI's and the deployed platform's version
 make test-account-deploy TEST_PROFILE=...        # roles + Budget in a test account (ADR 0007)
 ```
 

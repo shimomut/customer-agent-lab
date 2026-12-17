@@ -67,6 +67,23 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
         raise CloudError(f"platform stack is missing output {e}") from e
 
 
+def platform_version(session: boto3.Session, stack_name: str = STACK_NAME) -> dict[str, Any]:
+    """The deployed platform's version (stack output ``PlatformVersion``, #59; None on
+    platforms deployed before it), stack status, and when it was last deployed."""
+    try:
+        stack = session.client("cloudformation").describe_stacks(StackName=stack_name)["Stacks"][0]
+    except ClientError as e:
+        raise CloudError(f"platform stack {stack_name} not found: {e}") from e
+    outputs = {o["OutputKey"]: o["OutputValue"] for o in stack.get("Outputs", [])}
+    updated = stack.get("LastUpdatedTime") or stack.get("CreationTime")
+    return {
+        "stack": stack_name,
+        "version": outputs.get("PlatformVersion"),
+        "status": stack.get("StackStatus"),
+        "updated": updated.isoformat() if updated is not None else None,
+    }
+
+
 def upload_inputs(session: boto3.Session, platform: Platform, bundle_dir: Path, run_id: str) -> int:
     """Upload a test's inputs bundle to s3://bucket/runs/<run_id>/inputs/ (ADR 0013)."""
     return upload_dir(session.client("s3"), bundle_dir, platform.bucket, f"runs/{run_id}/inputs")
