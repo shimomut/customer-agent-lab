@@ -526,3 +526,28 @@ def test_cleanup_summary_and_report_show_leftovers(tmp_path):
     text = "\n".join(out)
     assert "### Cleanup" in text and "leftover: tagged for the run" in text
     assert "kept: log group kept as evidence" in text and "Check the account by hand" in text
+
+
+def test_tagged_scan_skips_deleted_projects_and_keeps_lineage_entities():
+    """#65: deleted projects and SageMaker's own lineage entities are not leftovers."""
+
+    class FakeProjects:
+        def describe_project(self, ProjectName):
+            if ProjectName == "gone":
+                return {"ProjectStatus": "DeleteCompleted"}
+            if ProjectName == "missing":
+                raise RuntimeError("ValidationException: Project missing does not exist")
+            return {"ProjectStatus": "CreateCompleted"}
+
+    sm_arn = f"arn:aws:sagemaker:us-west-2:{ACCT}"
+    tagged = [
+        (f"{sm_arn}:project/gone", {"run_id": RUN}),
+        (f"{sm_arn}:project/missing", {"run_id": RUN}),
+        (f"{sm_arn}:project/live", {"run_id": RUN}),
+        (f"{sm_arn}:context/cal-x-aws-endpoint", {"run_id": RUN}),
+        (f"{sm_arn}:action/cal-x-1-aws-endpoint", {"run_id": RUN}),
+    ]
+    leftovers, kept = janitor.scan_tagged(FakeTagging(tagged), run_id=RUN, sm=FakeProjects())
+    assert [x["name"].rsplit(":", 1)[-1] for x in leftovers] == ["project/live"]
+    assert [k["type"] for k in kept] == ["sagemaker:context", "sagemaker:action"]
+    assert all("no charge" in k["reason"] for k in kept)

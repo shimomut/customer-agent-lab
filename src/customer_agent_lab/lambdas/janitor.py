@@ -342,7 +342,24 @@ HANDLED_ARN_TYPES = (
     "cloudformation:stack/",
     "s3:",
 )
-KEPT_ARN_TYPES = {"logs:log-group:": "log group kept as evidence (ADR 0007)"}
+KEPT_ARN_TYPES = {
+    "logs:log-group:": "log group kept as evidence (ADR 0007)",
+    # SageMaker creates lineage entities for endpoints, projects, and jobs, and copies the
+    # resource's tags to them. They cost nothing (#65).
+    "sagemaker:context/": "SageMaker lineage entity (created by SageMaker, no charge)",
+    "sagemaker:action/": "SageMaker lineage entity (created by SageMaker, no charge)",
+    "sagemaker:artifact/": "SageMaker lineage entity (created by SageMaker, no charge)",
+}
+
+
+def _project_gone(sm: Any, arn: str) -> bool:
+    """A deleted SageMaker project stays in the tagging API for a while (#65)."""
+    name = arn.rsplit("/", 1)[-1]
+    try:
+        status = sm.describe_project(ProjectName=name).get("ProjectStatus", "")
+    except Exception as e:
+        return "does not exist" in str(e) or "not found" in str(e).lower()
+    return status in ("DeleteCompleted", "Deleted")
 
 
 def _service_resource(arn: str) -> str:
@@ -366,7 +383,7 @@ def run_id_time(run_id: str) -> datetime | None:
 
 
 def scan_tagged(
-    tagging: Any, run_id=None, ttl_hours=None, now=None, deployment=None
+    tagging: Any, run_id=None, ttl_hours=None, now=None, deployment=None, sm: Any = None
 ) -> tuple[list, list]:
     """Tagged resources the planners do not cover: (leftovers, kept). Never deletes.
 
@@ -384,6 +401,9 @@ def scan_tagged(
                 continue  # another deployment's, or deleted with its stack
             service_resource = _service_resource(arn)
             if service_resource.startswith(HANDLED_ARN_TYPES):
+                continue
+            project = service_resource.startswith("sagemaker:project/")
+            if project and sm is not None and _project_gone(sm, arn):
                 continue
             if run_id is None:
                 started = run_id_time(tags.get("run_id", ""))
@@ -531,6 +551,7 @@ def run(
                 run_id,
                 ttl_hours,
                 deployment=deployment,
+                sm=sm,
             )
         except Exception as e:  # discovery is best effort; deletions above already ran
             leftovers = [{"type": "tagged-scan", "name": "-", "reason": f"scan failed: {e}"}]
