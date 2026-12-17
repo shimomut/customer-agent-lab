@@ -37,6 +37,24 @@ The agent works without a terminal, so the CLI asks for your decisions as option
 - `skill --check .claude/skills` and `validate` warn when the installed skill is older
   than the CLI. Update it with `skill --install .claude/skills --force`.
 
+## Shell completion
+
+The CLI completes commands, options, and their values with TAB
+([argcomplete](https://github.com/kislyuk/argcomplete)): directories for test
+directories, folders under `runs/` for `judge`, `report`, and `aggregate`, and local run
+ids for `tail`, `status`, `finish`, and `fetch`. Activate it once per shell, in
+`~/.bashrc` or `~/.zshrc` (zsh needs `compinit`, which most setups already run):
+
+```bash
+eval "$(register-python-argcomplete customer-agent-lab)"
+```
+
+`register-python-argcomplete` comes with argcomplete. When the CLI is installed with
+`uv tool install`, that script is not on your `PATH`; use
+`eval "$(uvx --from argcomplete register-python-argcomplete customer-agent-lab)"`
+instead. Or, with argcomplete installed for your shell (`pipx install argcomplete`),
+`activate-global-python-argcomplete` turns it on for every program that supports it.
+
 ## How a run works
 
 1. You give a **test directory**. Its `lab.yaml` settings, merged with those of its

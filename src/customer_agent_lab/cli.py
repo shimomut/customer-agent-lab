@@ -1,4 +1,9 @@
-"""Command-line entry point. Local runs start here (no AgentCore required)."""
+# PYTHON_ARGCOMPLETE_OK
+"""Command-line entry point. Local runs start here (no AgentCore required).
+
+TAB completion (argcomplete, #46) runs this module on every TAB, up to ``autocomplete()``
+in ``main``. Keep module-level imports light; import heavy modules inside the commands.
+"""
 
 from __future__ import annotations
 
@@ -988,6 +993,67 @@ def _add_platform_options(p: argparse.ArgumentParser, mark: str = "") -> None:
     )
 
 
+# -- TAB completion (#46) -----------------------------------------------------------------
+
+_FILE_DESTS = frozenset({"output", "baseline"})  # files: argcomplete's default completion
+
+
+def _runs_root(parsed_args: argparse.Namespace) -> Path:
+    return getattr(parsed_args, "runs_dir", None) or Path("runs")
+
+
+def _complete_dirs(prefix: str, **_: Any) -> list[str]:
+    """Directories only, like a shell's ``cd`` completion."""
+    head, slash, tail = prefix.rpartition("/")
+    head += slash  # "" or "<dir>/"
+    try:
+        entries = sorted(p for p in Path(head or ".").expanduser().iterdir() if p.is_dir())
+    except OSError:
+        return []
+    hidden = tail.startswith(".")
+    return [f"{head}{p.name}/" for p in entries if hidden or not p.name.startswith(".")]
+
+
+def _complete_run_dirs(prefix: str, parsed_args: argparse.Namespace, **_: Any) -> list[str]:
+    """Run folders under runs/ (or --runs-dir); other paths complete as directories."""
+    root = _runs_root(parsed_args)
+    runs = [f"{root}/{name}/" for name in _complete_run_ids(prefix, parsed_args)]
+    return [r for r in runs if r.startswith(prefix)] or _complete_dirs(prefix)
+
+
+def _complete_run_ids(prefix: str, parsed_args: argparse.Namespace, **_: Any) -> list[str]:
+    """Run ids of the local runs (runs/ or --runs-dir), newest first."""
+    try:
+        dirs = [p for p in _runs_root(parsed_args).iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    return sorted((p.name for p in dirs if p.name != "aggregates"), reverse=True)
+
+
+def _set_completers(parser: argparse.ArgumentParser) -> None:
+    """Attach completers by argument name, through every subcommand."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in set(action.choices.values()):
+                _set_completers(sub)
+        elif action.dest == "run_dirs":
+            action.completer = _complete_run_dirs  # type: ignore[attr-defined]
+        elif action.dest == "run_id":
+            action.completer = _complete_run_ids  # type: ignore[attr-defined]
+        elif action.type is Path and action.nargs != 0 and action.dest not in _FILE_DESTS:
+            action.completer = _complete_dirs  # type: ignore[attr-defined]
+
+
+def _autocomplete(parser: argparse.ArgumentParser) -> None:
+    """Answer a TAB completion request and exit; no-op unless the shell asked (#46)."""
+    if "_ARGCOMPLETE" not in os.environ:
+        return
+    import argcomplete
+
+    _set_completers(parser)
+    argcomplete.autocomplete(parser)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="customer-agent-lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1248,6 +1314,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
+    _autocomplete(parser)
     args = parser.parse_args(argv)
     if args.command in _DEFAULTS:
         try:

@@ -32,6 +32,15 @@ wheels = [
 ]
 
 [[package]]
+name = "argcomplete"
+version = "3.9.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/cb/cfe53c9a30fdd57bc0bf69b8b25cf3f7b136e871ea381282cf8a77c3da3d/argcomplete-3.9.1.tar.gz", hash = "sha256:d69812b827ca8e5fb8fdac2c2732660f23bc5aa79ff2311379ae4d0c547abbe0", size = 84145, upload-time = "2026-12-10T16:57:42.724Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/77/2beca712cbe28d13c3f5a67abcd83e0903727bdd45b2a3c9a2506bab8bd3/argcomplete-3.9.1-py3-none-any.whl", hash = "sha256:5bb5a4babbc5d57d2a5a935a3fd2f544f81085ef0102ef47be573f88b5ac2b21", size = 45777, upload-time = "2026-12-10T16:57:41.533Z" },
+]
+
+[[package]]
 name = "asgiref"
 version = "3.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -579,6 +588,7 @@ name = "customer-agent-lab"
 version = "0.0.1"
 source = { editable = "." }
 dependencies = [
+    { name = "argcomplete" },
     { name = "beautifulsoup4" },
     { name = "bedrock-agentcore" },
     { name = "boto3" },
@@ -604,6 +614,7 @@ runtime = [
 
 [package.metadata]
 requires-dist = [
+    { name = "argcomplete", specifier = ">=3.9.1" },
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
     { name = "bedrock-agentcore", specifier = ">=1.30.0" },
     { name = "boto3", specifier = ">=1.44.22" },

@@ -53,6 +53,15 @@ cd my-campaign
 customer-agent-lab skill --install .claude/skills   # Claude Code; `skill` prints it for other agents
 ```
 
+TAB completion of commands, options, test directories, and run ids (bash or zsh; add
+the line to `~/.bashrc` or `~/.zshrc`):
+
+```bash
+eval "$(uvx --from argcomplete register-python-argcomplete customer-agent-lab)"
+```
+
+See [Shell completion](docs/user-guide.md#shell-completion) for other ways.
+
 Then ask the agent, for example: "Write a customer-agent-lab test for <feature> from its
 public getting-started guide, and run it locally." The skill, which comes with the user
 guide and an example campaign at the CLI's version, walks the agent through collecting the

@@ -7,10 +7,12 @@ import os
 from functools import cache
 from importlib import resources
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import yaml
-from jsonschema import Draft202012Validator, FormatChecker
+# yaml and jsonschema are imported where they are used: the CLI imports this module on
+# every TAB completion (#46), so it stays light.
+if TYPE_CHECKING:
+    from jsonschema import Draft202012Validator
 
 SchemaKind = Literal["lab", "finding", "manifest", "report", "aggregate"]
 SCHEMA_KINDS: tuple[SchemaKind, ...] = ("lab", "finding", "manifest", "report", "aggregate")
@@ -45,6 +47,8 @@ def load_schema(kind: SchemaKind) -> dict[str, Any]:
 
 @cache
 def _validator(kind: SchemaKind) -> Draft202012Validator:
+    from jsonschema import Draft202012Validator, FormatChecker
+
     schema = load_schema(kind)
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema, format_checker=FormatChecker())
@@ -64,6 +68,8 @@ def validate(kind: SchemaKind, data: Any, source: str = "<data>") -> None:
 
 def load(kind: SchemaKind, path: str | Path) -> dict[str, Any]:
     """Read a YAML (or JSON) file, validate it, and return the parsed document."""
+    import yaml
+
     path = Path(path)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     validate(kind, data, source=str(path))
