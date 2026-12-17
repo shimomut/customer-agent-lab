@@ -38,6 +38,25 @@ def _usage_line(usage: dict[str, Any] | None) -> str:
     )
 
 
+CLIENT_SOURCES = {
+    "sandbox": "the sandbox's own",
+    "pinned": "pinned by target.aws_cli",
+    "local": "the operator's",
+}
+
+
+def clients_line(clients: dict[str, Any]) -> str:
+    """Client versions (#55): an old client can reject a request the guide documents."""
+    parts = []
+    if aws := clients.get("aws_cli"):
+        source = CLIENT_SOURCES.get(clients.get("aws_cli_source", ""), "")
+        parts.append(f"`{aws}`" + (f" ({source})" if source else ""))
+    for lib in ("boto3", "botocore"):
+        if lib in clients:
+            parts.append(f"{lib} `{clients[lib]}`" if clients[lib] else f"{lib} not installed")
+    return ", ".join(parts) or "n/a"
+
+
 def render(
     manifest: dict[str, Any], report: dict[str, Any], janitor: dict[str, Any] | None = None
 ) -> str:
@@ -109,6 +128,8 @@ def render(
         w(f"- Endpoint overrides: {', '.join(overridden)}")
     if models := cond.get("service_models"):
         w("- Service models: " + ", ".join(f"{m['service']} ({m['api_version']})" for m in models))
+    if clients := cond.get("clients"):
+        w(f"- Clients: {clients_line(clients)}")
     w(f"- Started {manifest['started_at']}, ended {manifest['ended_at']}")
     w("")
 

@@ -25,6 +25,12 @@ is whether the guide told the customer what to do.
 | cost | The guide leads to cost the customer would not expect, or does not mention it. |
 | agent-failure | The agent missed what the guide does say (search the guide before deciding). |
 
+Client-side errors from an old client are run conditions, not product findings. When the
+AWS CLI or an SDK rejects a documented request before sending it (for example
+`ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
+the client versions of the run. If the client is older than the feature, do not report a
+bug or documentation finding; mention it as agent-failure if it cost the customer time.
+
 ## Assessment: doc_coverage
 
 List every step the goal needed, in order, as the evidence shows them. Include steps the

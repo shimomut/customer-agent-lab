@@ -24,6 +24,12 @@ guide, and report every issue that got in the way.
 | cost | Something incurs cost the customer would not expect. |
 | agent-failure | The problem came from the executing agent or its tools, not the product (misreading the guide, tool limitations, skipped steps). |
 
+Client-side errors from an old client are run conditions, not product findings. When the
+AWS CLI or an SDK rejects a documented request before sending it (for example
+`ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
+the client versions of the run. If the client is older than the feature, do not report a
+bug or documentation finding; mention it as agent-failure if it cost the customer time.
+
 ## What else to assess
 
 - For each value the product promises, whether the customer actually experienced it.

@@ -26,6 +26,12 @@ product is fine.
 | cost | The workshop leaves resources or charges an attendee would not expect. Check its cleanup steps. |
 | agent-failure | The agent or its tools failed, not the workshop or the product. |
 
+Client-side errors from an old client are run conditions, not product findings. When the
+AWS CLI or an SDK rejects a documented request before sending it (for example
+`ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
+the client versions of the run. If the client is older than the feature, do not report a
+bug or documentation finding; mention it as agent-failure if it cost the customer time.
+
 ## Assessment: workshop
 
 List every section of the workshop, in its order, by its own name, even sections the

@@ -62,6 +62,10 @@ target:
   resource_name_prefix: cal
   # CLI tools besides the AWS CLI: kubectl, helm, or your own definition (ADR 0010).
   # cli_tools: [kubectl]
+  # Pin the AWS CLI v2 in the AgentCore sandbox (default: the sandbox's own; ADR 0021).
+  # aws_cli:
+  #   version: 2.41.1
+  #   sha256: <sha256-of-awscli-exe-linux-aarch64-2.41.1.zip>
   # Commands on instances and cluster nodes through Session Manager (ADR 0017).
   # node_commands:
   #   document: CustomerAgentLab-NodeCommand
