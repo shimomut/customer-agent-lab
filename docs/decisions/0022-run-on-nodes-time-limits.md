@@ -1,6 +1,6 @@
 # 0022: Time limits of run_on_nodes
 
-- Status: proposed (not yet verified in a cloud run)
+- Status: proposed (not yet verified in a cloud run); extended to `run_cli` and `run_script`, with retries off, by #58 (see the status note below)
 - Date: 2026-12-16
 - Issue: #51
 - Refines: [0017](0017-commands-on-nodes.md)
@@ -72,3 +72,30 @@ a longer command was run up to three times.
 - `run_cli` (timeout 300 seconds) and `run_script` (up to 30 minutes) run through the same
   client on AgentCore and are exposed to the same read timeout and retries. They are not
   changed here; this needs its own issue.
+
+## Status note (2026-12-16, #58)
+
+A later cloud run confirmed the inference above for `run_script`: two polling scripts
+recorded about 425 seconds each, and their output started exactly 300 seconds after the
+call started. The first attempt hit the read timeout, botocore sent the command again, and
+only the second attempt's output was recorded. Calls of up to about 240 seconds in the
+same run were not retried. The consequence listed above is resolved by #58:
+
+- **`run_cli` and `run_script` use the same cap.** On AgentCore a command is stopped
+  `BACKEND_MARGIN_SECONDS` (15 seconds) below `max_call_seconds`: 285 seconds with the SDK
+  as it is. `run_script` clamps a longer `timeout_minutes` instead of rejecting it, and the
+  result has a `note` saying so; its default becomes 4 minutes there. Both tool
+  descriptions state the limit and suggest splitting long polling into several calls.
+  Locally nothing changes.
+- **No retries for commands.** `CodeInterpreterRunner` sends the agent's commands
+  (`executeCommand` in `run()`, which `run_cli`, `run_script`, and `run_on_nodes` use)
+  through a second data-plane client: from the same boto3 session, region, endpoint, and
+  user agent as the SDK's, with `read_timeout=300` and one attempt per call. botocore's
+  `max_attempts` counts retries, not attempts, so the setting is `total_max_attempts: 1`.
+  The request is the one the SDK's `invoke` builds (`invoke_code_interpreter` with the
+  session's interpreter and session ID). The SDK's own client, with its retries, still
+  serves everything else: session start and stop, `writeFiles`, and the installs at
+  start. A read timeout or other failed backend call becomes the tool result's error; it
+  says the command was not retried and may have run in part.
+- **Every call is recorded,** also a failed one, with the error and the effective
+  `timeout_seconds`. A command stopped by the cap is `timed_out` with the output so far.

@@ -43,7 +43,12 @@ from strands import tool
 
 from customer_agent_lab.evidence import EvidenceStore
 from customer_agent_lab.tools import node_shell
-from customer_agent_lab.tools.api_exec import CommandRunner, _inside, _truncate
+from customer_agent_lab.tools.api_exec import (
+    BACKEND_MARGIN_SECONDS,
+    CommandRunner,
+    _inside,
+    _truncate,
+)
 from customer_agent_lab.tools.sandbox_tools import CliTool, ToolPolicy, ToolRelease
 
 PLUGIN = "session-manager-plugin"
@@ -277,8 +282,6 @@ def helper_source() -> bytes:
 
 # Starting the helper, closing the sessions after the deadline, and printing the result.
 CLOSE_SECONDS = 30
-# Kept free below a backend's own limit for one command (max_call_seconds).
-BACKEND_MARGIN_SECONDS = 15
 # Finding the nodes and opening a session, before the command runs (usually seconds).
 START_SECONDS = 10
 

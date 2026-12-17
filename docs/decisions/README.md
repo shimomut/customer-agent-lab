@@ -33,4 +33,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0019](0019-backend-in-lab-yaml.md) | One set of commands: the backend comes from `lab.yaml` | proposed |
 | [0020](0020-judge-output-and-human-review.md) | Judge output and human review | proposed |
 | [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed |
-| [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed |
+| [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed; extended to run_cli and run_script (#58) |

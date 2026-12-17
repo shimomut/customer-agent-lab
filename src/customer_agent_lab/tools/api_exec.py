@@ -84,6 +84,43 @@ class CommandRunner(Protocol):
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult: ...
 
 
+# Kept free below a backend's own limit for one command (``max_call_seconds``), so the
+# command's own timeout ends it and its output comes back first (ADR 0022).
+BACKEND_MARGIN_SECONDS = 15
+
+
+def command_limit(runner: Any) -> int | None:
+    """How long one command may run on ``runner``: its ``max_call_seconds`` less a margin.
+
+    None if the backend has no limit of its own (local). On AgentCore the Code
+    Interpreter client gives up on a response after its read timeout, so ``run_cli`` and
+    ``run_script`` stop their commands before that (#58, ADR 0022).
+    """
+    max_call = getattr(runner, "max_call_seconds", None)
+    if not isinstance(max_call, int | float) or isinstance(max_call, bool) or max_call <= 0:
+        return None
+    return max(int(max_call) - BACKEND_MARGIN_SECONDS, 1)
+
+
+def run_command(
+    runner: CommandRunner, argv: list[str], timeout_seconds: int
+) -> tuple[CommandResult | None, str | None, float]:
+    """Run a command and return (result, error, duration). A backend call that raises
+    (for example a read timeout of the Code Interpreter client) becomes an error instead,
+    so the call is still recorded (#51, #58). It is not retried: the command may have run,
+    in part."""
+    start = time.monotonic()
+    try:
+        result = runner.run(argv, timeout_seconds)
+    except Exception as e:  # the backend (Code Interpreter, subprocess) failed
+        error = (
+            f"the command did not return: {type(e).__name__}: {str(e)[:500]}. It was not "
+            "retried; it may have run, in part."
+        )
+        return None, error, round(time.monotonic() - start, 2)
+    return result, None, round(result.duration_seconds, 2)
+
+
 def _inside(path_text: str, workspace: Path) -> bool:
     if path_text.startswith("~"):
         return False
@@ -268,6 +305,9 @@ RUN_CLI_DOC = """Run one command in the test account, as a customer would: {tool
         with write_file and refer to the file (file://, -f). Placeholders such as
         <account-id> in your command are filled in automatically.
 
+        Time limit: a command is stopped after {limit} seconds and reported as
+        timed_out with the output so far.{split}
+
         Args:
             command: The full command line, starting with one of: {tools}.
             purpose: One sentence on what you expect this command to do and why.
@@ -282,6 +322,8 @@ def make_api_tool(
 ) -> Any:
     masker = store.masker
     extra = _policies(tools)
+    backend_limit = command_limit(runner)
+    limit = min(timeout_seconds, backend_limit) if backend_limit else timeout_seconds
 
     def run_cli(command: str, purpose: str) -> dict[str, Any]:
         try:
@@ -294,7 +336,22 @@ def make_api_tool(
             )
             return {"status": "rejected", "reason": str(e)}
 
-        result = runner.run(argv, timeout_seconds)
+        result, error, duration = run_command(runner, argv, limit)
+        if result is None:
+            error = masker.mask(error or "")
+            item = store.record(
+                "command",
+                f"error: {command}",
+                json_data={
+                    "command": command,
+                    "purpose": purpose,
+                    "timeout_seconds": limit,
+                    "duration_seconds": duration,
+                    "error": error,
+                },
+                data={"purpose": purpose, "error": error[:300]},
+            )
+            return {"status": "error", "reason": error, "evidence": item.path}
         stdout = masker.mask(result.stdout)
         stderr = masker.mask(result.stderr)
         item = store.record(
@@ -305,7 +362,8 @@ def make_api_tool(
                 "purpose": purpose,
                 "exit_code": result.exit_code,
                 "timed_out": result.timed_out,
-                "duration_seconds": round(result.duration_seconds, 2),
+                "timeout_seconds": limit,
+                "duration_seconds": duration,
                 "stdout": stdout,
                 "stderr": stderr,
             },
@@ -323,7 +381,13 @@ def make_api_tool(
         }
 
     names = ["aws", *sorted(extra)]
-    run_cli.__doc__ = RUN_CLI_DOC.format(tools=", ".join(f"`{n}`" for n in names))
+    run_cli.__doc__ = RUN_CLI_DOC.format(
+        tools=", ".join(f"`{n}`" for n in names),
+        limit=limit,
+        split=" Split longer waits (polling, `wait` commands) into several calls."
+        if backend_limit
+        else "",
+    )
     return tool(run_cli)
 
 
