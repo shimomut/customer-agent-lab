@@ -58,6 +58,12 @@ def build_shell_command(
     return shlex.join([*env, "timeout", str(timeout_seconds), *argv])
 
 
+# NAT gateways drop idle TCP connections after 350 seconds. A pooled connection reused
+# after that fails with ConnectionClosedError, and the command is not retried (#58), so
+# the client is rebuilt (new connections) after a shorter idle gap (#62).
+IDLE_RECONNECT_SECONDS = 300
+
+
 def single_attempt_client(sdk_client: Any, session: Any) -> Any:
     """A data-plane client like the SDK's, from the same boto3 session, region, endpoint,
     and user agent, but with one attempt per call (#58).
@@ -120,6 +126,7 @@ class CodeInterpreterRunner:
         files: dict[str, bytes] | None = None,
         aws_cli: AwsCli | None = None,
         command_client: Any = None,
+        command_client_factory: Callable[[], Any] | None = None,
     ) -> None:
         if client is None:
             import boto3
@@ -128,11 +135,17 @@ class CodeInterpreterRunner:
             session = boto3.Session()
             client = CodeInterpreter(region, session=session)
             if command_client is None:
-                command_client = single_attempt_client(client.data_plane_client, session)
+                sdk = client.data_plane_client
+                command_client_factory = lambda: single_attempt_client(sdk, session)  # noqa: E731
+                command_client = command_client_factory()
         self.client = client
         # Data-plane client for run()'s executeCommand calls, one attempt each (#58). None
         # (a test's fake client): commands go through client.invoke like everything else.
         self.command_client = command_client
+        # Rebuilds command_client after a long idle gap, so a pooled connection that the
+        # network dropped meanwhile is not reused (#62). None: never rebuilt.
+        self.command_client_factory = command_client_factory
+        self._last_command_at: float | None = None
         self.identifier = identifier
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
@@ -238,6 +251,11 @@ class CodeInterpreterRunner:
         of running the command again."""
         if self.command_client is None:
             return self.client.invoke("executeCommand", {"command": command})
+        now = time.monotonic()
+        idle = None if self._last_command_at is None else now - self._last_command_at
+        self._last_command_at = now
+        if self.command_client_factory and idle is not None and idle > IDLE_RECONNECT_SECONDS:
+            self.command_client = self.command_client_factory()
         return self.command_client.invoke_code_interpreter(
             codeInterpreterIdentifier=self.client.identifier,
             sessionId=self.client.session_id,

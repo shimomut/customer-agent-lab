@@ -222,3 +222,40 @@ def test_a_read_timeout_is_not_sent_again(tmp_path):
     assert len(command.calls) == 1
     assert out["status"] == "error" and "ReadTimeoutError" in out["reason"]
     assert _saved(store, out)["error"] == out["reason"]
+
+
+def test_command_client_is_rebuilt_after_a_long_idle_gap(monkeypatch):
+    """A pooled connection dropped by a NAT gateway while idle is not reused (#62)."""
+    from customer_agent_lab.tools import agentcore_backends
+
+    clock = [1000.0]
+    monkeypatch.setattr(agentcore_backends.time, "monotonic", lambda: clock[0])
+    built = []
+
+    def factory():
+        built.append(FakeCommandClient())
+        return built[-1]
+
+    first = FakeCommandClient()
+    runner = CodeInterpreterRunner(
+        "ci-1",
+        "us-west-2",
+        "us-west-2",
+        client=SessionCI(),
+        command_client=first,
+        command_client_factory=factory,
+    )
+    runner.run(["aws", "s3", "ls"], 60)
+    clock[0] += agentcore_backends.IDLE_RECONNECT_SECONDS - 1
+    runner.run(["aws", "s3", "ls"], 60)
+    assert len(first.calls) == 2 and not built  # short gaps reuse the client
+    clock[0] += agentcore_backends.IDLE_RECONNECT_SECONDS + 1
+    runner.run(["aws", "s3", "ls"], 60)
+    assert len(built) == 1 and len(built[0].calls) == 1 and len(first.calls) == 2
+
+
+def test_runner_builds_a_command_client_factory(offline_aws):
+    runner = CodeInterpreterRunner("ci-1", "us-west-2", "us-west-2")
+    rebuilt = runner.command_client_factory()
+    assert rebuilt is not runner.command_client
+    assert rebuilt.meta.config.retries["total_max_attempts"] == 1
