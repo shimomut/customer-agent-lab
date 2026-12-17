@@ -1,6 +1,6 @@
 # 0017: Commands on nodes through Session Manager
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16 (revised the same day: standard sessions in a pseudo-terminal, many
   nodes per call, instead of an `InteractiveCommands` document per product)
 - Issue: #23
@@ -109,10 +109,18 @@ On a HyperPod Slurm cluster (controller and login nodes):
 - **A full local run with the agent:** the shared account's protection of that cluster
   (ADR 0008) denied `ssm:StartSession`. The plugin's AccessDenied came back per node, and
   the agent stopped without working around it.
+- **A full cloud run with the agent:** a HyperPod Slurm product test ran on AgentCore for
+  about 2 hours in a dedicated test account. The agent used `run_on_nodes` 48 times for
+  62 node sessions, all completed, on controller, login, and compute nodes. It selected
+  nodes by ID (34 calls) and by `hyperpod:<cluster>/<group>` (14 calls), ran on several
+  nodes at once (14 calls), and ran its own polling scripts (6 calls, up to about
+  150 seconds, during a controller failover). Sessions usually took about 2 seconds. The
+  policy rejected 4 commands, and the agent rewrote them instead of working around the
+  policy. Follow-ups: a call that fails or times out in the backend leaves no evidence
+  (#51), and metacharacters inside quoted arguments are rejected (#52).
 
 ## Open questions
 
-- A full cloud run with the agent, after the platform is deployed with this change.
 - Which other node kinds products need (for example ECS Exec), as further selectors.
 
 ## Consequences
