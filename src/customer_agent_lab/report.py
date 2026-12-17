@@ -33,8 +33,14 @@ def _cell(text: str) -> str:
 def _usage_line(usage: dict[str, Any] | None) -> str:
     if not usage:
         return "n/a"
+    inputs = f"{usage.get('input_tokens', 0):,} in"
+    # Prompt caching moves most input into cache reads and writes (#61).
+    if read := usage.get("cache_read_input_tokens", 0):
+        inputs += f", {read:,} cache read"
+    if write := usage.get("cache_write_input_tokens", 0):
+        inputs += f", {write:,} cache write"
     return (
-        f"{usage.get('total_tokens', 0):,} tokens ({usage.get('input_tokens', 0):,} in / "
+        f"{usage.get('total_tokens', 0):,} tokens ({inputs} / "
         f"{usage.get('output_tokens', 0):,} out)"
     )
 

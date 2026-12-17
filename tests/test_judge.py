@@ -478,3 +478,24 @@ def test_cli_judge_passes_the_chosen_inputs(run_dir, tmp_path, monkeypatch):
     assert seen[0](run_dir, charter, manifest).rubric == "# R\n"
     both = [*argv, "--inputs-from", str(EXAMPLE / "first-time-setup")]
     assert cli.main(both) == 2
+
+
+def test_usage_line_shows_prompt_cache_tokens():
+    """Cache reads and writes are listed so the input count adds up (#61)."""
+    from customer_agent_lab.report import _usage_line
+
+    line = _usage_line(
+        {
+            "input_tokens": 318,
+            "output_tokens": 47140,
+            "total_tokens": 17001563,
+            "cache_read_input_tokens": 16500000,
+            "cache_write_input_tokens": 454105,
+        }
+    )
+    assert line == (
+        "17,001,563 tokens (318 in, 16,500,000 cache read, 454,105 cache write / 47,140 out)"
+    )
+    assert _usage_line({"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}) == (
+        "15 tokens (10 in / 5 out)"
+    )

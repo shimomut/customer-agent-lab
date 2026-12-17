@@ -890,6 +890,8 @@ def _usage(metrics: Any) -> dict[str, int]:
         "input_tokens": int(u.get("inputTokens", 0)),
         "output_tokens": int(u.get("outputTokens", 0)),
         "total_tokens": int(u.get("totalTokens", 0)),
+        "cache_read_input_tokens": int(u.get("cacheReadInputTokens", 0)),
+        "cache_write_input_tokens": int(u.get("cacheWriteInputTokens", 0)),
         "model_calls": int(metrics.cycle_count),
         "tool_calls": sum(m.call_count for m in metrics.tool_metrics.values()),
     }
