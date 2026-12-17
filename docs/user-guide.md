@@ -441,7 +441,7 @@ working method, or inside the workspace); `validate` and `run` reject that.
 
 ## Reading the report
 
-`report.md` has six sections:
+`report.md` has seven sections:
 
 1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
    findings by severity, elapsed time, and model usage. Critical and high findings are
@@ -449,12 +449,16 @@ working method, or inside the workspace); `validate` and `run` reject that.
 2. **Run conditions**: the test, its merged settings and guide versions (sha256), models,
    rubric and its source, Judge references, region, stage, backend. The settings
    themselves are in `inputs/lab.yaml`, and `inputs/sources.json` lists the files merged.
-3. **Findings**, ordered by severity.
+3. **Findings**, ordered by severity. Findings are problems only.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,
    and a recommendation.
-5. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
+5. **Confirmed behavior**: for each promised value, whether the customer experienced it,
+   and other behavior the evidence shows working as the guide, the charter, or the Judge
+   references say (for example measured values that match). These are not findings and
+   are not counted by severity.
+6. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
    documentation gaps, and agent-side failures.
-6. **Appendix**: the evidence list.
+7. **Appendix**: the evidence list.
 
 Notes:
 

@@ -84,6 +84,9 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 `view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
 (`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
 `report.md` rendered by `report.py` ([design.md](design.md#report-structure) structure).
+Findings are problems only; promised values and other confirmations (`value_assessment`,
+`confirmations`) are rendered apart and not counted by severity
+([ADR 0020](decisions/0020-judge-output-and-human-review.md)).
 
 ## Cloud (M3)
 

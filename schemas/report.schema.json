@@ -98,6 +98,50 @@
           },
           "notes": {
             "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Evidence item numbers."
+          }
+        }
+      },
+      "description": "For each value the charter promises, whether the customer experienced it. Rendered under Confirmed behavior, not counted as findings (ADR 0020)."
+    },
+    "confirmations": {
+      "type": "array",
+      "description": "Other behavior the evidence shows working as the guide, the charter, or the Judge references say, for example measured values that match. Not findings, and not counted by severity (ADR 0020).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "behavior",
+          "evidence"
+        ],
+        "properties": {
+          "behavior": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What was confirmed, in one line."
+          },
+          "matches": {
+            "type": "string",
+            "description": "What it matches: a guide section, the charter, or a reference."
+          },
+          "notes": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Evidence item numbers.",
+            "minItems": 1
           }
         }
       }

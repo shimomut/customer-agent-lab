@@ -1,6 +1,7 @@
 # 0003: Judge and report (M2)
 
-- Status: accepted
+- Status: accepted; findings are for problems only and confirmed behavior is reported
+  apart ([ADR 0020](0020-judge-output-and-human-review.md))
 - Date: 2026-12-09
 
 ## Decisions

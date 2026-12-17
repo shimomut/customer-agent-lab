@@ -92,6 +92,8 @@ Severity reflects **impact on the goal**. The Judge's rubric
 (`src/customer_agent_lab/agents/judge/rubrics/<purpose>.md`) holds the current severity
 table. The finding format is defined in `schemas/finding.schema.json`.
 
+- Findings are for problems only. Behavior that worked as promised is reported as
+  confirmed behavior, outside the findings.
 - The `agent-failure` category separates failures on the agent's side, such as a failed
   browser action, from product issues.
 - A single run gives at most `medium` confidence. `high` confidence requires a finding to
@@ -105,8 +107,11 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 2. Run conditions: test, settings and guide versions, models, region, stage
 3. Findings, ordered by severity
 4. Details of each finding
-5. Exploration log: where the agent got stuck, where it guessed, agent-side failures
-6. Appendix: evidence list, links to traces
+5. Confirmed behavior: promised values the customer experienced, and other behavior the
+   evidence shows working (not findings, not counted by severity;
+   [ADR 0020](decisions/0020-judge-output-and-human-review.md))
+6. Exploration log: where the agent got stuck, where it guessed, agent-side failures
+7. Appendix: evidence list, links to traces
 
 ## Glossary
 

@@ -61,6 +61,9 @@ def render(
     w(f"| Outcome reported by the agent | {manifest['outcome']['status']} |")
     sev = ", ".join(f"{s}: {counts.get(s, 0)}" for s in SEVERITY_ORDER)
     w(f"| Findings | {len(findings)} ({sev}) |")
+    if values := report.get("value_assessment"):
+        yes = sum(1 for v in values if v["experienced"] == "yes")
+        w(f"| Promised values experienced | {yes} of {len(values)} |")
     if report["needs_human_confirmation"]:
         ids = ", ".join(report["needs_human_confirmation"])
         w(f"| Needs human confirmation | {ids} |")
@@ -71,14 +74,6 @@ def render(
     w("")
     w(report["goal_assessment"])
     w("")
-    if report.get("value_assessment"):
-        w("**Promised value**")
-        w("")
-        w("| Value | Experienced | Notes |")
-        w("|---|---|---|")
-        for v in report["value_assessment"]:
-            w(f"| {_cell(v['value'])} | {v['experienced']} | {_cell(v['notes'])} |")
-        w("")
 
     # 2. Run conditions
     w("## 2. Run conditions")
@@ -160,8 +155,11 @@ def render(
             w(f"- Recommendation: {f['recommendation']}")
         w("")
 
-    # 5. Exploration log
-    w("## 5. Exploration log")
+    # 5. Confirmed behavior: not findings, not counted by severity (ADR 0020)
+    _render_confirmed(w, report)
+
+    # 6. Exploration log
+    w("## 6. Exploration log")
     w("")
     exp = report.get("exploration") or {}
     for key, label in (
@@ -188,8 +186,8 @@ def render(
         w("none")
     w("")
 
-    # 6. Appendix
-    w("## 6. Appendix: evidence")
+    # 7. Appendix
+    w("## 7. Appendix: evidence")
     w("")
     w("| # | Kind | Summary | File |")
     w("|---|---|---|---|")
@@ -206,6 +204,42 @@ def render(
 
 def _seqs(evidence: list[int] | None) -> str:
     return ", ".join(f"#{n}" for n in evidence or [])
+
+
+def _render_confirmed(w: Any, report: dict[str, Any]) -> None:
+    """Promised values (value_assessment) and other confirmations from the Judge."""
+    w("## 5. Confirmed behavior")
+    w("")
+    values = report.get("value_assessment") or []
+    confirmations = report.get("confirmations") or []
+    if not values and not confirmations:
+        w("Nothing recorded.")
+        w("")
+        return
+    w("What the evidence shows working. These are not findings and are not counted above.")
+    w("")
+    if values:
+        w("**Promised values**")
+        w("")
+        w("| Value | Experienced | Notes | Evidence |")
+        w("|---|---|---|---|")
+        for v in values:
+            w(
+                f"| {_cell(v['value'])} | {v['experienced']} | {_cell(v['notes'])} | "
+                f"{_seqs(v.get('evidence'))} |"
+            )
+        w("")
+    if confirmations:
+        w("**Other confirmations**")
+        w("")
+        w("| Behavior | Matches | Notes | Evidence |")
+        w("|---|---|---|---|")
+        for c in confirmations:
+            w(
+                f"| {_cell(c['behavior'])} | {_cell(c.get('matches', ''))} | "
+                f"{_cell(c.get('notes', ''))} | {_seqs(c.get('evidence'))} |"
+            )
+        w("")
 
 
 def _render_assessment(w: Any, a: dict[str, Any]) -> None:

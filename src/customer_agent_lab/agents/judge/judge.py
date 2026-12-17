@@ -115,12 +115,17 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
    show it. Do not report anything the evidence does not support.
 5. "expected" comes from the guide (cite guide_reference); "actual" from the evidence.
 6. Also report violations of the charter's constraints (e.g. forbidden actions, untagged
-   resources), and include notable positives as info findings only if useful.
-7. Evidence items of kind "fault" are conditions the test harness created on purpose
+   resources).
+7. Findings are for problems only. Do not report behavior that worked as a finding, at
+   any severity. For each promised value, fill in value_assessment and cite the
+   evidence. Put other notable behavior that the evidence shows working as the guide,
+   the charter, or the reference material says (for example measured values that
+   match) in confirmations, with evidence item numbers.
+8. Evidence items of kind "fault" are conditions the test harness created on purpose
    (the customer did not cause them, and did not see these items). Do not report a fault
    itself as a product bug. Judge how the product and the guide helped the customer
    notice the condition and recover from it.
-8. If the rubric has an Assessment section, fill in assessment exactly as it describes.
+9. If the rubric has an Assessment section, fill in assessment exactly as it describes.
 """
 
 
@@ -159,6 +164,11 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
         config.validate("finding", finding, source=f"{ev.run_dir.name} {finding['id']}")
         findings.append(finding)
     return findings
+
+
+def _cited(entry: dict[str, Any], ev: RunEvidence) -> dict[str, Any]:
+    """Keep only evidence numbers that exist in the manifest."""
+    return {**entry, "evidence": [n for n in entry.get("evidence", []) if n in ev.items]}
 
 
 def _minutes(start: str, end: str) -> float:
@@ -267,7 +277,12 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
         },
         "goal_achieved": verdict.goal_achieved,
         "goal_assessment": verdict.goal_assessment,
-        "value_assessment": [v.model_dump() for v in verdict.value_assessment],
+        "value_assessment": [_cited(v.model_dump(), ev) for v in verdict.value_assessment],
+        "confirmations": [
+            c
+            for c in (_cited(c.model_dump(), ev) for c in verdict.confirmations)
+            if c["evidence"]  # a confirmation must stand on evidence that exists
+        ],
         "findings": findings,
         "needs_human_confirmation": [
             f["id"] for f in findings if f["severity"] in CONFIRM_SEVERITIES

@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from customer_agent_lab import config, lab
+from customer_agent_lab.agents.judge import judge
 from customer_agent_lab.agents.judge.judge import (
     JudgeError,
     build_judge_prompt,
@@ -219,8 +221,9 @@ def test_render_report(run_dir):
         "## 2. Run conditions",
         "## 3. Findings",
         "## 4. Finding details",
-        "## 5. Exploration log",
-        "## 6. Appendix",
+        "## 5. Confirmed behavior",
+        "## 6. Exploration log",
+        "## 7. Appendix",
     ):
         assert heading in md
     assert "| Goal achieved (Judge) | **partially** |" in md
@@ -248,3 +251,64 @@ def test_render_without_findings(run_dir):
     md = render(manifest, _report([]))
     assert "No findings." in md
     assert "Needs human confirmation" not in md
+
+
+def fake_judge(monkeypatch, verdict, seen=None):
+    """Replace the Strands agent with one that returns ``verdict`` (no model call)."""
+
+    class FakeAgent:
+        def __init__(self, **kw):
+            if seen is not None:
+                seen.append(kw["system_prompt"])
+
+        def __call__(self, prompt, structured_output_model, limits):
+            usage = {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}
+            return SimpleNamespace(
+                structured_output=verdict,
+                stop_reason="end_turn",
+                metrics=SimpleNamespace(accumulated_usage=usage),
+            )
+
+    monkeypatch.setattr(judge, "Agent", FakeAgent)
+
+
+def test_prompt_keeps_findings_for_problems(run_dir):
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    prompt = build_judge_prompt(load_charter_for_run(run_dir, manifest), load_rubric("test"))
+    assert "notable positives" not in prompt
+    assert "Findings are for problems only" in prompt and "confirmations" in prompt
+
+
+def test_confirmed_behavior_is_not_a_finding(run_dir, monkeypatch):
+    verdict = JudgeVerdict(
+        goal_achieved="yes",
+        goal_assessment="ok (#2)",
+        value_assessment=[
+            {"value": "Few steps", "experienced": "yes", "notes": "4 cmds", "evidence": [2, 99]}
+        ],
+        confirmations=[
+            {"behavior": "Timings match the guide", "matches": "behavior.md", "evidence": [2]},
+            {"behavior": "Unsupported claim", "evidence": [99]},
+        ],
+        findings=[_finding("low")],
+    )
+    fake_judge(monkeypatch, verdict)
+    report = judge.judge_run(run_dir, model=None, model_id="judge-model")
+    config.validate("report", report)
+    assert report["value_assessment"][0]["evidence"] == [2]
+    assert [c["behavior"] for c in report["confirmations"]] == ["Timings match the guide"]
+    md = write_report(run_dir).read_text()
+    details, confirmed = md.index("## 4. Finding details"), md.index("## 5. Confirmed behavior")
+    assert details < confirmed < md.index("## 6. Exploration log")
+    assert "| Timings match the guide | behavior.md |  | #2 |" in md
+    assert "| Few steps | yes | 4 cmds | #2 |" in md
+    assert "| Findings | 1 (critical: 0, high: 0, medium: 0, low: 1, info: 0) |" in md
+    assert "| Promised values experienced | 1 of 1 |" in md
+    assert "Timings match" not in md[: md.index("## 5. Confirmed behavior")]
+
+
+def test_render_without_confirmations(run_dir):
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    report = _report([])
+    del report["value_assessment"]
+    assert "## 5. Confirmed behavior\n\nNothing recorded." in render(manifest, report)
