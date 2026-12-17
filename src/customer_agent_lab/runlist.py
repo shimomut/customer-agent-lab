@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from customer_agent_lab import config, review
+from customer_agent_lab import categories, config, review
 
 SEVERITIES = review.SEVERITY_ORDER
 
@@ -45,17 +45,22 @@ def summarize(run_dir: Path) -> dict[str, Any]:
         reviewed = review.apply(
             {"findings": [], "needs_human_confirmation": [], **report}, decisions
         )
+        # Product findings by severity; test-setup, agent, and harness apart (ADR 0024).
+        product, run_side = categories.split(reviewed.findings)
         out.update(
             state="judged",
             goal_achieved=report.get("goal_achieved"),
-            findings=review.counts(reviewed.findings),
+            findings=review.counts(product),
+            run_findings=categories.run_counts(run_side),
+            suggested_fixes=categories.suggested_fixes(run_side),
             severities="reviewed" if reviewed.review is not None else "judge",
             needs_human_confirmation=len(reviewed.needs_human_confirmation),
             report=str(run_dir / "report.md"),
         )
         if (summary := reviewed.summary()) is not None:
             out["review"] = summary
-            out["findings_judge"] = review.counts(report.get("findings", []))
+            judged = [categories.upgrade(f) for f in report.get("findings", [])]
+            out["findings_judge"] = review.counts(categories.split(judged)[0])
     janitor = _read(run_dir / "janitor.json")
     if janitor is not None:
         out["cleanup"] = {
@@ -93,6 +98,8 @@ def line(run: dict[str, Any]) -> str:
         parts.append(f"goal:{run.get('goal_achieved')} findings:{shown or 'none'}")
         if run.get("severities") == "reviewed":
             parts.append("(reviewed)")
+        if other := ",".join(f"{k}:{v}" for k, v in (run.get("run_findings") or {}).items() if v):
+            parts.append(f"run:{other}")
     if cleanup := run.get("cleanup"):
         if cleanup.get("error"):
             parts.append("cleanup:error")

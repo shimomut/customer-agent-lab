@@ -13,7 +13,6 @@ the current report). Entries that do not apply are listed, never silently droppe
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import getpass
 import os
@@ -23,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from customer_agent_lab import config
+from customer_agent_lab import categories, config
 from customer_agent_lab.evidence import utcnow
 
 FILE_NAME = "review.yaml"
@@ -118,8 +117,10 @@ def _match(entry: dict[str, Any], finding: dict[str, Any] | None, judged_at: str
 
 
 def apply(report: dict[str, Any], review: dict[str, Any] | None) -> Reviewed:
-    """The report's findings as reviewed. Does not change ``report``."""
-    findings = [copy.deepcopy(f) for f in report["findings"]]
+    """The report's findings as reviewed. Does not change ``report``.
+
+    A legacy ``agent-failure`` category is read as ``agent`` (ADR 0024)."""
+    findings = [categories.upgrade(f) for f in report["findings"]]
     if review is None:
         return Reviewed(
             None, findings, needs_human_confirmation=list(report["needs_human_confirmation"])

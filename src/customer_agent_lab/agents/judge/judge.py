@@ -239,8 +239,11 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
 1. list_evidence, then read the items that matter (read_evidence, view_screenshot).
 2. Use search_guide / read_guide_section to establish what the guide says. Before
    accepting any claim that the guide is missing or wrong, search the guide yourself.
-   If the guide does cover it, the issue is agent-failure, not documentation.
-3. Decide whether the goal was achieved from the evidence itself.
+   If the guide does cover it, the issue is agent (the customer missed it), not
+   documentation.
+3. Decide whether the goal was achieved from the evidence itself. Use "blocked" when a
+   gap in the test's setup (a test-setup finding) kept the goal from being evaluated, and
+   say in goal_assessment how far the customer got before the block.
 4. Report each distinct issue once. Every finding must cite evidence item numbers that
    show it. Do not report anything the evidence does not support.
 5. "expected" comes from the guide (cite guide_reference); "actual" from the evidence.
@@ -256,6 +259,24 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
    itself as a product bug. Judge how the product and the guide helped the customer
    notice the condition and recover from it.
 9. If the rubric has an Assessment section, fill in assessment exactly as it describes.
+10. Decide whether each problem is about the product or about the run, from the evidence
+   (never from the customer's own explanation). Run categories are not counted as
+   product problems:
+   - test-setup: the test's settings or test account stopped the customer, not the
+     product. For example: navigation blocked because a site is not in the allowed sites
+     (the browser reports blocked_navigation), an approval request denied, an action the
+     customer's role is not given although the goal needs it (in a permission test, only
+     outside the actions it probes), or information the customer needed that neither
+     the charter nor the guide gives and that the test should have provided (an existing
+     resource name, an account detail). Give a suggested_fix: where (lab_yaml,
+     test_account, or cli_option), key (for example allowed_domains,
+     charter.goal, budget.max_minutes_per_run, the IAM action, or --approve), and the
+     change. The user decides whether to apply it.
+   - agent: the customer made a mistake: misread the guide, skipped a step, gave up early.
+   - harness: a tool of the test framework failed (a tool error, a page that could not
+     be loaded or parsed) for reasons unrelated to the product.
+   A product that denies what the guide says the customer may do is still a product
+   finding (bug, documentation, or security), not test-setup.
 """
 
 
@@ -291,6 +312,8 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
             # or human confirmation (docs/design.md, Findings and severity).
             "confidence": f.confidence,
         }
+        if f.suggested_fix is not None:  # test-setup only (ADR 0024)
+            finding["suggested_fix"] = f.suggested_fix.model_dump()
         config.validate("finding", finding, source=f"{ev.run_dir.name} {finding['id']}")
         findings.append(finding)
     return findings

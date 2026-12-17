@@ -41,6 +41,14 @@ def new_run_id(now: datetime | None = None) -> str:
     return f"{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
 
 
+# Findings about the run, not the product (ADR 0024); agent-failure is the legacy name.
+RUN_CATEGORIES = frozenset({"test-setup", "agent", "harness", "agent-failure"})
+
+
+def _product_findings(findings: list[dict[str, Any]]) -> int:
+    return sum(1 for f in findings if f.get("category") not in RUN_CATEGORIES)
+
+
 def _now() -> float:
     return time.time()
 
@@ -142,7 +150,7 @@ class Orchestrator:
                 **state,
                 "status": "judged",
                 "goal_achieved": report.get("goal_achieved"),
-                "findings": len(report.get("findings", [])),
+                "findings": _product_findings(report.get("findings", [])),
             }
         error = _get_json(self.s3, self.bucket, prefix + "judge_error.json")
         if error is not None:

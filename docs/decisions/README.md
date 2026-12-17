@@ -14,7 +14,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0000](0000-founding-decisions.md) | Founding decisions (D1–D14) | accepted |
 | [0001](0001-repository-layout.md) | Repository layout | accepted, partly superseded by 0013 |
 | [0002](0002-local-prototype-tools.md) | Local prototype tools (M1) | accepted |
-| [0003](0003-judge-and-report.md) | Judge and report (M2) | accepted, partly changed by 0020 and 0023 |
+| [0003](0003-judge-and-report.md) | Judge and report (M2) | accepted, partly changed by 0020, 0023, and 0024 |
 | [0004](0004-agentcore-open-questions.md) | AgentCore open questions (former HANDOFF.md §10), verified 2026-12-09 | accepted (facts as of 2026-12-09; re-check before relying on them) |
 | [0005](0005-agentcore-deployment.md) | Running on AgentCore (M3) | accepted |
 | [0006](0006-test-account-isolation.md) | Test account model, console sign-in, tag enforcement, cleanup (M4) | accepted |
@@ -26,7 +26,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted |
 | [0013](0013-cascading-lab-yaml.md) | One cascading settings file (`lab.yaml`) instead of products and charters | accepted |
 | [0014](0014-scheduled-runs.md) | Scheduled cloud runs and a one-step platform deploy (M5) | proposed, command names changed by 0019 |
-| [0015](0015-aggregate-runs.md) | Aggregating repeated runs (M6) | proposed, extended by 0020 |
+| [0015](0015-aggregate-runs.md) | Aggregating repeated runs (M6) | proposed, extended by 0020 and 0024 |
 | [0016](0016-more-use-cases.md) | More use cases: documentation review, reproduction, workshops, permissions (M7) | proposed |
 | [0017](0017-commands-on-nodes.md) | Commands on nodes through Session Manager | accepted |
 | [0018](0018-coding-agents-drive-the-cli.md) | Coding agents drive the CLI | proposed, command names changed by 0019 |
@@ -35,3 +35,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed |
 | [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed; extended to run_cli and run_script (#58) |
 | [0023](0023-customer-agent-conversation-manager.md) | The Customer Agent's conversation manager and live transcript | proposed |
+| [0024](0024-test-setup-findings.md) | Test-setup, agent, and harness findings apart from product findings | proposed |

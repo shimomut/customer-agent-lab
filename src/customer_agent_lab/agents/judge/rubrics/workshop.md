@@ -24,13 +24,20 @@ product is fine.
 | ux | The product works but is confusing for a first-time attendee. |
 | security | The workshop leads to exposing data or permissions. |
 | cost | The workshop leaves resources or charges an attendee would not expect. Check its cleanup steps. |
-| agent-failure | The agent or its tools failed, not the workshop or the product. |
+| test-setup | The test's settings or test account stopped the participant, not the workshop: a site missing from `allowed_domains`, a denied approval, a missing permission or account detail. Give a `suggested_fix`. |
+| agent | The participant agent made a mistake the workshop does not explain. |
+| harness | A tool of the test framework failed (a tool error, a page that could not be loaded or parsed), not the product. |
+
+test-setup, agent, and harness findings are about the run, not the product. They are
+listed apart and not counted with the product findings (ADR 0024). If a test-setup gap
+kept the goal from being evaluated, set goal_achieved to blocked.
 
 Client-side errors from an old client are run conditions, not product findings. When the
 AWS CLI or an SDK rejects a documented request before sending it (for example
 `ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
 the client versions of the run. If the client is older than the feature, do not report a
-bug or documentation finding; mention it as agent-failure if it cost the customer time.
+bug or documentation finding; if it cost the customer time, report it as test-setup with
+a suggested_fix for `target.aws_cli` in lab_yaml.
 
 ## Assessment: workshop
 

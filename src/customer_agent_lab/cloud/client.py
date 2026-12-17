@@ -20,7 +20,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from customer_agent_lab import tail
+from customer_agent_lab import categories, tail
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import new_run_id
 from customer_agent_lab.lambdas import endpoints
@@ -273,7 +273,7 @@ def run_status(
         out.update(
             state="judged",
             goal_achieved=report.get("goal_achieved"),
-            findings=len(report.get("findings", [])),
+            findings=categories.product_count(report.get("findings", [])),  # ADR 0024
         )
     elif "judge_error.json" in keys:
         err = _get_json(s3, platform.bucket, prefix + "judge_error.json") or {}

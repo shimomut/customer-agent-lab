@@ -94,8 +94,19 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 
 - Findings are for problems only. Behavior that worked as promised is reported as
   confirmed behavior, outside the findings.
-- The `agent-failure` category separates failures on the agent's side, such as a failed
-  browser action, from product issues.
+- Categories say what a finding is about. `bug`, `documentation`, `ux`, `security`, and
+  `cost` are about the product. `test-setup` (a gap in the test's settings or test
+  account: `lab.yaml`, role permissions, `allowed_domains`, information missing from the
+  charter or guide, a denied approval), `agent` (a mistake of the Customer Agent), and
+  `harness` (a defect of the framework's tools) are about the run. Run findings are not
+  counted with the product findings, in a report or an aggregate, and are listed in their
+  own section ([ADR 0024](decisions/0024-test-setup-findings.md)).
+- Each `test-setup` finding has a `suggested_fix`: where (`lab_yaml`, `test_account`, or
+  `cli_option`), the key, and the change. Applying it is the user's decision; nothing
+  changes a test automatically.
+- `goal_achieved` is `yes`, `partially`, `no`, or `blocked`. `blocked` means a gap in the
+  test setup kept the goal from being evaluated; `goal_assessment` says how far the
+  customer got.
 - A single run gives at most `medium` confidence. `high` confidence requires a finding to
   recur across runs or to be confirmed by a human.
 - A human should confirm critical and high findings before they are final, to guard
@@ -106,26 +117,28 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 
 ## Report structure
 
-1. Summary: whether the goal was achieved, counts by severity, elapsed time and cost, number of runs,
-   and whether the Customer Agent's context was summarized
-   ([ADR 0023](decisions/0023-customer-agent-conversation-manager.md))
+1. Summary: whether the goal was achieved, product findings by severity, run findings by
+   category, elapsed time and cost, number of runs, and whether the Customer Agent's
+   context was summarized ([ADR 0023](decisions/0023-customer-agent-conversation-manager.md))
 2. Run conditions: test, settings and guide versions, models, region, stage, client
    versions (AWS CLI, SDK). An old client is a run condition, not a product finding
    ([ADR 0021](decisions/0021-pin-the-aws-cli.md))
-3. Findings, ordered by severity
-4. Details of each finding
-5. Confirmed behavior: promised values the customer experienced, and other behavior the
+3. Product findings, ordered by severity
+4. Details of each product finding
+5. Test setup, agent, and harness: findings about the run, with the suggested fixes of
+   `test-setup` findings ([ADR 0024](decisions/0024-test-setup-findings.md))
+6. Confirmed behavior: promised values the customer experienced, and other behavior the
    evidence shows working (not findings, not counted by severity;
    [ADR 0020](decisions/0020-judge-output-and-human-review.md))
-6. Exploration log: where the agent got stuck, where it guessed, agent-side failures
-7. Appendix: evidence list, links to traces
+7. Exploration log: where the agent got stuck, where it guessed, failures on the run's side
+8. Appendix: evidence list, links to traces
 
 ## Glossary
 
 | Term | Meaning |
 |---|---|
 | `lab.yaml` | A settings file at any directory level; files are merged from the top down and the child wins (ADR 0013) |
-| Test (test directory) | A directory whose merged `lab.yaml` settings are complete; the unit of `run` |
+| Test (test directory) | A directory whose merged `lab.yaml` settings are complete; the unit of `run`. The word applies to every use case (documentation review, reproduction, workshops, permissions), not only product testing, so a `test-setup` finding is a gap in any test directory's setup |
 | Charter | The `charter:` section of a test: an instruction that combines a persona, goal, value, constraints, and exit criteria |
 | Guide | The public documentation the Customer Agent may read; its only sanctioned source of product knowledge |
 | Working method, Workspace | How the persona works, and the persona's own files: also given to the Customer Agent |

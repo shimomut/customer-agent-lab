@@ -33,6 +33,7 @@ In more detail: the resources in each account and the interface each user works 
 - M7 (more use cases): doc-review, reproduce, workshop, permission implemented — #22, [ADR 0016](decisions/0016-more-use-cases.md) (proposed); demo recording not started
 - Coding agents drive the CLI (account confirmation, approvals in advance, detached cloud runs, JSON output, Customer Agent preview, skill references): implemented — #36–#44, [ADR 0018](decisions/0018-coding-agents-drive-the-cli.md) (proposed); `preview.py`, `runlist.py`, `skill.py`
 - One set of commands, backend in `lab.yaml` (no `cloud` prefix): implemented — #45, [ADR 0019](decisions/0019-backend-in-lab-yaml.md) (proposed); `cli.py`, `tail.py`
+- Test-setup, agent, and harness findings apart from product findings, `blocked` goal, suggested fixes: implemented — #47, [ADR 0024](decisions/0024-test-setup-findings.md) (proposed); `categories.py`
 
 ## Customer Agent tools (M1)
 
@@ -96,6 +97,10 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 `view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
 (`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
 `report.md` rendered by `report.py` ([design.md](design.md#report-structure) structure).
+`categories.py` splits findings into product findings and run findings (`test-setup`,
+`agent`, `harness`); `report.py`, `runlist.py`, and `aggregate.py` count and list them
+apart, and read a legacy `agent-failure` as `agent`
+([ADR 0024](decisions/0024-test-setup-findings.md)).
 `judge --rubric/--references/--inputs-from` re-judges with other files: they are copied to
 `judge-inputs/<time>/`, the earlier `report.json` is kept as `report.<judged_at>.json`,
 and `inputs/` and `evidence/` are never changed. Findings are problems only; promised values and other confirmations (`value_assessment`,

@@ -23,13 +23,20 @@ not what the report claimed.
 | ux | The product works but is confusing or harder than necessary. |
 | security | Something exposes data or permissions beyond what it should. |
 | cost | Something incurs cost the customer would not expect. |
-| agent-failure | The attempt failed because of the agent or its tools, not the product. |
+| test-setup | The test's settings or test account kept the attempt from reaching the conditions: a denied approval, a missing permission, a site missing from `allowed_domains`, a detail of the report the test did not give. Give a `suggested_fix`. |
+| agent | The attempt failed because the agent did not follow the report's steps. |
+| harness | A tool of the test framework failed (a tool error, a page that could not be loaded or parsed), not the product. |
+
+test-setup, agent, and harness findings are about the run, not the product. They are
+listed apart and not counted with the product findings (ADR 0024). If a test-setup gap
+kept the goal from being evaluated, set goal_achieved to blocked.
 
 Client-side errors from an old client are run conditions, not product findings. When the
 AWS CLI or an SDK rejects a documented request before sending it (for example
 `ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
 the client versions of the run. If the client is older than the feature, do not report a
-bug or documentation finding; mention it as agent-failure if it cost the customer time.
+bug or documentation finding; if it cost the customer time, report it as test-setup with
+a suggested_fix for `target.aws_cli` in lab_yaml.
 
 ## Assessment: reproduction
 

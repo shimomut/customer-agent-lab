@@ -113,7 +113,7 @@ def _finding(severity, seqs=(2,), **kw):
 
 
 def test_rubric_loading():
-    assert "agent-failure" in load_rubric("test")
+    assert "test-setup" in load_rubric("test") and "agent-failure" not in load_rubric("test")
     with pytest.raises(JudgeError, match="no Judge rubric"):
         load_rubric("demo")
 
@@ -221,9 +221,10 @@ def test_render_report(run_dir):
         "## 2. Run conditions",
         "## 3. Findings",
         "## 4. Finding details",
-        "## 5. Confirmed behavior",
-        "## 6. Exploration log",
-        "## 7. Appendix",
+        "## 5. Test setup, agent, and harness",
+        "## 6. Confirmed behavior",
+        "## 7. Exploration log",
+        "## 8. Appendix",
     ):
         assert heading in md
     assert "| Goal achieved (Judge) | **partially** |" in md
@@ -315,20 +316,20 @@ def test_confirmed_behavior_is_not_a_finding(run_dir, monkeypatch):
     assert report["value_assessment"][0]["evidence"] == [2]
     assert [c["behavior"] for c in report["confirmations"]] == ["Timings match the guide"]
     md = write_report(run_dir).read_text()
-    details, confirmed = md.index("## 4. Finding details"), md.index("## 5. Confirmed behavior")
-    assert details < confirmed < md.index("## 6. Exploration log")
+    details, confirmed = md.index("## 4. Finding details"), md.index("## 6. Confirmed behavior")
+    assert details < confirmed < md.index("## 7. Exploration log")
     assert "| Timings match the guide | behavior.md |  | #2 |" in md
     assert "| Few steps | yes | 4 cmds | #2 |" in md
     assert "| Findings | 1 (critical: 0, high: 0, medium: 0, low: 1, info: 0) |" in md
     assert "| Promised values experienced | 1 of 1 |" in md
-    assert "Timings match" not in md[: md.index("## 5. Confirmed behavior")]
+    assert "Timings match" not in md[: md.index("## 6. Confirmed behavior")]
 
 
 def test_render_without_confirmations(run_dir):
     manifest = json.loads((run_dir / "manifest.json").read_text())
     report = _report([])
     del report["value_assessment"]
-    assert "## 5. Confirmed behavior\n\nNothing recorded." in render(manifest, report)
+    assert "## 6. Confirmed behavior\n\nNothing recorded." in render(manifest, report)
 
 
 # --- re-judging with other rubric and references (#56, ADR 0020) ---------------------

@@ -401,7 +401,7 @@ def make_browser_tool(
             report = str(result).strip()
             if result.stop_reason.startswith("limit_"):
                 status = "limit_reached"
-        except Exception as e:  # report tool-side failures as agent-failure evidence
+        except Exception as e:  # report tool-side failures as harness evidence
             report, status = f"browser tool error: {type(e).__name__}: {e}", "error"
         try:
             final = backend.read_page("", 0)

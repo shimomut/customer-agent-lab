@@ -54,7 +54,17 @@
           "settings_sha256": { "type": "string", "description": "sha256 of the run's merged settings (manifest test.sha256)." },
           "outcome": { "type": "string" },
           "goal_achieved": { "type": "string" },
-          "findings": { "type": "integer", "minimum": 0, "description": "Findings of this run, without the ones its review dismissed." },
+          "findings": { "type": "integer", "minimum": 0, "description": "Product findings of this run (bug, documentation, ux, security, cost), without the ones its review dismissed." },
+          "run_findings": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "test-setup, agent, and harness findings of this run, by category, without dismissed ones. Not product findings (ADR 0024).",
+            "properties": {
+              "test-setup": { "type": "integer", "minimum": 0 },
+              "agent": { "type": "integer", "minimum": 0 },
+              "harness": { "type": "integer", "minimum": 0 }
+            }
+          },
           "review": {
             "type": "object",
             "additionalProperties": false,
@@ -81,7 +91,7 @@
         "properties": {
           "id": { "type": "string", "pattern": "^G-\\d{3,}$" },
           "title": { "type": "string" },
-          "category": { "enum": ["bug", "documentation", "ux", "security", "cost", "agent-failure"] },
+          "category": { "enum": ["bug", "documentation", "ux", "security", "cost", "test-setup", "agent", "harness"], "description": "test-setup, agent, and harness groups are about the runs, not the product, and are listed apart (ADR 0024)." },
           "severity": { "enum": ["critical", "high", "medium", "low", "info"], "description": "The highest severity among the group's findings, as reviewed where a run has a review." },
           "confidence": { "enum": ["high", "medium", "low"], "description": "high when the group appears in 2 or more runs or a person confirmed one of its findings (ADR 0003, ADR 0020); otherwise the best of its findings, at most medium." },
           "runs": { "type": "array", "items": { "type": "string" }, "description": "Runs the problem appeared in." },

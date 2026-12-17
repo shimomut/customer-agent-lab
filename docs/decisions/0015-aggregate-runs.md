@@ -1,7 +1,9 @@
 # 0015: Aggregating repeated runs (M6)
 
 - Status: proposed; aggregates use the severities and confirmations of each run's
-  `review.yaml` and leave dismissed findings out ([ADR 0020](0020-judge-output-and-human-review.md))
+  `review.yaml` and leave dismissed findings out ([ADR 0020](0020-judge-output-and-human-review.md));
+  test-setup, agent, and harness findings are grouped and listed apart from the product
+  problems, and baselines with `agent-failure` are read as `agent` ([ADR 0024](0024-test-setup-findings.md))
 - Date: 2026-12-16
 - Issue: #21
 

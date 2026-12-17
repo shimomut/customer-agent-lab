@@ -33,6 +33,7 @@ from typing import Any
 import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
+from customer_agent_lab import categories
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
 from customer_agent_lab.evidence import TRANSCRIPT_FILE, utcnow
 
@@ -251,7 +252,7 @@ def _judge(payload: dict[str, Any]) -> dict[str, Any]:
             "run_id": run_id,
             "status": "judged",
             "goal_achieved": report["goal_achieved"],
-            "findings": len(report["findings"]),
+            "findings": categories.product_count(report["findings"]),  # ADR 0024
         }
     finally:
         shutil.rmtree(work, ignore_errors=True)

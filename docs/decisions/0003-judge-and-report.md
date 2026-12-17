@@ -4,7 +4,9 @@
   apart, `judge` can re-judge with an updated rubric or references, and human
   confirmation is recorded in `review.yaml` ([ADR 0020](0020-judge-output-and-human-review.md));
   the Customer Agent's conversation is now `agent_transcript.jsonl`, written as it
-  happens, and still not given to the Judge ([ADR 0023](0023-customer-agent-conversation-manager.md))
+  happens, and still not given to the Judge ([ADR 0023](0023-customer-agent-conversation-manager.md));
+  `agent-failure` is replaced by `test-setup`, `agent`, and `harness`, counted apart from
+  product findings, and `goal_achieved` can be `blocked` ([ADR 0024](0024-test-setup-findings.md))
 - Date: 2026-12-09
 
 ## Decisions

@@ -681,7 +681,7 @@ def _aggregate(args: argparse.Namespace) -> int:
 
     try:
         runs = aggregate.load_runs(args.run_dirs)
-        baseline = config.load("aggregate", args.baseline) if args.baseline else None
+        baseline = aggregate.load_baseline(args.baseline) if args.baseline else None
         if args.no_model:
             grouper, grouping = aggregate.group_by_title, {"method": "title"}
         else:
