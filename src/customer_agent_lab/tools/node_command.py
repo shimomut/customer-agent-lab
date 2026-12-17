@@ -10,7 +10,10 @@ sentinel with the exit code, and closes the session. Nothing carries over betwee
 The command runs in the node's shell, often as root, so the policy is an allowlist of
 programs, checked before any session starts:
 - One command per call. Shell features (pipes, ;, &&, redirection, $VAR, backquotes,
-  subshells) are rejected, because the node's shell would interpret them.
+  subshells) are rejected, because the node's shell would interpret them. The check
+  follows the shell's quoting (#52): inside single quotes everything is literal, and
+  inside double quotes only ``$``, backquotes, backslashes, and ``!`` are expanded, so
+  only those are rejected there. ``grep -E "a|b" file`` is one plain command.
 - The program (the first word) must be in ``allowed_commands``. Shells, privilege
   changes, environment dumps, and remote shells are never allowed.
 - Nothing may reach the instance metadata service or process environments, where the
@@ -77,8 +80,18 @@ ALWAYS_DENIED = frozenset(
         "telnet",
     }
 )
-# Characters the node's shell would treat as more than one plain command.
-SHELL_META = re.compile(r"[;&|<>`$(){}\\\n\r]")
+# Characters the node's shell would treat as more than one plain command, outside quotes
+# (# starts a comment, which would also hide the sentinel), and the ones it still expands
+# inside double quotes (! is history expansion in an interactive shell). Inside single
+# quotes nothing is special.
+SHELL_META = frozenset(";&|<>`$(){}\\!#")
+EXPANDED_IN_DOUBLE_QUOTES = frozenset("$`\\!")
+SHELL_FEATURES = (
+    "one plain command per call: pipes, ;, &&, redirection, $VAR, backquotes, and "
+    "subshells are not supported (quote arguments that contain |, ;, &, <, >, or "
+    "parentheses; $, backquotes, backslashes, and ! are not supported even in double "
+    "quotes)"
+)
 METADATA_HOSTS = ("169.254.169.254", "fd00:ec2::254", "instance-data")
 
 _INSTANCE = r"(?:i-[0-9a-f]{8,17}|mi-[0-9a-f]{17})"
@@ -177,11 +190,7 @@ def check(command: str, policy: NodePolicy) -> list[str]:
     """Enforce the policy for one command. Returns the command's words."""
     if len(command) > MAX_COMMAND_CHARS:
         raise NodeCommandRejected(f"command is longer than {MAX_COMMAND_CHARS} characters")
-    if SHELL_META.search(command):
-        raise NodeCommandRejected(
-            "one plain command per call: pipes, ;, &&, redirection, $VAR, backquotes, "
-            "and subshells are not supported"
-        )
+    _check_quoting(command)
     lowered = command.lower()
     if any(host in lowered for host in METADATA_HOSTS):
         raise NodeCommandRejected("the instance metadata service is not available")
@@ -202,6 +211,32 @@ def check(command: str, policy: NodePolicy) -> list[str]:
         if name in policy.denied_options:
             raise NodeCommandRejected(f"option {name} is not available")
     return words
+
+
+def _check_quoting(command: str) -> None:
+    """Reject what the node's shell would interpret, following its quoting rules (#52).
+
+    The remote shell reads the line in a pseudo-terminal, so control characters (newline,
+    Ctrl-C, ...) are rejected everywhere, quoted or not.
+    """
+    if any(ord(c) < 32 or ord(c) == 127 for c in command):
+        raise NodeCommandRejected(SHELL_FEATURES)
+    quote = ""
+    for c in command:
+        if quote == "'":
+            if c == "'":
+                quote = ""
+        elif quote == '"':
+            if c == '"':
+                quote = ""
+            elif c in EXPANDED_IN_DOUBLE_QUOTES:
+                raise NodeCommandRejected(SHELL_FEATURES)
+        elif c in "'\"":
+            quote = c
+        elif c in SHELL_META:
+            raise NodeCommandRejected(SHELL_FEATURES)
+    if quote:
+        raise NodeCommandRejected("could not parse command: No closing quotation")
 
 
 def build_spec(
@@ -264,7 +299,10 @@ RUN_ON_NODES_DOC = """Run one command on one or more nodes (instances or cluster
         are grouped.
 
         Programs available on nodes: {programs}. One plain command per call: pipes, ;,
-        &&, redirection, $VAR, backquotes, and subshells are not supported.{scripts}
+        &&, redirection, $VAR, backquotes, and subshells are not supported. Quote
+        arguments that contain |, ;, &, <, >, or parentheses (for example
+        grep -E "a|b" file); $, backquotes, backslashes, and ! are not supported even
+        in double quotes.{scripts}
 
         Args:
             nodes: Which nodes: instance IDs (i-..., mi-..., comma-separated), a HyperPod

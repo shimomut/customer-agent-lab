@@ -200,7 +200,10 @@ Other options:
 
   The harness checks each command before any session starts: one plain command (no
   pipes, `;`, `&&`, redirection, `$VAR`, backquotes, or subshells), a program from
-  `allowed_commands`, no instance metadata service, no process environments. Shells,
+  `allowed_commands`, no instance metadata service, no process environments. The check
+  follows the shell's quoting: `grep -E "a|b" file` is one plain command, because the
+  `|` is inside quotes. Inside double quotes, `$`, backquotes, backslashes, and `!` are
+  still rejected, because the shell expands them there; inside single quotes nothing is. Shells,
   `su`/`sudo`, `env`/`printenv`, and remote shells are never allowed. Commands often run
   as root on the node (HyperPod sessions start as root), so keep the list to what the
   guide needs. With `allow_scripts`, the agent can instead pass a bash script it wrote

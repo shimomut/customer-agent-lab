@@ -42,6 +42,55 @@ def test_allowed(command, policy):
 
 
 @pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        # #52: shell metacharacters inside quotes are one plain argument.
+        (
+            'grep -E "^SlurmctldHost|^StorageHost|^StorageLoc" /etc/a.conf /etc/b.conf',
+            ["grep", "-E", "^SlurmctldHost|^StorageHost|^StorageLoc", "/etc/a.conf", "/etc/b.conf"],
+        ),
+        ("grep 'a;b&c<d>e(f){g}' x", ["grep", "a;b&c<d>e(f){g}", "x"]),
+        # Single quotes are literal: nothing is expanded there.
+        ("grep '$HOME `id` \\ !x #y' x", ["grep", "$HOME `id` \\ !x #y", "x"]),
+        ('grep "it\'s" x', ["grep", "it's", "x"]),
+        ("grep 'say \"hi\"' x", ["grep", 'say "hi"', "x"]),
+        ("grep -c 'a#b' x", ["grep", "-c", "a#b", "x"]),
+    ],
+)
+def test_quoted_metacharacters_are_allowed(command, words):
+    policy = policy_from({**SPEC, "allowed_commands": ["grep"]})
+    assert check(command, policy) == words
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'grep "$HOME" x',  # the shell expands these inside double quotes
+        'grep "`id`" x',
+        'grep "a\\|b" x',
+        'grep "!!" x',
+        'grep "a" | head',  # outside the quotes
+        "grep 'a'; id",
+        "grep 'a'' && id'x && id",
+        'grep "a"b; id',
+        "grep 'a' # comment",
+        "grep 'a\nb' x",  # a newline inside quotes too
+        "grep 'a\x03' x",  # control characters reach the terminal
+        "grep \\| x",  # backslash outside quotes
+    ],
+)
+def test_metacharacters_still_rejected(command):
+    policy = policy_from({**SPEC, "allowed_commands": ["grep"]})
+    with pytest.raises(NodeCommandRejected, match="one plain command"):
+        check(command, policy)
+
+
+def test_unterminated_double_quote(policy):
+    with pytest.raises(NodeCommandRejected, match="could not parse"):
+        check('cat "x', policy)
+
+
+@pytest.mark.parametrize(
     ("command", "reason"),
     [
         ("nvidia-smi | head", "one plain command"),

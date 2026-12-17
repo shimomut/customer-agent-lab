@@ -4,6 +4,9 @@
 - Date: 2026-12-16 (revised the same day: standard sessions in a pseudo-terminal, many
   nodes per call, instead of an `InteractiveCommands` document per product)
 - Issue: #23
+- Update (#52): the policy follows the shell's quoting. Metacharacters inside quoted
+  arguments are allowed; `$`, backquotes, backslashes, and `!` are still rejected inside
+  double quotes, and control characters everywhere.
 
 ## Context
 
