@@ -218,7 +218,10 @@ def test_prompt_mentions_console_only_when_available():
     product, charter = lab.product_view(settings), lab.charter_view(settings)
     assert "sign_in_to_console" not in build_system_prompt(product, charter, "r")
     assert "sign_in_to_console" in build_system_prompt(product, charter, "r", console=True)
-    assert "in the request that creates the resource" in build_system_prompt(product, charter, "r")
+    prompt = build_system_prompt(product, charter, "r")
+    assert "in the request that creates the resource" in prompt
+    # Not every untagged create is denied; console flows without tag fields stay usable (#63).
+    assert "without a way to set tags, let it" in prompt
 
 
 def test_placeholder_account_role_arn_is_an_error(product_dir, tmp_path):
