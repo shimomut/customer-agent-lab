@@ -94,4 +94,4 @@ Using the reports showed a gap between what the Judge writes and what a reader n
 - After a re-judge, a reviewer re-reviews the new findings. Entries that still match by
   title carry over.
 - Cloud runs are judged once by the Judge runtime. Re-judging and reviewing are local,
-  after `cloud fetch`.
+  after `fetch`.
