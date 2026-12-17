@@ -96,6 +96,8 @@
         "input_tokens": { "type": "integer", "minimum": 0 },
         "output_tokens": { "type": "integer", "minimum": 0 },
         "total_tokens": { "type": "integer", "minimum": 0 },
+        "cache_read_input_tokens": { "type": "integer", "minimum": 0, "description": "Input tokens read from the prompt cache (#61). Not in input_tokens." },
+        "cache_write_input_tokens": { "type": "integer", "minimum": 0, "description": "Input tokens written to the prompt cache (#61). Not in input_tokens." },
         "model_calls": { "type": "integer", "minimum": 0 },
         "tool_calls": { "type": "integer", "minimum": 0 }
       }

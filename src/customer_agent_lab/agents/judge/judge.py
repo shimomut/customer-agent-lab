@@ -450,6 +450,8 @@ def judge_run(
                 "input_tokens": int(u.get("inputTokens", 0)),
                 "output_tokens": int(u.get("outputTokens", 0)),
                 "total_tokens": int(u.get("totalTokens", 0)),
+                "cache_read_input_tokens": int(u.get("cacheReadInputTokens", 0)),
+                "cache_write_input_tokens": int(u.get("cacheWriteInputTokens", 0)),
             },
         },
         "goal_achieved": verdict.goal_achieved,
