@@ -74,8 +74,18 @@ decided by key, not by folder.
 `runs/<run_id>/manifest.json` (schema: `schemas/manifest.schema.json`) lists every
 evidence item and records the test (name, product tag, sha256 of `inputs/lab.yaml`),
 guide versions (sha256), models, region, client versions (`conditions.clients`: `aws --version`,
-and boto3/botocore in the sandbox; ADR 0021), outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
-conversation for debugging and is never given to the Judge (D3).
+and boto3/botocore in the sandbox; ADR 0021), outcome, token usage, and `context`: how often
+the Customer Agent's conversation was summarized and after which turns (counts only).
+`agent_transcript.jsonl` holds the Customer Agent's whole conversation for debugging: a
+Strands `MessageAddedEvent` hook (`agents/customer_agent/transcript.py`) appends each
+message as it is added, and the conversation manager appends a `summarized` (or
+`truncated`) line when it reduces the context. It is never given to the Judge (D3). On
+AgentCore the progress loop copies it to S3 when it grows.
+
+The Customer Agent uses Strands' `SummarizingConversationManager`: nothing changes until
+the model reports a context window overflow; then the oldest 40% of the messages, except
+the task (pinned) and the last 20, are replaced by a summary that the same model writes
+([ADR 0023](decisions/0023-customer-agent-conversation-manager.md)).
 
 ## Judge (M2)
 

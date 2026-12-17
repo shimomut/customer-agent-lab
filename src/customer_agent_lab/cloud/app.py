@@ -34,7 +34,7 @@ import boto3
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 
 from customer_agent_lab.cloud.s3sync import download_dir, upload_dir
-from customer_agent_lab.evidence import utcnow
+from customer_agent_lab.evidence import TRANSCRIPT_FILE, utcnow
 
 log = logging.getLogger("customer_agent_lab.cloud")
 
@@ -116,6 +116,13 @@ def _progress_once(s3: Any, bucket: str, run_dir: Path, state: dict[str, Any]) -
         s3.put_object(Bucket=bucket, Key=f"runs/{run_dir.name}/progress/journal.jsonl", Body=body)
         state["last_size"] = size
         _upload_new_evidence(s3, bucket, run_dir, body, state["uploaded"])
+    # The Customer Agent's conversation (ADR 0023), so it survives a lost session. Its
+    # final key; the upload at the end overwrites it. The Judge never reads it (D3).
+    transcript = run_dir / TRANSCRIPT_FILE
+    t_size = transcript.stat().st_size if transcript.exists() else -1
+    if t_size != state.get("transcript_size", -1) and t_size >= 0:
+        s3.upload_file(str(transcript), bucket, f"runs/{run_dir.name}/{TRANSCRIPT_FILE}")
+        state["transcript_size"] = t_size
     _put_json(
         s3,
         bucket,

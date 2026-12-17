@@ -253,6 +253,23 @@ def test_render_without_findings(run_dir):
     assert "Needs human confirmation" not in md
 
 
+def test_render_says_when_context_was_summarized(run_dir):
+    """#50: the reader learns that later turns saw a summary, not the conversation."""
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert "Customer Agent context" not in render(manifest, _report([]))  # older runs
+    manifest["context"] = {
+        "turns": 90,
+        "summarizations": 1,
+        "summarized_at_turns": [61],
+        "messages_summarized": 48,
+    }
+    config.validate("manifest", manifest)
+    assert (
+        "| Customer Agent context | summarized once, first after turn 61 of 90; "
+        "48 messages replaced by summaries (see `agent_transcript.jsonl`) |"
+    ) in render(manifest, _report([]))
+
+
 def fake_judge(monkeypatch, verdict, seen=None):
     """Replace the Strands agent with one that returns ``verdict`` (no model call)."""
 
