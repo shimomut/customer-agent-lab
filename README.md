@@ -173,7 +173,8 @@ For products that create IAM roles or clusters, use a dedicated test account
    `make test-account-deploy TEST_PROFILE=<profile> TEST_STACK_ARGS="PlatformCustomerRuntimeRoleArn=... PlatformJanitorRoleArn=..."`
 3. Set `target.account_role_arn` to the stack's `CustomerRoleArn` output.
 
-Tests can also list `target.cli_tools` (`kubectl`, `helm`), allow scripts
+Tests can also list `target.cli_tools` (`kubectl`, `helm`), pin the sandbox's AWS CLI
+(`target.aws_cli`), allow scripts
 (`target.allow_scripts`, AgentCore only), and define fixtures that the harness creates
 before the agent starts. Keep non-public settings outside this repository, in a `lab.yaml`
 in a parent directory of your tests.

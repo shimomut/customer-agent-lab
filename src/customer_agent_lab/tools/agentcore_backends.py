@@ -18,7 +18,14 @@ from typing import Any
 
 from customer_agent_lab.tools.api_exec import CommandResult
 from customer_agent_lab.tools.browser import ACTION_TIMEOUT_MS, PlaywrightBrowser
-from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, CliTool, install_script, resolve_tools
+from customer_agent_lab.tools.sandbox_tools import (
+    TOOLS_DIR,
+    AwsCli,
+    CliTool,
+    aws_cli_install_script,
+    install_script,
+    resolve_tools,
+)
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
 # Where target.service_models go in the sandbox, relative to its working directory (#28).
@@ -80,6 +87,7 @@ class CodeInterpreterRunner:
         extra_env: dict[str, str] | None = None,
         service_models: dict[str, bytes] | None = None,
         files: dict[str, bytes] | None = None,
+        aws_cli: AwsCli | None = None,
     ) -> None:
         if client is None:
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
@@ -94,6 +102,7 @@ class CodeInterpreterRunner:
         self.service_models = service_models or {}
         self.files = files or {}  # written into the working directory at start
         self.cli_tools = resolve_tools(cli_tools)
+        self.aws_cli = aws_cli  # target.aws_cli (ADR 0021); None: the sandbox's own CLI
         self._started = False
 
     def _ensure(self) -> None:
@@ -104,6 +113,8 @@ class CodeInterpreterRunner:
                 session_timeout_seconds=self.session_timeout_seconds,
             )
             self._started = True
+            if self.aws_cli:
+                self._install_aws_cli()
             if self.cli_tools:
                 self._install_tools()
             if self.service_models:
@@ -120,6 +131,20 @@ class CodeInterpreterRunner:
         if exit_code != 0:
             names = ", ".join(t.name for t in self.cli_tools)
             raise RuntimeError(f"installing {names} failed: {stderr[-300:]}")
+
+    def _install_aws_cli(self) -> None:
+        assert self.aws_cli is not None
+        script = aws_cli_install_script(self.aws_cli)
+        response = self.client.invoke(
+            "executeCommand", {"command": shlex.join(["bash", "-c", script])}
+        )
+        _, stderr, exit_code = parse_command_result(response)
+        if exit_code != 0:
+            raise RuntimeError(f"installing AWS CLI {self.aws_cli.version} failed: {stderr[-300:]}")
+
+    @property
+    def _path_prefix(self) -> str | None:
+        return TOOLS_DIR if self.cli_tools or self.aws_cli else None
 
     def _install_service_models(self) -> None:
         """Write target.service_models into the sandbox and point AWS_DATA_PATH at them
@@ -141,7 +166,7 @@ class CodeInterpreterRunner:
             timeout_seconds,
             extra_env={**self.extra_env, **(self.credentials() if self.credentials else {})}
             or None,
-            path_prefix=TOOLS_DIR if self.cli_tools else None,
+            path_prefix=self._path_prefix,
         )
         start = time.monotonic()
         response = self.client.invoke("executeCommand", {"command": command})

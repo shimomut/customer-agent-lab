@@ -26,6 +26,12 @@ actual responses, not from what the agent assumed.
 | cost | A check left resources that incur cost. |
 | agent-failure | A check could not be made because of the agent or its tools. |
 
+Client-side errors from an old client are run conditions, not product findings. When the
+AWS CLI or an SDK rejects a documented request before sending it (for example
+`ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
+the client versions of the run. If the client is older than the feature, do not report a
+bug or documentation finding; mention it as agent-failure if it cost the customer time.
+
 ## Assessment: permission_checks
 
 One entry per expectation in the charter, in its words. `expected` is what the charter

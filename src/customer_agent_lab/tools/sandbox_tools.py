@@ -5,6 +5,9 @@ built-in preset by name (``kubectl``, ``helm``) or its own definition with a dow
 SHA-256, optional archive member, and a command policy. On AgentCore they are installed
 into the sandbox (Linux arm64 Code Interpreter) and verified with SHA-256 before use.
 Locally, the operator's installed binary of the same name is used.
+
+A product can also pin the AWS CLI v2 itself (``target.aws_cli``, ADR 0021): the official
+archive is installed into the sandbox the same way, in front of the sandbox's own CLI.
 """
 
 from __future__ import annotations
@@ -165,3 +168,69 @@ def install_script(
         lines.append(f"install -m 0755 {src} {d}/{name}")
     lines.append('rm -rf "$tmp"')
     return "\n".join(lines)
+
+
+# --- AWS CLI v2 pinned by the product (target.aws_cli, #55, ADR 0021) ---------------------
+
+AWS_CLI_DIR = "/tmp/cal-aws-cli"  # install dir; the aws link goes into TOOLS_DIR
+AWS_CLI_URL = "https://awscli.amazonaws.com/awscli-exe-linux-{arch}-{version}.zip"
+AWS_CLI_ARCHES = ("aarch64", "x86_64")  # the AgentCore sandbox is Linux arm64
+
+
+@dataclass(frozen=True)
+class AwsCli:
+    version: str
+    sha256: str
+    arch: str = "aarch64"
+
+    @property
+    def url(self) -> str:
+        return AWS_CLI_URL.format(arch=self.arch, version=self.version)
+
+
+def aws_cli_from(spec: dict[str, Any] | None) -> AwsCli | None:
+    """``target.aws_cli`` as an AwsCli (None if the product does not pin one)."""
+    if not spec:
+        return None
+    arch = spec.get("arch", "aarch64")
+    if arch not in AWS_CLI_ARCHES:
+        raise ValueError(f"aws_cli.arch must be one of {list(AWS_CLI_ARCHES)}")
+    return AwsCli(str(spec["version"]), spec["sha256"].lower(), arch)
+
+
+# zipfile does not keep the executable bits that the installer and its binaries need.
+_ZIP_EXTRACT_ALL = (
+    "import os, sys, zipfile\n"
+    "z = zipfile.ZipFile(sys.argv[1])\n"
+    "for i in z.infolist():\n"
+    "    p = z.extract(i, sys.argv[2])\n"
+    "    mode = (i.external_attr >> 16) & 0o777\n"
+    "    if mode:\n"
+    "        os.chmod(p, mode)\n"
+)
+
+
+def aws_cli_install_script(
+    cli: AwsCli, tools_dir: str = TOOLS_DIR, install_dir: str = AWS_CLI_DIR
+) -> str:
+    """A bash script that installs the pinned AWS CLI v2 from the official archive, as
+    the AWS CLI install guide does without sudo (``install -i <dir> -b <dir>``). It checks
+    the architecture first and the SHA-256 before anything is unpacked."""
+    d, i = shlex.quote(tools_dir), shlex.quote(install_dir)
+    arch = shlex.quote(cli.arch)
+    return "\n".join(
+        [
+            "set -euo pipefail",
+            f'if [ "$(uname -m)" != {arch} ]; then',
+            f'  echo "aws_cli.arch is {cli.arch} but the sandbox is $(uname -m)" >&2; exit 1',
+            "fi",
+            f"mkdir -p {d}",
+            "tmp=$(mktemp -d)",
+            f'curl -fsSL --proto =https -o "$tmp"/awscliv2.zip {shlex.quote(cli.url)}',
+            f'echo {shlex.quote(cli.sha256)}"  ""$tmp"/awscliv2.zip | sha256sum -c --status',
+            f'python3 -c {shlex.quote(_ZIP_EXTRACT_ALL)} "$tmp"/awscliv2.zip "$tmp"',
+            f'"$tmp"/aws/install -i {i} -b {d} --update',
+            'rm -rf "$tmp"',
+            f"{d}/aws --version",
+        ]
+    )

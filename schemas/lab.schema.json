@@ -124,6 +124,44 @@
             }
           ]
         },
+        "aws_cli": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "sha256"
+          ],
+          "description": "Pins the AWS CLI v2 that the customer's commands use in the AgentCore sandbox (ADR 0021). The official archive for the sandbox's architecture (https://awscli.amazonaws.com/awscli-exe-linux-<arch>-<version>.zip) is downloaded when the run starts, checked with SHA-256, and installed in front of the sandbox's own CLI. Without it, the sandbox's own AWS CLI is used, whatever version that is. Locally, the operator's installed aws is used. Either way, the version used is recorded under Run conditions. A child lab.yaml that changes version must also change sha256.",
+          "properties": {
+            "version": {
+              "type": "string",
+              "pattern": "^2\\.\\d+\\.\\d+$",
+              "description": "AWS CLI v2 version, as in the AWS CLI v2 changelog.",
+              "examples": [
+                "2.41.1"
+              ]
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$",
+              "description": "SHA-256 of the archive for arch. Get it once from an archive whose PGP signature you verified as the AWS CLI install guide describes. Installation fails if it does not match."
+            },
+            "arch": {
+              "enum": [
+                "aarch64",
+                "x86_64"
+              ],
+              "default": "aarch64",
+              "description": "Architecture of the archive (the AgentCore sandbox is Linux arm64). The installer checks it against uname -m in the sandbox before downloading."
+            }
+          },
+          "examples": [
+            {
+              "version": "2.41.1",
+              "sha256": "<sha256-of-awscli-exe-linux-aarch64-2.41.1.zip>"
+            }
+          ]
+        },
         "cli_tools": {
           "type": "array",
           "description": "Command-line tools besides the AWS CLI that the customer has installed. The agent runs them through run_cli. Each entry is a built-in preset by name, or the product's own definition (ADR 0010). On AgentCore they are downloaded into the sandbox and verified with SHA-256; locally, the operator's installed binary of the same name is used.",

@@ -38,7 +38,7 @@ In more detail: the resources in each account and the interface each user works 
 | Tool | Module | Local backend | AgentCore backend (M3) |
 |---|---|---|---|
 | `search_guide`, `read_guide_section`, `list_guide_sections`, `open_guide_link` | `tools/guide.py` | httpx + BeautifulSoup | same |
-| `run_cli` (aws; kubectl/helm if configured) | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter (tools installed at start) |
+| `run_cli` (aws; kubectl/helm if configured) | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter (tools, and the AWS CLI if `target.aws_cli` pins one, installed at start; ADR 0021) |
 | `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser |
 | `sign_in_to_console` | `tools/console.py` | URL from the target credentials | sign-in Lambda (same account) or the assumed test-account credentials |
 | `run_on_nodes` (if `node_commands`; ADR 0017) | `tools/node_command.py`, `tools/node_shell.py` | helper opens `aws ssm start-session` shells in a pseudo-terminal, one per node | same helper in Code Interpreter, plugin installed at start |
@@ -72,7 +72,8 @@ decided by key, not by folder.
 
 `runs/<run_id>/manifest.json` (schema: `schemas/manifest.schema.json`) lists every
 evidence item and records the test (name, product tag, sha256 of `inputs/lab.yaml`),
-guide versions (sha256), models, region, outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
+guide versions (sha256), models, region, client versions (`conditions.clients`: `aws --version`,
+and boto3/botocore in the sandbox; ADR 0021), outcome, and token usage. `agent_transcript.json` holds the Customer Agent's own
 conversation for debugging and is never given to the Judge (D3).
 
 ## Judge (M2)

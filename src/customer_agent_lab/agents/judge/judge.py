@@ -84,8 +84,23 @@ def _references_section(refs: list[references.Reference]) -> str:
     return "\n".join(parts) + "\n"
 
 
+def _clients_section(clients: dict[str, Any] | None) -> str:
+    """The client versions the customer's commands ran with (#55, ADR 0021)."""
+    if not clients:
+        return ""
+    from customer_agent_lab.report import clients_line
+
+    return (
+        "# Client versions (run conditions)\n"
+        f"The customer's commands ran with: {clients_line(clients)}.\n"
+    )
+
+
 def build_judge_prompt(
-    charter: dict[str, Any], rubric: str, refs: list[references.Reference] | None = None
+    charter: dict[str, Any],
+    rubric: str,
+    refs: list[references.Reference] | None = None,
+    clients: dict[str, Any] | None = None,
 ) -> str:
     return f"""\
 You are an independent evaluator of a product test. A separate agent acted as a customer
@@ -105,6 +120,7 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
 {rubric}
 
 {_references_section(refs or [])}
+{_clients_section(clients)}
 # How to work
 1. list_evidence, then read the items that matter (read_evidence, view_screenshot).
 2. Use search_guide / read_guide_section to establish what the guide says. Before
@@ -234,7 +250,9 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
     agent = Agent(
         model=model,
         tools=make_judge_tools(ev),
-        system_prompt=build_judge_prompt(charter, rubric, refs),
+        system_prompt=build_judge_prompt(
+            charter, rubric, refs, manifest["conditions"].get("clients")
+        ),
         callback_handler=None,
         name="judge",
         tool_executor=SequentialToolExecutor(),

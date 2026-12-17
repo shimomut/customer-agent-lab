@@ -175,6 +175,33 @@ Other options:
   On AgentCore the binary (Linux arm64) is downloaded and checked against `sha256` when
   the run starts. Locally, your installed binary of the same name is used. Interactive
   tools (shells, sessions) are not supported by `run_cli`; see `node_commands`.
+- `target.aws_cli`: pins the AWS CLI v2 that the agent uses in the AgentCore sandbox
+  ([ADR 0021](decisions/0021-pin-the-aws-cli.md)). Without it, the agent uses the
+  sandbox's own AWS CLI, which can be older than the CLI your customers run. An old CLI
+  rejects request fields it does not know before sending them (`ParamValidation`,
+  `Unknown parameter`) and shows new response members as unknown. Pin a version when the
+  feature needs a recent CLI:
+
+  ```yaml
+  target:
+    aws_cli:
+      version: 2.41.1                  # from the AWS CLI v2 changelog
+      sha256: <sha256-of-the-archive>  # of awscli-exe-linux-aarch64-<version>.zip
+      # arch: aarch64                  # default; the AgentCore sandbox is Linux arm64
+  ```
+
+  When the run starts, the sandbox downloads the official archive
+  `https://awscli.amazonaws.com/awscli-exe-linux-<arch>-<version>.zip`, checks its
+  SHA-256, and installs it in front of its own CLI (the installer runs without sudo).
+  The run fails if the architecture or the checksum does not match. AWS publishes a PGP
+  signature for each archive, not a checksum, so get the SHA-256 once: download the
+  archive and its `.sig`, verify the signature as the AWS CLI install guide describes
+  ("Installing past releases"), then run `sha256sum` on the archive. A child `lab.yaml`
+  that changes `version` must also change `sha256`. Locally, your installed `aws` is
+  used. Cloud runs need a platform at this version.
+
+  Either way, the run records the client versions (`aws --version`, and boto3 and
+  botocore in the sandbox's python3) under Run conditions, and the Judge sees them.
 - `target.node_commands`: lets the agent run commands on instances and cluster nodes with
   `run_on_nodes`, as a customer would in `aws ssm start-session` shells (ADR 0017). The
   agent cannot drive a terminal, so each call opens a standard Session Manager session
@@ -447,7 +474,9 @@ working method, or inside the workspace); `validate` and `run` reject that.
    findings by severity, elapsed time, and model usage. Critical and high findings are
    listed under *needs human confirmation*. Confirm them before acting on them.
 2. **Run conditions**: the test, its merged settings and guide versions (sha256), models,
-   rubric and its source, Judge references, region, stage, backend. The settings
+   rubric and its source, Judge references, region, stage, backend, and the client
+   versions the agent's commands ran with (`aws --version`; boto3 and botocore in the
+   sandbox; see `target.aws_cli`). The settings
    themselves are in `inputs/lab.yaml`, and `inputs/sources.json` lists the files merged.
 3. **Findings**, ordered by severity.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,

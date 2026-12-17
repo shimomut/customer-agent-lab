@@ -62,6 +62,17 @@
             }
           }
         },
+        "clients": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Client versions the customer's commands ran with (#55, ADR 0021), so readers and the Judge can tell an old client from a product problem.",
+          "properties": {
+            "aws_cli": { "type": "string", "description": "First line of aws --version, e.g. aws-cli/2.41.1 Python/3.13 Linux/6.1 exe/aarch64." },
+            "aws_cli_source": { "enum": ["sandbox", "pinned", "local"], "description": "sandbox: the AgentCore sandbox's own CLI; pinned: target.aws_cli; local: the operator's installed CLI." },
+            "boto3": { "type": ["string", "null"], "description": "boto3 version of the sandbox's python3; null if not installed. Not recorded for local runs." },
+            "botocore": { "type": ["string", "null"], "description": "botocore version of the sandbox's python3; null if not installed." }
+          }
+        },
         "repeat_index": { "type": "integer", "minimum": 1 }
       }
     },

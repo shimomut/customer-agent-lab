@@ -102,7 +102,9 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 ## Report structure
 
 1. Summary: whether the goal was achieved, counts by severity, elapsed time and cost, number of runs
-2. Run conditions: test, settings and guide versions, models, region, stage
+2. Run conditions: test, settings and guide versions, models, region, stage, client
+   versions (AWS CLI, SDK). An old client is a run condition, not a product finding
+   ([ADR 0021](decisions/0021-pin-the-aws-cli.md))
 3. Findings, ordered by severity
 4. Details of each finding
 5. Exploration log: where the agent got stuck, where it guessed, agent-side failures

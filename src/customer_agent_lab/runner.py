@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable
@@ -45,7 +46,7 @@ from customer_agent_lab.tools.journal import (
     make_journal_tools,
     make_wait_tool,
 )
-from customer_agent_lab.tools.sandbox_tools import CliTool, resolve_tools
+from customer_agent_lab.tools.sandbox_tools import AwsCli, CliTool, aws_cli_from, resolve_tools
 from customer_agent_lab.tools.scripts import make_script_tool
 
 
@@ -487,7 +488,9 @@ def _run_once(
     usage: dict[str, int] = {}
     guide = Guide(allowed, inputs, http, store)
     backend: Backend | None = None
+    clients: dict[str, Any] = {}
     cli_tools = resolve_tools(product["target"].get("cli_tools", []))  # checked in run_charter
+    aws_cli = aws_cli_from(product["target"].get("aws_cli"))
     node_policy = node_command.policy_from(product["target"].get("node_commands"))
     try:
         backend = _make_backend(
@@ -501,9 +504,11 @@ def _run_once(
             # Sessions start before the fixtures; the agent's budget starts after them.
             (product["budget"]["max_minutes_per_run"] + _setup_minutes(inputs, product, charter))
             * 60,
+            aws_cli,
         )
         if identity is None:
             identity = _identity_via(backend.command_runner)
+        clients = client_versions(backend.command_runner, backend.name, aws_cli is not None)
         if mask_account_ids(product):
             masker.add_account(identity.account)
         environment = _prepare_fixtures(
@@ -625,6 +630,7 @@ def _run_once(
                 if customer.models_dir is not None
                 else {}
             ),
+            **({"clients": clients} if clients else {}),
             "repeat_index": repeat_index,
         },
         "started_at": started_at,
@@ -728,6 +734,7 @@ def _make_backend(
     cli_tools: list[CliTool],
     node_policy: node_command.NodePolicy | None,
     budget_seconds: int,
+    aws_cli: AwsCli | None = None,
 ) -> Backend:
     masker = store.masker
     if opts.backend == "local":
@@ -772,6 +779,7 @@ def _make_backend(
         extra_env=customer.endpoint_env,
         service_models=service_models.files(customer.models_dir) if customer.models_dir else None,
         files={node_command.HELPER_FILE: node_command.helper_source()} if node_policy else None,
+        aws_cli=aws_cli,
     )
     browser = AgentCoreBrowser(
         allowed,
@@ -787,6 +795,62 @@ def _make_backend(
         signin = LambdaSigninProvider(opts.signin_function, ac_region)
     closers = [browser.close, runner.close]
     return Backend("agentcore", runner, browser, runner.write_file, closers, signin)
+
+
+_CLIENT_LIBS = (
+    "import importlib.metadata as m, json\n"
+    "out = {}\n"
+    "for name in ('boto3', 'botocore'):\n"
+    "    try:\n"
+    "        out[name] = m.version(name)\n"
+    "    except m.PackageNotFoundError:\n"
+    "        out[name] = None\n"
+    "print(json.dumps(out))\n"
+)
+
+
+def _first_line(stdout: str, stderr: str) -> str | None:
+    lines = (stdout.strip() or stderr.strip()).splitlines()
+    return lines[0][:200] if lines else None
+
+
+def client_versions(runner: Any, backend: str, pinned: bool = False) -> dict[str, Any]:
+    """The client versions the customer's commands run with (#55): the first line of
+    ``aws --version`` and, in the sandbox, boto3 and botocore of its python3. A probe
+    that fails leaves its entry out; it never fails the run."""
+    if backend == "local":
+        return local_client_versions()
+    out: dict[str, Any] = {}
+    result = runner.run(["aws", "--version"], 60)
+    if result.exit_code == 0 and (line := _first_line(result.stdout, result.stderr)):
+        out["aws_cli"] = line
+        out["aws_cli_source"] = "pinned" if pinned else "sandbox"
+    result = runner.run(["python3", "-c", _CLIENT_LIBS], 60)
+    if result.exit_code == 0:
+        try:
+            libs = json.loads(result.stdout.strip().splitlines()[-1])
+            out.update({k: libs.get(k) for k in ("boto3", "botocore")})
+        except (ValueError, IndexError, AttributeError):
+            pass
+    return out
+
+
+def local_client_versions() -> dict[str, Any]:
+    """``aws --version`` of the operator's CLI, without credentials. Python libraries are
+    not recorded: locally, python is the harness's own, not the customer's."""
+    aws = shutil.which("aws")
+    if aws is None:
+        return {}
+    try:
+        proc = subprocess.run(
+            [aws, "--version"], capture_output=True, text=True, timeout=30, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    line = _first_line(proc.stdout, proc.stderr)
+    if proc.returncode != 0 or not line:
+        return {}
+    return {"aws_cli": line, "aws_cli_source": "local"}
 
 
 def _identity_via(runner: Any) -> TargetIdentity:
