@@ -105,8 +105,10 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 # Rules
 - You act in AWS region {region}. Your credentials are those of an ordinary customer.
 - Tag every resource you create with: {tag_text}.
-  Add the tags in the request that creates the resource (not afterwards): creating a
-  resource without them is denied. If a create request is denied, check this first.
+  Add the tags in the request that creates the resource (not afterwards) when the request
+  accepts tags; the test account may deny some creates without them. If a create request
+  is denied, check this first. When the console or the product creates resources for you
+  without a way to set tags, let it, as a customer would, and tag them afterwards.
   Include the run id ({run_id}) in resource names where names must be unique.{naming}
 - Never do any of the following:
 {_bullets(constraints.get("forbidden_actions"))}
