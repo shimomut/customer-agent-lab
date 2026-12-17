@@ -17,6 +17,8 @@ from pathlib import Path
 import aws_cdk as cdk
 from stack import PlatformStack, deployment_names
 
+from customer_agent_lab.version import full_version
+
 if not os.environ.get("CAL_SKIP_BUNDLE"):
     script = Path(__file__).resolve().parents[2] / "scripts" / "build_runtime_bundle.py"
     # stdout carries the cloud assembly for some CDK commands; build output goes to stderr.
@@ -30,6 +32,7 @@ PlatformStack(
     names["stack"],
     customer_bucket_prefix=app.node.try_get_context("customerBucketPrefix") or "cal",
     deployment=deployment,
+    version=full_version(),
     env=cdk.Environment(
         account=os.environ.get("CDK_DEFAULT_ACCOUNT"),
         region=os.environ.get("CDK_DEFAULT_REGION"),

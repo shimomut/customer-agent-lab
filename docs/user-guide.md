@@ -173,7 +173,13 @@ names the option and where the backend came from:
 | `run` | `--target-profile`, `--platform-profile`, `--bedrock-region`, `--repeat`, `--max-turns`, `--headed`, `--record-video`, `--no-approvals`, `--yes`, `--no-console` | `--profile`, `--region`, `--stack`, `--timeout-minutes`, `--detach` |
 | `cleanup` | `--target-profile` | `--profile`, `--region`, `--stack` |
 
-`status`, `finish`, `fetch`, and `schedule` always use the platform. `tail <run_id>`
+A run on `agentcore` uses the code deployed on the platform, not your CLI's.
+`customer-agent-lab version` prints both (`--version` prints only the CLI's): from a source
+checkout they read `0.0.1+g<commit>`, with `.dirty` for uncommitted changes to the code,
+and it notes when they differ. A platform deployed before this was recorded shows
+`unknown` until its next deploy.
+
+`status`, `finish`, `fetch`, `schedule`, and `version` always use the platform. `tail <run_id>`
 reads a local run's journal when `runs/<run_id>/` holds one, and the platform's copy
 otherwise (`--local` / `--agentcore` to choose).
 
