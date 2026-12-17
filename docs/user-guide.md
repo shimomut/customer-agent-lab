@@ -752,7 +752,9 @@ stacks, and S3 buckets. It also deletes stacks a product console created for the
 fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CLI.
 
 - **Kept on purpose**: CloudWatch Logs log groups that services create for the run. They
-  are evidence for the feature team.
+  are evidence for the feature team. SageMaker lineage entities (contexts, actions,
+  artifacts) that SageMaker creates with the run's tags are listed here too; they cost
+  nothing. Deleted SageMaker projects that the tagging API still returns are skipped.
 - **Reported, not deleted**: untagged resources that look old, and any other resource
   type tagged with the run's `run_id`. The Janitor finds these through the Resource Groups
   Tagging API (for example EBS volumes or security groups the agent created outside a
