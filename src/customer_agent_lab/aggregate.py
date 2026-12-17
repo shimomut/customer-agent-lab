@@ -6,6 +6,10 @@ model, exact category and normalized title do. Code checks the grouping and does
 counting: runs per group, highest severity, confidence (2 or more runs is ``high``, ADR
 0003), and the status against an earlier aggregate (``new``, ``still_open``, and the
 baseline's ``not_seen`` groups).
+
+Findings about the run (test-setup, agent, harness) are grouped apart from the product
+findings and listed in their own section, so a harness defect can be counted across runs
+without being read as a product problem (ADR 0024).
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from customer_agent_lab import config, review
+from customer_agent_lab import categories, config, review
 from customer_agent_lab.evidence import utcnow
 
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
@@ -101,7 +105,10 @@ def load_runs(run_dirs: list[Path]) -> Runs:
             "settings_sha256": manifest["test"]["sha256"],
             "outcome": manifest["outcome"]["status"],
             "goal_achieved": report["goal_achieved"],
-            "findings": len(reviewed.findings),
+            "findings": categories.product_count(reviewed.findings),
+            "run_findings": categories.run_counts(
+                f for f in reviewed.findings if not categories.is_product(f)
+            ),
         }
         if (summary := reviewed.summary()) is not None:
             run["review"] = summary
@@ -109,6 +116,19 @@ def load_runs(run_dirs: list[Path]) -> Runs:
         loaded.items += [Item(f"R{i}:{f['id']}", run_id, f) for f in reviewed.findings]
     assert loaded is not None
     return loaded
+
+
+def load_baseline(path: Path) -> dict[str, Any]:
+    """An earlier aggregate.json. A legacy agent-failure group is read as agent (ADR 0024)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise AggregateError(f"{path} is not JSON: {e}") from e
+    for g in [*data.get("groups", []), *data.get("not_seen", [])]:
+        if g.get("category") in categories.LEGACY:
+            g["category"] = categories.LEGACY[g["category"]]
+    config.validate("aggregate", data, source=str(path))
+    return data
 
 
 def normalize(title: str) -> str:
@@ -184,9 +204,13 @@ def aggregate(
     base_groups = (baseline or {}).get("groups", [])
     if baseline is not None and baseline.get("test") != runs.test:
         raise AggregateError("the baseline is an aggregate of a different test")
-    proposals = _settle(
-        grouper(runs.items, base_groups), runs.items, {g["id"] for g in base_groups}
-    )
+    # Product findings and run findings are grouped apart: never one group of both.
+    proposals: list[Proposal] = []
+    for product in (True, False):
+        items = [i for i in runs.items if categories.is_product(i.finding) is product]
+        base = [g for g in base_groups if categories.is_product(g) is product]
+        if items:
+            proposals += _settle(grouper(items, base), items, {g["id"] for g in base})
     by_key = {i.key: i for i in runs.items}
     order = [r["run_id"] for r in runs.runs]
     groups = []
@@ -194,10 +218,10 @@ def aggregate(
         members = [by_key[k] for k in p.keys]
         run_ids = sorted({m.run_id for m in members}, key=order.index)
         severity = min((m.finding["severity"] for m in members), key=SEVERITY_ORDER.index)
-        categories = [m.finding["category"] for m in members]
+        cats = [m.finding["category"] for m in members]
         group: dict[str, Any] = {
             "title": p.title or members[0].finding["title"],
-            "category": max(set(categories), key=categories.count),
+            "category": max(set(cats), key=cats.count),
             "severity": severity,
             "confidence": _confidence(members, len(run_ids)),
             "runs": run_ids,
@@ -208,7 +232,14 @@ def aggregate(
             if p.baseline_group:
                 group["baseline_group"] = p.baseline_group
         groups.append(group)
-    groups.sort(key=lambda g: (SEVERITY_ORDER.index(g["severity"]), -len(g["runs"]), g["title"]))
+    groups.sort(
+        key=lambda g: (
+            not categories.is_product(g),  # product problems first
+            SEVERITY_ORDER.index(g["severity"]),
+            -len(g["runs"]),
+            g["title"],
+        )
+    )
     for n, g in enumerate(groups, start=1):
         g["id"] = f"G-{n:03d}"
     out: dict[str, Any] = {
@@ -255,8 +286,8 @@ def render(agg: dict[str, Any]) -> str:
         "",
         "## Runs",
         "",
-        "| Run | Outcome | Goal | Findings | Settings | Review |",
-        "|---|---|---|---|---|---|",
+        "| Run | Outcome | Goal | Findings | Setup / agent / harness | Settings | Review |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in agg["runs"]:
         rv = r.get("review")
@@ -265,35 +296,31 @@ def render(agg: dict[str, Any]) -> str:
             if rv
             else ""
         )
+        rf = r.get("run_findings") or {}
+        side = " / ".join(str(rf.get(k, 0)) for k in categories.RUN)
         out.append(
             f"| {r['run_id']} | {r.get('outcome', '')} | {r['goal_achieved']} | "
-            f"{r['findings']} | {r.get('settings_sha256', '')[:12]} | {reviewed} |"
+            f"{r['findings']} | {side} | {r.get('settings_sha256', '')[:12]} | {reviewed} |"
         )
     if len({r.get("settings_sha256") for r in agg["runs"]}) > 1:
         out += ["", "The runs used different settings (see the Settings column)."]
+    product, run_side = categories.split(agg["groups"])
     out += ["", "## Problems", ""]
-    if not agg["groups"]:
-        out.append("No findings in these runs.")
+    if not product:
+        out.append("No product findings in these runs.")
     else:
-        status_col = " Status |" if "baseline" in agg else ""
-        out.append(f"| ID | Severity | Category | Title | Runs | Confidence |{status_col}")
-        out.append("|---|---|---|---|---|---|" + ("---|" if status_col else ""))
-        for g in agg["groups"]:
-            status = f" {g.get('status', '')} |" if status_col else ""
-            title = g["title"].replace("|", "\\|")
-            out.append(
-                f"| {g['id']} | {g['severity']} | {g['category']} | {title} | "
-                f"{len(g['runs'])}/{n} | {g['confidence']} |{status}"
-            )
-        out += ["", "Findings per problem (run: finding ID):", ""]
-        for g in agg["groups"]:
-            refs = ", ".join(
-                f"{f['run_id']}: {f['id']}"
-                + (f" (Judge: {f['judge_severity']})" if "judge_severity" in f else "")
-                + (" (confirmed)" if f.get("confirmed") else "")
-                for f in g["findings"]
-            )
-            out.append(f"- {g['id']}: {refs}")
+        out += _group_table(product, n, "baseline" in agg)
+    if run_side:
+        out += [
+            "",
+            "## Test setup, agent, and harness",
+            "",
+            "Problems with the runs, not the product: gaps in the test's settings or test "
+            "account (test-setup), mistakes of the Customer Agent (agent), and defects of the "
+            "framework's tools (harness). Not counted with the product findings.",
+            "",
+        ]
+        out += _group_table(run_side, n, "baseline" in agg)
     if agg.get("not_seen"):
         out += [
             "",
@@ -305,6 +332,31 @@ def render(agg: dict[str, Any]) -> str:
         ]
         out += [f"- {g['id']}: {g['title']}" for g in agg["not_seen"]]
     return "\n".join(out) + "\n"
+
+
+def _group_table(groups: list[dict[str, Any]], n: int, with_status: bool) -> list[str]:
+    status_col = " Status |" if with_status else ""
+    out = [
+        f"| ID | Severity | Category | Title | Runs | Confidence |{status_col}",
+        "|---|---|---|---|---|---|" + ("---|" if status_col else ""),
+    ]
+    for g in groups:
+        status = f" {g.get('status', '')} |" if status_col else ""
+        title = g["title"].replace("|", "\\|")
+        out.append(
+            f"| {g['id']} | {g['severity']} | {g['category']} | {title} | "
+            f"{len(g['runs'])}/{n} | {g['confidence']} |{status}"
+        )
+    out += ["", "Findings per problem (run: finding ID):", ""]
+    for g in groups:
+        refs = ", ".join(
+            f"{f['run_id']}: {f['id']}"
+            + (f" (Judge: {f['judge_severity']})" if "judge_severity" in f else "")
+            + (" (confirmed)" if f.get("confirmed") else "")
+            for f in g["findings"]
+        )
+        out.append(f"- {g['id']}: {refs}")
+    return out
 
 
 def write(agg: dict[str, Any], out_dir: Path) -> Path:

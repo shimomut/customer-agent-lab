@@ -2,7 +2,9 @@
 
 - Status: accepted; findings are for problems only and confirmed behavior is reported
   apart, `judge` can re-judge with an updated rubric or references, and human
-  confirmation is recorded in `review.yaml` ([ADR 0020](0020-judge-output-and-human-review.md))
+  confirmation is recorded in `review.yaml` ([ADR 0020](0020-judge-output-and-human-review.md));
+  `agent-failure` is replaced by `test-setup`, `agent`, and `harness`, counted apart from
+  product findings, and `goal_achieved` can be `blocked` ([ADR 0024](0024-test-setup-findings.md))
 - Date: 2026-12-09
 
 ## Decisions

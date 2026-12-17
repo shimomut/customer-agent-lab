@@ -215,7 +215,7 @@ customer-agent-lab finish <run_id> --json     # wait, judge, download, clean up
 | `model IDs ... are placeholders` | Set `model` in `lab.yaml`, or pass `--model`. Ask the user for the ID. |
 | `AccessDeniedException` from Bedrock, or the model is not found | The platform profile has no access to that model in that region. Ask the user. |
 | `no guide pages could be loaded`, or the agent can't open a page | A wrong URL, or a host missing from `allowed_domains`. |
-| `approval ... denied` in the journal | No `--approve`, and no terminal. Expected unless the user approved in advance. |
+| `approval ... denied` in the journal | No `--approve`, and no terminal. Expected unless the user approved in advance. The Judge reports it as a `test-setup` finding with `--approve` as the suggested fix; ask the user before re-running with it. |
 | `platform stack ... not found` | `--profile`, `--region`, or `--stack` (or `cloud:` in `lab.yaml`) does not match the deployed platform. |
 | `... only works on the local backend` (or `agentcore`) | The option belongs to the other backend. Check `backend` with `show <dir>`, or pass `--local` / `--agentcore`. |
 | The run ends early with `budget_exhausted` | The limits are too low for the goal: raise `budget` or narrow the charter. |
@@ -225,8 +225,8 @@ costs money.
 
 ## 4. Read the report and decide what is next
 
-`runs/<run_id>/report.md` has a summary, run conditions, findings by severity, finding
-details, confirmed behavior, an exploration log, and an appendix with the evidence and
+`runs/<run_id>/report.md` has a summary, run conditions, product findings by severity,
+finding details, findings about the run (test setup, agent, harness), confirmed behavior, an exploration log, and an appendix with the evidence and
 the cleanup result. `report.json` has the same content as data.
 
 - Summarize for the user: whether the goal was achieved, the critical and high findings,
@@ -235,8 +235,20 @@ the cleanup result. `report.json` has the same content as data.
   match the guide or references) is under *Confirmed behavior*, not in the counts.
 - Critical and high findings are listed under *needs human confirmation*. Say so. The
   Judge can be wrong.
-- `agent-failure` findings are limits of the run, not product bugs. If they dominate,
-  improve the charter or the working method, not the product verdict.
+- `test-setup`, `agent`, and `harness` findings are about the run, not the product, and
+  are not in the product counts. Never report them to the user as product bugs.
+  - `test-setup`: a gap in the test's settings or test account. Each has a suggested fix
+    (`where`: `lab_yaml`, `test_account`, or `cli_option`; `key`; `change`), also in
+    `runs --json` under `suggested_fixes`. Show the user the fix with its evidence and
+    ask. Applying it is the user's decision: do not edit `lab.yaml`, change the test
+    account, or add `--approve` on your own.
+  - `agent`: a mistake of the Customer Agent. If it recurs, suggest a clearer charter or
+    working method.
+  - `harness`: a defect of this framework's tools. Suggest reporting it as an issue.
+- `goal_achieved: blocked` means a setup gap kept the goal from being evaluated. Say that
+  it tells nothing about the product, and lead with the suggested fixes.
+- An older report may say `agent-failure`; it is read as `agent`. Re-judging the run
+  (`judge runs/<run_id>`) classifies it again.
 - A single run gives at most medium confidence. Suggest a re-run (`--repeat N`) when a
   finding needs confirmation, or after the user changes the charter. Then
   `customer-agent-lab aggregate runs/<id> runs/<id> ...` groups the findings: problems

@@ -23,13 +23,20 @@ is whether the guide told the customer what to do.
 | ux | The product works as documented but is confusing. |
 | security | The guide leads to exposing data or permissions. |
 | cost | The guide leads to cost the customer would not expect, or does not mention it. |
-| agent-failure | The agent missed what the guide does say (search the guide before deciding). |
+| test-setup | The test's settings or test account stopped the customer, not the guide: a site missing from `allowed_domains`, a denied approval, a missing permission or test detail. Give a `suggested_fix`. |
+| agent | The agent missed what the guide does say (search the guide before deciding). |
+| harness | A tool of the test framework failed (a tool error, a page that could not be loaded or parsed), not the product. |
+
+test-setup, agent, and harness findings are about the run, not the product. They are
+listed apart and not counted with the product findings (ADR 0024). If a test-setup gap
+kept the goal from being evaluated, set goal_achieved to blocked.
 
 Client-side errors from an old client are run conditions, not product findings. When the
 AWS CLI or an SDK rejects a documented request before sending it (for example
 `ParamValidation` or `Unknown parameter`), or shows a response member as unknown, check
 the client versions of the run. If the client is older than the feature, do not report a
-bug or documentation finding; mention it as agent-failure if it cost the customer time.
+bug or documentation finding; if it cost the customer time, report it as test-setup with
+a suggested_fix for `target.aws_cli` in lab_yaml.
 
 ## Assessment: doc_coverage
 

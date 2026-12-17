@@ -102,8 +102,10 @@
       "enum": [
         "yes",
         "partially",
-        "no"
-      ]
+        "no",
+        "blocked"
+      ],
+      "description": "blocked: a gap in the test's setup (a test-setup finding) kept the goal from being evaluated; goal_assessment says how far the customer got (ADR 0024)."
     },
     "goal_assessment": {
       "type": "string"
@@ -211,6 +213,7 @@
         },
         "agent_failures": {
           "type": "array",
+          "description": "Failures on the run's side (setup, the Customer Agent, or its tools), as the Judge saw them in the evidence.",
           "items": {
             "type": "string"
           }

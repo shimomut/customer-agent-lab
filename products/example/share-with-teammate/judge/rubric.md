@@ -22,4 +22,5 @@ of a test plan.
 
 ## Categories
 
-bug, documentation, ux, security, cost, agent-failure (as in the built-in rubric).
+bug, documentation, ux, security, cost, and the run categories test-setup, agent, and
+harness (as in the built-in rubric).

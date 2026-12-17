@@ -5,11 +5,29 @@ from __future__ import annotations
 from functools import cache
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
-Category = Literal["bug", "documentation", "ux", "security", "cost", "agent-failure"]
+# Product categories, then run categories (ADR 0024; customer_agent_lab.categories).
+Category = Literal[
+    "bug", "documentation", "ux", "security", "cost", "test-setup", "agent", "harness"
+]
 SEVERITY_ORDER: tuple[Severity, ...] = ("critical", "high", "medium", "low", "info")
+
+
+class SuggestedFix(BaseModel):
+    """For a test-setup finding: what the user could change in the test (ADR 0024)."""
+
+    where: Literal["lab_yaml", "test_account", "cli_option"] = Field(
+        description="lab_yaml: a lab.yaml setting; test_account: the test account, for "
+        "example the customer role's permissions; cli_option: an option of run."
+    )
+    key: str = Field(
+        min_length=1,
+        description="The setting, permission, or option, for example "
+        "allowed_domains, s3:PutObject, or --approve.",
+    )
+    change: str = Field(min_length=1, description="The change, in words.")
 
 
 class JudgedFinding(BaseModel):
@@ -26,6 +44,17 @@ class JudgedFinding(BaseModel):
     confidence: Literal["medium", "low"] = Field(
         description="medium if the evidence clearly shows it; low if it is an inference."
     )
+    suggested_fix: SuggestedFix | None = Field(
+        default=None, description="Required for test-setup findings; leave empty otherwise."
+    )
+
+    @model_validator(mode="after")
+    def _fix_for_setup(self) -> JudgedFinding:
+        if self.category == "test-setup" and self.suggested_fix is None:
+            raise ValueError("a test-setup finding needs a suggested_fix")
+        if self.category != "test-setup":
+            self.suggested_fix = None
+        return self
 
 
 class ValueAssessment(BaseModel):
@@ -54,8 +83,13 @@ class Exploration(BaseModel):
 
 
 class JudgeVerdict(BaseModel):
-    goal_achieved: Literal["yes", "partially", "no"]
-    goal_assessment: str = Field(description="Reasoning for goal_achieved, citing evidence #s.")
+    goal_achieved: Literal["yes", "partially", "no", "blocked"] = Field(
+        description="blocked: a test-setup gap kept the goal from being evaluated."
+    )
+    goal_assessment: str = Field(
+        description="Reasoning for goal_achieved, citing evidence #s. When blocked, how far "
+        "the customer got before the block."
+    )
     value_assessment: list[ValueAssessment] = Field(default_factory=list)
     findings: list[JudgedFinding] = Field(
         default_factory=list, description="Problems only. Behavior that worked goes elsewhere."
@@ -65,6 +99,14 @@ class JudgeVerdict(BaseModel):
         description="Other behavior shown to work as the guide, charter, or references say.",
     )
     exploration: Exploration = Field(default_factory=Exploration)
+
+    @model_validator(mode="after")
+    def _blocked_needs_setup(self) -> JudgeVerdict:
+        if self.goal_achieved == "blocked" and not any(
+            f.category == "test-setup" for f in self.findings
+        ):
+            raise ValueError("goal_achieved blocked needs a test-setup finding naming the gap")
+        return self
 
 
 # --- purpose-specific assessments (ADR 0016) ---------------------------------------------

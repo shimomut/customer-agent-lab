@@ -523,35 +523,58 @@ working method, or inside the workspace); `validate` and `run` reject that.
 
 ## Reading the report
 
-`report.md` has seven sections:
+`report.md` has eight sections:
 
-1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
-   findings by severity, elapsed time, and model usage. Critical and high findings are
+1. **Summary**: whether the Judge thinks the goal was achieved (`yes`, `partially`, `no`,
+   or `blocked`), the agent's own outcome, product findings by severity, findings about
+   the run by category, elapsed time, and model usage. Critical and high findings are
    listed under *needs human confirmation*. Confirm them before acting on them.
 2. **Run conditions**: the test, its merged settings and guide versions (sha256), models,
    rubric and its source, Judge references, region, stage, backend, and the client
    versions the agent's commands ran with (`aws --version`; boto3 and botocore in the
    sandbox; see `target.aws_cli`). The settings
    themselves are in `inputs/lab.yaml`, and `inputs/sources.json` lists the files merged.
-3. **Findings**, ordered by severity. Findings are problems only.
+3. **Findings** about the product, ordered by severity. Findings are problems only.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,
    and a recommendation.
-5. **Confirmed behavior**: for each promised value, whether the customer experienced it,
+5. **Test setup, agent, and harness**: findings about the run, not the product, with
+   their details and the suggested fixes of `test-setup` findings (see below).
+6. **Confirmed behavior**: for each promised value, whether the customer experienced it,
    and other behavior the evidence shows working as the guide, the charter, or the Judge
    references say (for example measured values that match). These are not findings and
    are not counted by severity.
-6. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
-   documentation gaps, and agent-side failures.
-7. **Appendix**: the evidence list.
+7. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
+   documentation gaps, and failures on the run's side.
+8. **Appendix**: the evidence list.
 
 Notes:
 
-- `agent-failure` findings come from the agent or its tools, not the product. Read them
-  as limits of this run, not as product bugs.
+- Three categories are about the run, not the product
+  ([ADR 0024](decisions/0024-test-setup-findings.md)). They are not counted with the
+  product findings, in the report, `runs`, or `aggregate`:
+
+  | Category | Meaning | What to do |
+  |---|---|---|
+  | `test-setup` | A gap in the test's settings or test account: a site missing from `allowed_domains`, a permission the goal needs but the customer's role lacks (in a `permission` test, outside the actions it probes), information the charter or guide should have given, a denied approval | Read the suggested fix, decide, and change the test yourself |
+  | `agent` | A mistake of the Customer Agent: it misread the guide or skipped a step | Re-run; if it recurs, improve the charter or the working method |
+  | `harness` | A defect of the framework's tools (a tool error, a page that could not be loaded) | Report it as an issue of this repository |
+
+- Each `test-setup` finding has a **suggested fix**: where (`lab_yaml`, `test_account`,
+  or `cli_option`), the key (for example `allowed_domains`, an IAM action, or
+  `--approve`), and the change, backed by the finding's evidence. Nothing applies it
+  automatically. Fix the test, then run it again.
+- `blocked` means a gap in the test setup kept the goal from being evaluated. It says
+  nothing about the product. The goal assessment says how far the customer got first.
+- Reports judged before the split use `agent-failure`. They are read as `agent` and
+  marked *judged as agent-failure*; re-judge the run (`judge runs/<run_id>`) to classify
+  them as `test-setup`, `agent`, or `harness`.
 - A single run gives at most `medium` confidence. Re-run (`repeat`, `--repeat`) to see
   whether a finding recurs.
-- `customer-agent-lab runs` lists local runs with their outcome, findings by severity,
-  and cleanup result (`--json` for data).
+- `customer-agent-lab runs` lists local runs with their outcome, product findings by
+  severity, findings about the run (`run:test-setup:1,...`), and cleanup result. With
+  `--json`, each run has `findings` (product, by severity), `run_findings` (by
+  category), and `suggested_fixes` (finding, title, `where`, `key`, `change`,
+  `evidence`).
 - `customer-agent-lab judge runs/<run_id>` re-judges a run with the inputs it ran with.
   `report` re-renders `report.md` without a model.
 - After you change the rubric or a reference (for example "this behavior is expected"),
@@ -636,6 +659,11 @@ customer-agent-lab aggregate runs/<new_1> runs/<new_2> --baseline <earlier>/aggr
   groups by exact category and title instead.
 - Each problem shows the runs it appeared in (`2/3`) and its highest severity. A problem
   found in 2 or more runs gets `high` confidence.
+- Findings about the run (`test-setup`, `agent`, `harness`) are grouped apart from the
+  product findings and listed under *Test setup, agent, and harness*, so you can see how
+  often the same harness defect or setup gap recurs. Each run's product `findings` count
+  leaves them out; `run_findings` counts them by category. A baseline from before the
+  split may say `agent-failure`; it is read as `agent`.
 - With `--baseline`, each problem is `new` or `still_open`, and earlier problems that did
   not show up are listed as *not seen*. Not seeing a problem is not proof it is fixed.
 - Output: `aggregate.json` and `aggregate.md` in `runs/aggregates/<test>-<time>/` (or

@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from customer_agent_lab import config
+from customer_agent_lab import categories, config
 from customer_agent_lab import review as review_mod
 from customer_agent_lab.agents.judge.models import SEVERITY_ORDER
 
@@ -19,7 +19,7 @@ NOTE_LABELS = {
     "stuck": "Stuck",
     "guess": "Guessed beyond the guide",
     "doc_gap": "Documentation gap (claimed by the agent)",
-    "agent_failure": "Agent-side failure",
+    "agent_failure": "Tool or agent failure (claimed by the agent)",
     "observation": "Observation",
     "progress": "Progress",
     "section": "Workshop section",
@@ -65,6 +65,20 @@ def _sev(f: dict[str, Any]) -> str:
     return f["severity"]
 
 
+def _cat(f: dict[str, Any]) -> str:
+    """A finding's category, marked when it was read from a legacy one (ADR 0024)."""
+    if legacy := f.get("legacy_category"):
+        return f"{f['category']} (judged as {legacy})"
+    return f["category"]
+
+
+FIX_WHERE = {"lab_yaml": "lab.yaml", "test_account": "test account", "cli_option": "run option"}
+
+GOAL_NOTES = {
+    "blocked": " (a gap in the test setup kept the goal from being evaluated; see section 5)",
+}
+
+
 def render(
     manifest: dict[str, Any],
     report: dict[str, Any],
@@ -72,7 +86,7 @@ def render(
     review: dict[str, Any] | None = None,
 ) -> str:
     rv = review_mod.apply(report, review)  # report.json itself stays the Judge's output
-    findings = rv.findings
+    findings, run_findings = categories.split(rv.findings)  # product, run (ADR 0024)
     needs_confirmation = rv.needs_human_confirmation
     counts = Counter(f["severity"] for f in findings)
     cond = manifest["conditions"]
@@ -89,11 +103,19 @@ def render(
     w("")
     w("| | |")
     w("|---|---|")
-    w(f"| Goal achieved (Judge) | **{report['goal_achieved']}** |")
+    goal = report["goal_achieved"]
+    w(f"| Goal achieved (Judge) | **{goal}**{GOAL_NOTES.get(goal, '')} |")
     w(f"| Outcome reported by the agent | {manifest['outcome']['status']} |")
     sev = ", ".join(f"{s}: {counts.get(s, 0)}" for s in SEVERITY_ORDER)
     label = "Findings (as reviewed)" if review is not None else "Findings"
     w(f"| {label} | {len(findings)} ({sev}) |")
+    if run_findings:
+        by_cat = categories.run_counts(run_findings)
+        w(
+            f"| Test setup, agent, harness | {len(run_findings)} ("
+            + ", ".join(f"{k}: {v}" for k, v in by_cat.items())
+            + "), not counted above |"
+        )
     if (summary := rv.summary()) is not None:
         w(f"| Human review | {_review_line(summary)} |")
     if values := report.get("value_assessment"):
@@ -153,67 +175,47 @@ def render(
     if assessment := report.get("assessment"):
         _render_assessment(w, assessment)
 
-    # 3. Findings list
+    # 3. Findings list (product findings only)
     w("## 3. Findings")
     w("")
     if findings:
         w("| ID | Severity | Category | Title |")
         w("|---|---|---|---|")
         for f in findings:
-            w(
-                f"| [{f['id']}](#{f['id'].lower()}) | {_sev(f)} | {f['category']} | "
-                f"{_cell(f['title'])} |"
-            )
+            w(f"| [{f['id']}](#{f['id'].lower()}) | {_sev(f)} | {_cat(f)} | {_cell(f['title'])} |")
     else:
         w("No findings.")
+    if run_findings:
+        w("")
+        w(
+            f"{len(run_findings)} finding(s) about the run itself (test setup, agent, harness) "
+            "are in section 5."
+        )
     w("")
 
     # 4. Details
     w("## 4. Finding details")
     w("")
     for f in findings:
-        w(f"### {f['id']}")
-        w("")
-        w(f"**{f['title']}**")
-        w("")
-        confirm = " · needs human confirmation" if f["id"] in needs_confirmation else ""
-        w(
-            f"- Severity: {_sev(f)} · Category: {f['category']} · "
-            f"Confidence: {f.get('confidence', 'n/a')}{confirm}"
-        )
-        if r := f.get("review"):
-            what = "confirmed" if r.get("confirmed") else "reviewed"
-            note = f": {r['note']}" if r.get("note") else ""
-            w(f"- Review: {what} by {r['reviewer']} ({r['reviewed_at']}){note}")
-        w(f"- Goal impact: {f['goal_impact']}")
-        if f.get("guide_reference"):
-            w(f"- Guide reference: {f['guide_reference']}")
-        if f.get("expected"):
-            w(f"- Expected: {f['expected']}")
-        w(f"- Actual: {f['actual']}")
-        if f.get("steps_to_reproduce"):
-            w("- Steps to reproduce:")
-            for i, step in enumerate(f["steps_to_reproduce"], 1):
-                w(f"  {i}. {step}")
-        w("- Evidence: " + ", ".join(f"`{e}`" for e in f["evidence"]))
-        if f.get("recommendation"):
-            w(f"- Recommendation: {f['recommendation']}")
-        w("")
+        _render_details(w, f, needs_confirmation)
+
+    # 5. Test setup, agent, and harness: about the run, not the product (ADR 0024)
+    _render_run_findings(w, run_findings, needs_confirmation)
 
     if rv.dismissed or rv.not_applied:
         _render_dismissed(w, rv)
 
-    # 5. Confirmed behavior: not findings, not counted by severity (ADR 0020)
+    # 6. Confirmed behavior: not findings, not counted by severity (ADR 0020)
     _render_confirmed(w, report)
 
-    # 6. Exploration log
-    w("## 6. Exploration log")
+    # 7. Exploration log
+    w("## 7. Exploration log")
     w("")
     exp = report.get("exploration") or {}
     for key, label in (
         ("stuck_points", "Stuck points"),
         ("guesses_beyond_guide", "Guesses beyond the guide"),
-        ("agent_failures", "Agent-side failures"),
+        ("agent_failures", "Failures on the run's side"),
     ):
         w(f"**{label}** (Judge): " + ("" if exp.get(key) else "none"))
         for x in exp.get(key) or []:
@@ -234,8 +236,8 @@ def render(
         w("none")
     w("")
 
-    # 7. Appendix
-    w("## 7. Appendix: evidence")
+    # 8. Appendix
+    w("## 8. Appendix: evidence")
     w("")
     w("| # | Kind | Summary | File |")
     w("|---|---|---|---|")
@@ -248,6 +250,85 @@ def render(
     if janitor is not None:
         _render_cleanup(w, janitor)
     return "\n".join(out)
+
+
+def _render_details(w: Any, f: dict[str, Any], needs_confirmation: list[str]) -> None:
+    """One finding's details, under its own heading (the ID is the anchor)."""
+    w(f"### {f['id']}")
+    w("")
+    w(f"**{f['title']}**")
+    w("")
+    confirm = " · needs human confirmation" if f["id"] in needs_confirmation else ""
+    w(
+        f"- Severity: {_sev(f)} · Category: {_cat(f)} · "
+        f"Confidence: {f.get('confidence', 'n/a')}{confirm}"
+    )
+    if r := f.get("review"):
+        what = "confirmed" if r.get("confirmed") else "reviewed"
+        note = f": {r['note']}" if r.get("note") else ""
+        w(f"- Review: {what} by {r['reviewer']} ({r['reviewed_at']}){note}")
+    w(f"- Goal impact: {f['goal_impact']}")
+    if f.get("guide_reference"):
+        w(f"- Guide reference: {f['guide_reference']}")
+    if f.get("expected"):
+        w(f"- Expected: {f['expected']}")
+    w(f"- Actual: {f['actual']}")
+    if f.get("steps_to_reproduce"):
+        w("- Steps to reproduce:")
+        for i, step in enumerate(f["steps_to_reproduce"], 1):
+            w(f"  {i}. {step}")
+    w("- Evidence: " + ", ".join(f"`{e}`" for e in f["evidence"]))
+    if f.get("recommendation"):
+        w(f"- Recommendation: {f['recommendation']}")
+    if fix := f.get("suggested_fix"):
+        w(
+            f"- Suggested fix ({FIX_WHERE.get(fix['where'], fix['where'])}): "
+            f"`{fix['key']}`: {fix['change']}"
+        )
+    w("")
+
+
+def _render_run_findings(
+    w: Any, findings: list[dict[str, Any]], needs_confirmation: list[str]
+) -> None:
+    """test-setup, agent, and harness findings: about the run, not the product (ADR 0024)."""
+    w("## 5. Test setup, agent, and harness")
+    w("")
+    if not findings:
+        w("None.")
+        w("")
+        return
+    w(
+        "These findings are about the run, not the product: gaps in the test's settings or "
+        "test account (test-setup), mistakes of the Customer Agent (agent), and defects of "
+        "the framework's tools (harness). They are not counted with the product findings."
+    )
+    w("")
+    w("| ID | Severity | Category | Title |")
+    w("|---|---|---|---|")
+    for f in findings:
+        w(f"| [{f['id']}](#{f['id'].lower()}) | {_sev(f)} | {_cat(f)} | {_cell(f['title'])} |")
+    w("")
+    if fixes := categories.suggested_fixes(findings):
+        w("**Suggested fixes** (the Judge's suggestion; applying one is your decision):")
+        w("")
+        w("| Finding | Where | Key | Change |")
+        w("|---|---|---|---|")
+        for x in fixes:
+            w(
+                f"| {x['finding']} | {FIX_WHERE.get(x['where'], x['where'])} | "
+                f"`{_cell(x['key'])}` | {_cell(x['change'])} |"
+            )
+        w("")
+    if any("legacy_category" in f for f in findings):
+        w(
+            "Findings marked *judged as agent-failure* come from a report judged before the "
+            "split into test-setup, agent, and harness. Re-judge the run "
+            "(`judge runs/<run_id>`) to classify them again."
+        )
+        w("")
+    for f in findings:
+        _render_details(w, f, needs_confirmation)
 
 
 def _review_line(s: dict[str, Any]) -> str:
@@ -309,7 +390,7 @@ def _rejudge_line(report: dict[str, Any]) -> str:
 
 def _render_confirmed(w: Any, report: dict[str, Any]) -> None:
     """Promised values (value_assessment) and other confirmations from the Judge."""
-    w("## 5. Confirmed behavior")
+    w("## 6. Confirmed behavior")
     w("")
     values = report.get("value_assessment") or []
     confirmations = report.get("confirmations") or []
