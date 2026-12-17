@@ -231,6 +231,11 @@ the cleanup result. `report.json` has the same content as data.
   to re-judge with the new files instead of running again. Never edit files under
   `runs/<run_id>/inputs/` or `evidence/`. The earlier report is kept as
   `report.<judged_at>.json`.
+- When the user decides on a finding (wrong severity, expected behavior, confirmed),
+  record it with `customer-agent-lab review runs/<run_id> <F-id> --severity <s>`,
+  `--dismiss "<reason>"`, `--confirm`, or `--note "<text>"`, using the user's own words
+  for the reason. Never edit `report.json`. `runs --json` and `aggregate` then use the
+  reviewed severities.
 - Check the *Cleanup* section. Leftovers need the user to check the test account.
 - Evidence may contain names the user considers private. Remind them to review it before
   sharing.

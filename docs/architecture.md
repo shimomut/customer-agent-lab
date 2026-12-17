@@ -89,6 +89,9 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 and `inputs/` and `evidence/` are never changed. Findings are problems only; promised values and other confirmations (`value_assessment`,
 `confirmations`) are rendered apart and not counted by severity
 ([ADR 0020](decisions/0020-judge-output-and-human-review.md)).
+A person's decisions on the findings go to `review.yaml` (`schemas/review.schema.json`,
+`review.py`); `report.py`, `runlist.py`, and `aggregate.py` apply it on top of
+`report.json`, which stays the Judge's output.
 
 ## Cloud (M3)
 

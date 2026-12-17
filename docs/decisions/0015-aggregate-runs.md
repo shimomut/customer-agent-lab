@@ -1,6 +1,7 @@
 # 0015: Aggregating repeated runs (M6)
 
-- Status: proposed
+- Status: proposed; aggregates use the severities and confirmations of each run's
+  `review.yaml` and leave dismissed findings out ([ADR 0020](0020-judge-output-and-human-review.md))
 - Date: 2026-12-16
 - Issue: #21
 

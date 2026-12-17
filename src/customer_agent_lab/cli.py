@@ -609,8 +609,34 @@ def _report(args: argparse.Namespace) -> int:
             print(f"error: {run_dir} has not been judged yet (run `judge` first)", file=sys.stderr)
             status = 1
             continue
-        print(f"report: {write_report(run_dir)}")
+        try:
+            print(f"report: {write_report(run_dir)}")
+        except (config.ValidationError, OSError) as e:
+            print(f"error: {run_dir}: {e}", file=sys.stderr)
+            status = 1
     return status
+
+
+def _review(args: argparse.Namespace) -> int:
+    from customer_agent_lab import review
+    from customer_agent_lab.report import write_report
+
+    try:
+        review.record(
+            args.run_dir,
+            args.finding,
+            reviewer=args.reviewer or review.default_reviewer(),
+            severity=args.severity,
+            dismiss=args.dismiss,
+            confirm=args.confirm,
+            note=args.note,
+        )
+        print(f"review: {args.run_dir / review.FILE_NAME}")
+        print(f"report: {write_report(args.run_dir)}")
+    except (review.ReviewError, config.ValidationError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _cloud(args: argparse.Namespace) -> int:
@@ -913,6 +939,16 @@ def main(argv: list[str] | None = None) -> int:
     p_agg.add_argument("--runs-dir", type=Path)
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
+    p_review = sub.add_parser(
+        "review", help="record a human decision on a finding in review.yaml (ADR 0020)"
+    )
+    p_review.add_argument("run_dir", type=Path)
+    p_review.add_argument("finding", help="finding ID in report.json, e.g. F-001")
+    p_review.add_argument("--severity", choices=["critical", "high", "medium", "low", "info"])
+    p_review.add_argument("--dismiss", metavar="REASON", help="not a problem, and why")
+    p_review.add_argument("--confirm", action="store_true", help="a person confirmed it")
+    p_review.add_argument("--note", help="a note shown with the finding")
+    p_review.add_argument("--reviewer", help="default: $CAL_REVIEWER, else the login name")
 
     p_cloud = sub.add_parser("cloud", help="run on Amazon Bedrock AgentCore (deployed platform)")
     p_cloud.add_argument("--profile", help="AWS profile for the platform account")
@@ -1066,6 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "review":
+        return _review(args)
     if args.command == "aggregate":
         return _aggregate(args)
     if args.command == "fixtures":

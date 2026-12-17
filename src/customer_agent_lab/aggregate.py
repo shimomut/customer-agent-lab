@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from customer_agent_lab import config
+from customer_agent_lab import config, review
 from customer_agent_lab.evidence import utcnow
 
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
@@ -81,6 +81,8 @@ def load_runs(run_dirs: list[Path]) -> Runs:
             raise AggregateError(f"{d} has not been judged (no report.json)")
         manifest = config.load("manifest", d / "manifest.json")
         report = config.load("report", d / "report.json")
+        # A person's review (review.yaml, ADR 0020): reviewed severities, no dismissed ones.
+        reviewed = review.apply(report, review.load(d))
         run_id = manifest["run_id"]
         if run_id in seen:
             raise AggregateError(f"run {run_id} is given twice")
@@ -93,17 +95,18 @@ def load_runs(run_dirs: list[Path]) -> Runs:
                 f"{d} is a run of {test['product']}/{test['name']}, not "
                 f"{loaded.test['product']}/{loaded.test['name']}"
             )
-        loaded.runs.append(
-            {
-                "run_id": run_id,
-                "started_at": manifest.get("started_at", ""),
-                "settings_sha256": manifest["test"]["sha256"],
-                "outcome": manifest["outcome"]["status"],
-                "goal_achieved": report["goal_achieved"],
-                "findings": len(report["findings"]),
-            }
-        )
-        loaded.items += [Item(f"R{i}:{f['id']}", run_id, f) for f in report["findings"]]
+        run = {
+            "run_id": run_id,
+            "started_at": manifest.get("started_at", ""),
+            "settings_sha256": manifest["test"]["sha256"],
+            "outcome": manifest["outcome"]["status"],
+            "goal_achieved": report["goal_achieved"],
+            "findings": len(reviewed.findings),
+        }
+        if (summary := reviewed.summary()) is not None:
+            run["review"] = summary
+        loaded.runs.append(run)
+        loaded.items += [Item(f"R{i}:{f['id']}", run_id, f) for f in reviewed.findings]
     assert loaded is not None
     return loaded
 
@@ -148,14 +151,28 @@ def _settle(proposals: list[Proposal], items: list[Item], baseline_ids: set[str]
     return out
 
 
+def _confirmed(item: Item) -> bool:
+    return bool((item.finding.get("review") or {}).get("confirmed"))
+
+
 def _confidence(members: list[Item], run_count: int) -> str:
-    if run_count >= RECURRENCE_FOR_HIGH:
+    # high: recurrence across runs, or a person confirmed it (ADR 0003, ADR 0020)
+    if run_count >= RECURRENCE_FOR_HIGH or any(_confirmed(m) for m in members):
         return "high"
     best = min(
         (CONFIDENCE_ORDER.index(m.finding.get("confidence", "medium")) for m in members),
         default=1,
     )
     return CONFIDENCE_ORDER[max(best, 1)]  # a single run is at most medium (ADR 0003)
+
+
+def _member(m: Item) -> dict[str, Any]:
+    out: dict[str, Any] = {"run_id": m.run_id, "id": m.finding["id"]}
+    if "judge_severity" in m.finding:
+        out["judge_severity"] = m.finding["judge_severity"]
+    if _confirmed(m):
+        out["confirmed"] = True
+    return out
 
 
 def aggregate(
@@ -184,7 +201,7 @@ def aggregate(
             "severity": severity,
             "confidence": _confidence(members, len(run_ids)),
             "runs": run_ids,
-            "findings": [{"run_id": m.run_id, "id": m.finding["id"]} for m in members],
+            "findings": [_member(m) for m in members],
         }
         if baseline is not None:
             group["status"] = "still_open" if p.baseline_group else "new"
@@ -198,6 +215,7 @@ def aggregate(
         "test": runs.test,
         "aggregated_at": utcnow(),
         "grouping": grouping,
+        "severities": "reviewed" if any("review" in r for r in runs.runs) else "judge",
         "runs": runs.runs,
         "groups": [{"id": g.pop("id"), **g} for g in groups],
     }
@@ -222,6 +240,12 @@ def render(agg: dict[str, Any]) -> str:
     method = agg["grouping"]["method"]
     how = f"model {agg['grouping'].get('model')}" if method == "model" else "category and title"
     out.append(f"{n} run(s), aggregated {agg['aggregated_at']}; grouped by {how}.")
+    if agg.get("severities") == "reviewed":
+        k = sum(1 for r in agg["runs"] if "review" in r)
+        out.append(
+            f"Severities are as reviewed by a person for {k} of {n} run(s) (review.yaml); "
+            "dismissed findings are left out."
+        )
     if "baseline" in agg:
         out.append(
             f"Compared with the aggregate of {len(agg['baseline']['runs'])} run(s) from "
@@ -231,13 +255,19 @@ def render(agg: dict[str, Any]) -> str:
         "",
         "## Runs",
         "",
-        "| Run | Outcome | Goal | Findings | Settings |",
-        "|---|---|---|---|---|",
+        "| Run | Outcome | Goal | Findings | Settings | Review |",
+        "|---|---|---|---|---|---|",
     ]
     for r in agg["runs"]:
+        rv = r.get("review")
+        reviewed = (
+            f"{rv['reviewer']}: {rv['severity_changed']} changed, {rv['dismissed']} dismissed"
+            if rv
+            else ""
+        )
         out.append(
             f"| {r['run_id']} | {r.get('outcome', '')} | {r['goal_achieved']} | "
-            f"{r['findings']} | {r.get('settings_sha256', '')[:12]} |"
+            f"{r['findings']} | {r.get('settings_sha256', '')[:12]} | {reviewed} |"
         )
     if len({r.get("settings_sha256") for r in agg["runs"]}) > 1:
         out += ["", "The runs used different settings (see the Settings column)."]
@@ -257,7 +287,12 @@ def render(agg: dict[str, Any]) -> str:
             )
         out += ["", "Findings per problem (run: finding ID):", ""]
         for g in agg["groups"]:
-            refs = ", ".join(f"{f['run_id']}: {f['id']}" for f in g["findings"])
+            refs = ", ".join(
+                f"{f['run_id']}: {f['id']}"
+                + (f" (Judge: {f['judge_severity']})" if "judge_severity" in f else "")
+                + (" (confirmed)" if f.get("confirmed") else "")
+                for f in g["findings"]
+            )
             out.append(f"- {g['id']}: {refs}")
     if agg.get("not_seen"):
         out += [

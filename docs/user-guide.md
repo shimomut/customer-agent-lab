@@ -491,6 +491,51 @@ Notes:
 - Review evidence before sharing it. Account IDs are masked by default and credentials
   always are, but screenshots can still show names you consider private.
 
+## Reviewing findings
+
+The Judge can be wrong. Record your decisions in `runs/<run_id>/review.yaml` instead of
+editing `report.json`, which stays the Judge's output
+([ADR 0020](decisions/0020-judge-output-and-human-review.md)):
+
+```bash
+customer-agent-lab review runs/<run_id> F-002 --dismiss "Expected: the guide says so"
+customer-agent-lab review runs/<run_id> F-001 --severity low --note "Workaround is documented"
+customer-agent-lab review runs/<run_id> F-003 --confirm
+```
+
+Each command adds or replaces the entry for one finding and re-renders `report.md`.
+`--reviewer` names you (default: `$CAL_REVIEWER`, else your login name). You can also
+write the file by hand (`customer-agent-lab schema review` prints its schema):
+
+```yaml
+reviewer: <your-name>
+reviewed_at: "2026-12-16T09:00:00Z"
+findings:
+  - id: F-001
+    title: Share link expires too soon   # optional; see below
+    severity: low
+    note: The workaround is in the guide.
+  - id: F-002
+    dismissed: true
+    reason: Expected behavior.
+  - id: F-003
+    confirmed: true
+```
+
+- `report` (and `judge`, `cleanup`) render the review into `report.md`: findings are
+  counted with the reviewed severities, a changed severity shows the Judge's next to it,
+  and dismissed findings move to *Dismissed findings* with the reason. A confirmed
+  finding no longer needs human confirmation.
+- `runs --json` counts findings with the reviewed severities and says so
+  (`"severities": "reviewed"`, with the Judge's counts in `findings_judge`). `aggregate`
+  leaves dismissed findings out, uses the reviewed severities, and gives a problem with a
+  confirmed finding `high` confidence.
+- Finding IDs are assigned each time a run is judged. An entry with a `title` applies only
+  while the finding with that ID still has that title. An entry without one applies only
+  to the report named by its `judged_at`, or to the current report if it has none. The
+  `review` command writes both. After a re-judge, entries that no longer match are listed
+  under *Review entries not applied*, not applied to another finding.
+
 ## Aggregating repeated runs
 
 One run gives at most `medium` confidence. Run a test several times (`--repeat N`, or a

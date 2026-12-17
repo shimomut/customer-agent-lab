@@ -99,7 +99,10 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 - A single run gives at most `medium` confidence. `high` confidence requires a finding to
   recur across runs or to be confirmed by a human.
 - A human should confirm critical and high findings before they are final, to guard
-  against Judge mistakes.
+  against Judge mistakes. The person records that, and any severity change or dismissal,
+  in the run's `review.yaml`. The report, `runs`, and `aggregate` apply it; the Judge's
+  `report.json` is never edited
+  ([ADR 0020](decisions/0020-judge-output-and-human-review.md)).
 
 ## Report structure
 
@@ -133,6 +136,7 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 | Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |
 | Fault | A condition the harness injects during a run, hidden from the Customer Agent (ADR 0011) |
 | Run inputs | The merged settings and every file they name, copied into `runs/<run_id>/inputs/` |
+| Review | A person's decisions on a run's findings (`review.yaml`): severity changes, dismissals, confirmations; `report.json` stays the Judge's output (ADR 0020) |
 | Aggregate | Findings of repeated runs of one test, grouped by problem with recurrence counts (ADR 0015) |
 | Platform, Deployment | The deployed AgentCore stack; a named copy of it (ADR 0005, 0012) |
 | Platform account, Test account | Where the platform runs; where the customer acts (ADR 0006, 0007) |

@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-SEVERITIES = ("critical", "high", "medium", "low", "info")
+from customer_agent_lab import config, review
+
+SEVERITIES = review.SEVERITY_ORDER
 
 
 def _read(path: Path) -> dict[str, Any] | None:
@@ -34,16 +36,26 @@ def summarize(run_dir: Path) -> dict[str, Any]:
     )
     report = _read(run_dir / "report.json")
     if report is not None:
-        counts = dict.fromkeys(SEVERITIES, 0)
-        for f in report.get("findings", []):
-            counts[f.get("severity", "info")] = counts.get(f.get("severity", "info"), 0) + 1
+        # Severities as a person reviewed them (review.yaml, ADR 0020), else the Judge's.
+        try:
+            decisions = review.load(run_dir)
+        except (config.ValidationError, OSError) as e:
+            decisions = None  # an unreadable review.yaml: the Judge's severities, and say so
+            out["review"] = {"error": str(e)}
+        reviewed = review.apply(
+            {"findings": [], "needs_human_confirmation": [], **report}, decisions
+        )
         out.update(
             state="judged",
             goal_achieved=report.get("goal_achieved"),
-            findings=counts,
-            needs_human_confirmation=len(report.get("needs_human_confirmation") or []),
+            findings=review.counts(reviewed.findings),
+            severities="reviewed" if reviewed.review is not None else "judge",
+            needs_human_confirmation=len(reviewed.needs_human_confirmation),
             report=str(run_dir / "report.md"),
         )
+        if (summary := reviewed.summary()) is not None:
+            out["review"] = summary
+            out["findings_judge"] = review.counts(report.get("findings", []))
     janitor = _read(run_dir / "janitor.json")
     if janitor is not None:
         out["cleanup"] = {
@@ -79,6 +91,8 @@ def line(run: dict[str, Any]) -> str:
     if "findings" in run:
         shown = ",".join(f"{k}:{v}" for k, v in run["findings"].items() if v)
         parts.append(f"goal:{run.get('goal_achieved')} findings:{shown or 'none'}")
+        if run.get("severities") == "reviewed":
+            parts.append("(reviewed)")
     if cleanup := run.get("cleanup"):
         if cleanup.get("error"):
             parts.append("cleanup:error")

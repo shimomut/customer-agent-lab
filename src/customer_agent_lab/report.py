@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from customer_agent_lab import config
+from customer_agent_lab import review as review_mod
 from customer_agent_lab.agents.judge.models import SEVERITY_ORDER
 
 NOTE_LABELS = {
@@ -38,10 +39,22 @@ def _usage_line(usage: dict[str, Any] | None) -> str:
     )
 
 
+def _sev(f: dict[str, Any]) -> str:
+    """A finding's severity, marked when a review changed it."""
+    if "judge_severity" in f:
+        return f"{f['severity']} (reviewed; Judge: {f['judge_severity']})"
+    return f["severity"]
+
+
 def render(
-    manifest: dict[str, Any], report: dict[str, Any], janitor: dict[str, Any] | None = None
+    manifest: dict[str, Any],
+    report: dict[str, Any],
+    janitor: dict[str, Any] | None = None,
+    review: dict[str, Any] | None = None,
 ) -> str:
-    findings = report["findings"]
+    rv = review_mod.apply(report, review)  # report.json itself stays the Judge's output
+    findings = rv.findings
+    needs_confirmation = rv.needs_human_confirmation
     counts = Counter(f["severity"] for f in findings)
     cond = manifest["conditions"]
     out: list[str] = []
@@ -60,12 +73,15 @@ def render(
     w(f"| Goal achieved (Judge) | **{report['goal_achieved']}** |")
     w(f"| Outcome reported by the agent | {manifest['outcome']['status']} |")
     sev = ", ".join(f"{s}: {counts.get(s, 0)}" for s in SEVERITY_ORDER)
-    w(f"| Findings | {len(findings)} ({sev}) |")
+    label = "Findings (as reviewed)" if review is not None else "Findings"
+    w(f"| {label} | {len(findings)} ({sev}) |")
+    if (summary := rv.summary()) is not None:
+        w(f"| Human review | {_review_line(summary)} |")
     if values := report.get("value_assessment"):
         yes = sum(1 for v in values if v["experienced"] == "yes")
         w(f"| Promised values experienced | {yes} of {len(values)} |")
-    if report["needs_human_confirmation"]:
-        ids = ", ".join(report["needs_human_confirmation"])
+    if needs_confirmation:
+        ids = ", ".join(needs_confirmation)
         w(f"| Needs human confirmation | {ids} |")
     w(f"| Elapsed | {manifest.get('elapsed_seconds', 'n/a')} s |")
     w(f"| Customer Agent usage | {_usage_line(manifest.get('usage'))} |")
@@ -124,7 +140,7 @@ def render(
         w("|---|---|---|---|")
         for f in findings:
             w(
-                f"| [{f['id']}](#{f['id'].lower()}) | {f['severity']} | {f['category']} | "
+                f"| [{f['id']}](#{f['id'].lower()}) | {_sev(f)} | {f['category']} | "
                 f"{_cell(f['title'])} |"
             )
     else:
@@ -139,13 +155,15 @@ def render(
         w("")
         w(f"**{f['title']}**")
         w("")
-        confirm = (
-            " · needs human confirmation" if f["id"] in report["needs_human_confirmation"] else ""
-        )
+        confirm = " · needs human confirmation" if f["id"] in needs_confirmation else ""
         w(
-            f"- Severity: {f['severity']} · Category: {f['category']} · "
+            f"- Severity: {_sev(f)} · Category: {f['category']} · "
             f"Confidence: {f.get('confidence', 'n/a')}{confirm}"
         )
+        if r := f.get("review"):
+            what = "confirmed" if r.get("confirmed") else "reviewed"
+            note = f": {r['note']}" if r.get("note") else ""
+            w(f"- Review: {what} by {r['reviewer']} ({r['reviewed_at']}){note}")
         w(f"- Goal impact: {f['goal_impact']}")
         if f.get("guide_reference"):
             w(f"- Guide reference: {f['guide_reference']}")
@@ -160,6 +178,9 @@ def render(
         if f.get("recommendation"):
             w(f"- Recommendation: {f['recommendation']}")
         w("")
+
+    if rv.dismissed or rv.not_applied:
+        _render_dismissed(w, rv)
 
     # 5. Confirmed behavior: not findings, not counted by severity (ADR 0020)
     _render_confirmed(w, report)
@@ -206,6 +227,44 @@ def render(
     if janitor is not None:
         _render_cleanup(w, janitor)
     return "\n".join(out)
+
+
+def _review_line(s: dict[str, Any]) -> str:
+    parts = [
+        f"{s['severity_changed']} severity change(s)",
+        f"{s['dismissed']} dismissed",
+        f"{s['confirmed']} confirmed",
+    ]
+    if s["not_applied"]:
+        parts.append(f"{s['not_applied']} entry(ies) not applied")
+    return f"{s['reviewer']}, {s['reviewed_at']}: " + ", ".join(parts)
+
+
+def _render_dismissed(w: Any, rv: review_mod.Reviewed) -> None:
+    """Findings a person dismissed (review.yaml), and review entries that did not apply."""
+    w("## Dismissed findings")
+    w("")
+    if rv.dismissed:
+        w("The Judge reported these; a reviewer dismissed them. They are not in the counts.")
+        w("")
+        w("| ID | Judge severity | Category | Title | Reason | Reviewer |")
+        w("|---|---|---|---|---|---|")
+        for f in rv.dismissed:
+            r = f["review"]
+            w(
+                f"| {f['id']} | {f.get('judge_severity', f['severity'])} | {f['category']} | "
+                f"{_cell(f['title'])} | {_cell(r.get('reason', ''))} | "
+                f"{_cell(r['reviewer'])} ({r['reviewed_at']}) |"
+            )
+    else:
+        w("None.")
+    w("")
+    if rv.not_applied:
+        w("**Review entries not applied** (`review.yaml`):")
+        w("")
+        for e in rv.not_applied:
+            w(f"- {e['id']}: {e['why']}")
+        w("")
 
 
 def _seqs(evidence: list[int] | None) -> str:
@@ -366,8 +425,9 @@ def write_report(run_dir: Path) -> Path:
     janitor = (
         json.loads(janitor_path.read_text(encoding="utf-8")) if janitor_path.is_file() else None
     )
+    review = review_mod.load(run_dir)
     path = run_dir / "report.md"
-    path.write_text(render(manifest, report, janitor), encoding="utf-8")
+    path.write_text(render(manifest, report, janitor, review), encoding="utf-8")
     return path
 
 

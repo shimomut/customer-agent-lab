@@ -1,8 +1,8 @@
 # 0003: Judge and report (M2)
 
 - Status: accepted; findings are for problems only and confirmed behavior is reported
-  apart, and `judge` can re-judge with an updated rubric or references
-  ([ADR 0020](0020-judge-output-and-human-review.md))
+  apart, `judge` can re-judge with an updated rubric or references, and human
+  confirmation is recorded in `review.yaml` ([ADR 0020](0020-judge-output-and-human-review.md))
 - Date: 2026-12-09
 
 ## Decisions
