@@ -32,6 +32,18 @@ class ValueAssessment(BaseModel):
     value: str
     experienced: Literal["yes", "partially", "no", "not_tested"]
     notes: str
+    evidence: list[int] = Field(default_factory=list, description="Evidence item numbers.")
+
+
+class Confirmation(BaseModel):
+    """Behavior that worked as stated: not a finding (ADR 0020)."""
+
+    behavior: str = Field(description="What the evidence confirms, in one line.")
+    matches: str = Field(
+        default="", description="What it matches: a guide section, the charter, or a reference."
+    )
+    notes: str = ""
+    evidence: list[int] = Field(min_length=1, description="Evidence item numbers that show it.")
 
 
 class Exploration(BaseModel):
@@ -45,7 +57,13 @@ class JudgeVerdict(BaseModel):
     goal_achieved: Literal["yes", "partially", "no"]
     goal_assessment: str = Field(description="Reasoning for goal_achieved, citing evidence #s.")
     value_assessment: list[ValueAssessment] = Field(default_factory=list)
-    findings: list[JudgedFinding] = Field(default_factory=list)
+    findings: list[JudgedFinding] = Field(
+        default_factory=list, description="Problems only. Behavior that worked goes elsewhere."
+    )
+    confirmations: list[Confirmation] = Field(
+        default_factory=list,
+        description="Other behavior shown to work as the guide, charter, or references say.",
+    )
     exploration: Exploration = Field(default_factory=Exploration)
 
 

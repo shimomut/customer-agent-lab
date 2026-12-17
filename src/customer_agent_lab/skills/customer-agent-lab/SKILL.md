@@ -208,11 +208,13 @@ costs money.
 ## 4. Read the report and decide what is next
 
 `runs/<run_id>/report.md` has a summary, run conditions, findings by severity, finding
-details, an exploration log, and an appendix with the evidence and the cleanup result.
-`report.json` has the same content as data.
+details, confirmed behavior, an exploration log, and an appendix with the evidence and
+the cleanup result. `report.json` has the same content as data.
 
 - Summarize for the user: whether the goal was achieved, the critical and high findings,
   and the documentation gaps.
+- Findings are problems only. What worked (promised values experienced, values that
+  match the guide or references) is under *Confirmed behavior*, not in the counts.
 - Critical and high findings are listed under *needs human confirmation*. Say so. The
   Judge can be wrong.
 - `agent-failure` findings are limits of the run, not product bugs. If they dominate,
@@ -224,7 +226,16 @@ details, an exploration log, and an appendix with the evidence and the cleanup r
   new or still open against an earlier set. Problems that were not seen are not proof
   of a fix.
 - Re-judge a run with `customer-agent-lab judge runs/<run_id>`. It uses the inputs the run
-  recorded in `runs/<run_id>/inputs/`.
+  recorded in `runs/<run_id>/inputs/`. After the user changes the test's rubric or
+  references, add `--inputs-from <test-dir>` (or `--rubric <file> --references <file>...`)
+  to re-judge with the new files instead of running again. Never edit files under
+  `runs/<run_id>/inputs/` or `evidence/`. The earlier report is kept as
+  `report.<judged_at>.json`.
+- When the user decides on a finding (wrong severity, expected behavior, confirmed),
+  record it with `customer-agent-lab review runs/<run_id> <F-id> --severity <s>`,
+  `--dismiss "<reason>"`, `--confirm`, or `--note "<text>"`, using the user's own words
+  for the reason. Never edit `report.json`. `runs --json` and `aggregate` then use the
+  reviewed severities.
 - Check the *Cleanup* section. Leftovers need the user to check the test account.
 - Evidence may contain names the user considers private. Remind them to review it before
   sharing.

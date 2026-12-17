@@ -478,7 +478,7 @@ working method, or inside the workspace); `validate` and `run` reject that.
 
 ## Reading the report
 
-`report.md` has six sections:
+`report.md` has seven sections:
 
 1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
    findings by severity, elapsed time, and model usage. Critical and high findings are
@@ -488,12 +488,16 @@ working method, or inside the workspace); `validate` and `run` reject that.
    versions the agent's commands ran with (`aws --version`; boto3 and botocore in the
    sandbox; see `target.aws_cli`). The settings
    themselves are in `inputs/lab.yaml`, and `inputs/sources.json` lists the files merged.
-3. **Findings**, ordered by severity.
+3. **Findings**, ordered by severity. Findings are problems only.
 4. **Finding details**: impact on the goal, what the guide said, what happened, evidence,
    and a recommendation.
-5. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
+5. **Confirmed behavior**: for each promised value, whether the customer experienced it,
+   and other behavior the evidence shows working as the guide, the charter, or the Judge
+   references say (for example measured values that match). These are not findings and
+   are not counted by severity.
+6. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
    documentation gaps, and agent-side failures.
-6. **Appendix**: the evidence list.
+7. **Appendix**: the evidence list.
 
 Notes:
 
@@ -504,12 +508,72 @@ Notes:
 - `customer-agent-lab runs` lists local runs with their outcome, findings by severity,
   and cleanup result (`--json` for data).
 - `customer-agent-lab judge runs/<run_id>` re-judges a run with the inputs it ran with.
-  To try a changed rubric, edit `runs/<run_id>/inputs/rubric.md` there, or run again.
   `report` re-renders `report.md` without a model.
+- After you change the rubric or a reference (for example "this behavior is expected"),
+  re-judge the run with the new files instead of running it again
+  ([ADR 0020](decisions/0020-judge-output-and-human-review.md)):
+
+  ```bash
+  customer-agent-lab judge runs/<run_id> --inputs-from <test-dir>   # the test's current lab.yaml
+  customer-agent-lab judge runs/<run_id> --rubric my-rubric.md --references notes.md
+  ```
+
+  `--inputs-from` takes the rubric and references from the test's merged settings (the
+  built-in rubric if it names none). `--rubric` and `--references` replace only what you
+  give. The charter, the guide, and the evidence stay the ones the run recorded: re-judging
+  never changes `inputs/` or `evidence/`. A copy of the files used goes to
+  `runs/<run_id>/judge-inputs/<time>/`, and the earlier `report.json` is kept as
+  `report.<judged_at>.json`. *Run conditions* shows the rubric and references with their
+  sha256, and that the run was re-judged.
 - Model usage is in the summary. AWS cost of what the agent created shows up in the test
   account's billing, under the run's tags.
 - Review evidence before sharing it. Account IDs are masked by default and credentials
   always are, but screenshots can still show names you consider private.
+
+## Reviewing findings
+
+The Judge can be wrong. Record your decisions in `runs/<run_id>/review.yaml` instead of
+editing `report.json`, which stays the Judge's output
+([ADR 0020](decisions/0020-judge-output-and-human-review.md)):
+
+```bash
+customer-agent-lab review runs/<run_id> F-002 --dismiss "Expected: the guide says so"
+customer-agent-lab review runs/<run_id> F-001 --severity low --note "Workaround is documented"
+customer-agent-lab review runs/<run_id> F-003 --confirm
+```
+
+Each command adds or replaces the entry for one finding and re-renders `report.md`.
+`--reviewer` names you (default: `$CAL_REVIEWER`, else your login name). You can also
+write the file by hand (`customer-agent-lab schema review` prints its schema):
+
+```yaml
+reviewer: <your-name>
+reviewed_at: "2026-12-16T09:00:00Z"
+findings:
+  - id: F-001
+    title: Share link expires too soon   # optional; see below
+    severity: low
+    note: The workaround is in the guide.
+  - id: F-002
+    dismissed: true
+    reason: Expected behavior.
+  - id: F-003
+    confirmed: true
+```
+
+- `report` (and `judge`, `cleanup`) render the review into `report.md`: findings are
+  counted with the reviewed severities, a changed severity shows the Judge's next to it,
+  and dismissed findings move to *Dismissed findings* with the reason. A confirmed
+  finding no longer needs human confirmation.
+- `runs --json` counts findings with the reviewed severities and says so
+  (`"severities": "reviewed"`, with the Judge's counts in `findings_judge`). `aggregate`
+  leaves dismissed findings out, uses the reviewed severities, and gives a problem with a
+  confirmed finding `high` confidence.
+- Finding IDs are assigned each time a run is judged. An entry with a `title` applies only
+  while the finding with that ID still has that title. An entry without one applies only
+  to the report named by its `judged_at`, or to the current report if it has none. The
+  `review` command writes both. After a re-judge, entries that no longer match are listed
+  under *Review entries not applied*, not applied to another finding.
 
 ## Aggregating repeated runs
 

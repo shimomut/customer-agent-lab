@@ -7,7 +7,12 @@ credentials, and it has no tools that touch the test account.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -52,6 +57,115 @@ def rubric_label(charter: dict[str, Any], run_dir: Path) -> str:
             if f.get("path") == lab.BUNDLE_RUBRIC:
                 return f"{f['source']} (test)"
     return "rubric.md (test)"
+
+
+JUDGE_INPUTS_DIR = "judge-inputs"  # copies of the files a re-judge used (ADR 0020)
+
+
+@dataclass(frozen=True)
+class JudgeInputs:
+    """What the Judge judges with besides the charter, guide, and evidence."""
+
+    rubric: str
+    rubric_label: str
+    references: list[references.Reference] = field(default_factory=list)
+    source: str = "run"  # run (inputs/), files (--rubric/--references), test (--inputs-from)
+    test: str | None = None  # for source test: the test directory's label
+
+    @property
+    def rubric_sha256(self) -> str:
+        return hashlib.sha256(self.rubric.encode("utf-8")).hexdigest()
+
+
+def run_inputs(run_dir: Path, charter: dict[str, Any]) -> JudgeInputs:
+    """The rubric and references the run recorded (the default)."""
+    return JudgeInputs(
+        load_rubric(charter["purpose"], run_dir),
+        rubric_label(charter, run_dir),
+        references.load(run_dir),
+    )
+
+
+def file_inputs(
+    run_dir: Path,
+    charter: dict[str, Any],
+    rubric: Path | None = None,
+    refs: list[Path] | None = None,
+) -> JudgeInputs:
+    """``--rubric`` and/or ``--references``; what is not given comes from the run."""
+    base = run_inputs(run_dir, charter)
+    try:
+        text = rubric.read_text(encoding="utf-8") if rubric is not None else base.rubric
+        loaded = references.read_files(refs) if refs is not None else base.references
+    except (OSError, UnicodeDecodeError, references.ReferenceError) as e:
+        raise JudgeError(str(e)) from e
+    label = f"{rubric.name} (file)" if rubric is not None else base.rubric_label
+    return JudgeInputs(text, label, loaded, source="files")
+
+
+def test_inputs(charter: dict[str, Any], manifest: dict[str, Any], test_dir: Path) -> JudgeInputs:
+    """``--inputs-from``: the current rubric and references of the run's test, taken from
+    its merged lab.yaml. The charter stays the one the run recorded."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "inputs"
+            settings = lab.bundle(lab.load(test_dir), bundle)
+            want = manifest["test"]
+            got = {"name": settings["name"], "product": settings["tags"]["product"]}
+            if got != {"name": want["name"], "product": want["product"]}:
+                raise JudgeError(
+                    f"{test_dir} is test {got['product']}/{got['name']}, but the run is of "
+                    f"{want['product']}/{want['name']}"
+                )
+            references.resolve(bundle, lab.product_view(settings), lab.charter_view(settings))
+            sources = json.loads((bundle / lab.SOURCES).read_text(encoding="utf-8"))
+            return JudgeInputs(
+                load_rubric(charter["purpose"], bundle.parent),
+                rubric_label(charter, bundle.parent),
+                references.load(bundle.parent),
+                source="test",
+                test=sources.get("test_dir"),
+            )
+    except (lab.LabError, config.ValidationError, references.ReferenceError, OSError) as e:
+        raise JudgeError(str(e)) from e
+
+
+def _stamp(timestamp: str) -> str:
+    """A judged_at timestamp as a file name part: 2026-12-09T00:02:00Z -> 20261209T000200Z."""
+    return re.sub(r"[^0-9A-Za-z]", "", timestamp) or "unknown"
+
+
+def _unused(path: Path) -> Path:
+    n = 2
+    candidate = path
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
+        n += 1
+    return candidate
+
+
+def keep_previous_report(run_dir: Path) -> str | None:
+    """Rename an existing report.json to report.<judged_at>.json. Returns the new name."""
+    current = run_dir / "report.json"
+    if not current.is_file():
+        return None
+    try:
+        judged_at = json.loads(current.read_text(encoding="utf-8")).get("judged_at", "")
+    except ValueError:
+        judged_at = ""
+    target = _unused(run_dir / f"report.{_stamp(str(judged_at))}.json")
+    current.rename(target)
+    return target.name
+
+
+def _keep_inputs(run_dir: Path, inputs: JudgeInputs, started: str) -> str:
+    """Copy the rubric and references of a re-judge into judge-inputs/<time>/."""
+    dest = _unused(run_dir / JUDGE_INPUTS_DIR / _stamp(started))
+    (dest / lab.BUNDLE_REFERENCES).mkdir(parents=True)
+    (dest / lab.BUNDLE_RUBRIC).write_text(inputs.rubric, encoding="utf-8")
+    for ref in inputs.references:
+        (dest / lab.BUNDLE_REFERENCES / ref.name).write_text(ref.text, encoding="utf-8")
+    return dest.relative_to(run_dir).as_posix() + "/"
 
 
 def load_charter_for_run(run_dir: Path, manifest: dict[str, Any]) -> dict:
@@ -131,12 +245,17 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
    show it. Do not report anything the evidence does not support.
 5. "expected" comes from the guide (cite guide_reference); "actual" from the evidence.
 6. Also report violations of the charter's constraints (e.g. forbidden actions, untagged
-   resources), and include notable positives as info findings only if useful.
-7. Evidence items of kind "fault" are conditions the test harness created on purpose
+   resources).
+7. Findings are for problems only. Do not report behavior that worked as a finding, at
+   any severity. For each promised value, fill in value_assessment and cite the
+   evidence. Put other notable behavior that the evidence shows working as the guide,
+   the charter, or the reference material says (for example measured values that
+   match) in confirmations, with evidence item numbers.
+8. Evidence items of kind "fault" are conditions the test harness created on purpose
    (the customer did not cause them, and did not see these items). Do not report a fault
    itself as a product bug. Judge how the product and the guide helped the customer
    notice the condition and recover from it.
-8. If the rubric has an Assessment section, fill in assessment exactly as it describes.
+9. If the rubric has an Assessment section, fill in assessment exactly as it describes.
 """
 
 
@@ -175,6 +294,11 @@ def to_findings(verdict: JudgeVerdict, ev: RunEvidence) -> list[dict[str, Any]]:
         config.validate("finding", finding, source=f"{ev.run_dir.name} {finding['id']}")
         findings.append(finding)
     return findings
+
+
+def _cited(entry: dict[str, Any], ev: RunEvidence) -> dict[str, Any]:
+    """Keep only evidence numbers that exist in the manifest."""
+    return {**entry, "evidence": [n for n in entry.get("evidence", []) if n in ev.items]}
 
 
 def _minutes(start: str, end: str) -> float:
@@ -239,12 +363,27 @@ def to_assessment(purpose: str, data: dict[str, Any], ev: RunEvidence) -> dict[s
     return {"purpose": purpose, **data}
 
 
-def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
-    """Judge one run and write report.json. Returns the report."""
+# Picks the Judge's inputs: (run_dir, charter, manifest) -> JudgeInputs
+InputsChoice = Callable[[Path, dict[str, Any], dict[str, Any]], JudgeInputs]
+
+
+def judge_run(
+    run_dir: Path, model: Model, model_id: str, inputs: InputsChoice | None = None
+) -> dict[str, Any]:
+    """Judge one run and write report.json. Returns the report.
+
+    ``inputs(run_dir, charter, manifest)`` picks other rubric and references than the
+    run recorded (re-judging, ADR 0020). The run's inputs and evidence are never changed:
+    an earlier report.json is kept as report.<judged_at>.json, and the files used are
+    copied to judge-inputs/<time>/.
+    """
+    started = utcnow()
     manifest = config.load("manifest", run_dir / "manifest.json")
     charter = load_charter_for_run(run_dir, manifest)
-    rubric = load_rubric(charter["purpose"], run_dir)
-    refs = references.load(run_dir)
+    chosen = (
+        inputs(run_dir, charter, manifest) if inputs is not None else run_inputs(run_dir, charter)
+    )
+    rubric, refs = chosen.rubric, chosen.references
     ev = RunEvidence(run_dir, manifest)
 
     agent = Agent(
@@ -270,13 +409,20 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
 
     findings = to_findings(verdict, ev)
     u = result.metrics.accumulated_usage
+    source: dict[str, str] = {"source": chosen.source}
+    if chosen.source != "run":
+        source["dir"] = _keep_inputs(run_dir, chosen, started)
+    if chosen.test is not None:
+        source["test"] = chosen.test
     report = {
         "run_id": manifest["run_id"],
         "judged_at": utcnow(),
         "judge": {
             "model": model_id,
-            "rubric": rubric_label(charter, run_dir),
+            "rubric": chosen.rubric_label,
+            "rubric_sha256": chosen.rubric_sha256,
             "references": [{"name": r.name, "sha256": r.sha256} for r in refs],
+            "inputs": source,
             "usage": {
                 "input_tokens": int(u.get("inputTokens", 0)),
                 "output_tokens": int(u.get("outputTokens", 0)),
@@ -285,7 +431,12 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
         },
         "goal_achieved": verdict.goal_achieved,
         "goal_assessment": verdict.goal_assessment,
-        "value_assessment": [v.model_dump() for v in verdict.value_assessment],
+        "value_assessment": [_cited(v.model_dump(), ev) for v in verdict.value_assessment],
+        "confirmations": [
+            c
+            for c in (_cited(c.model_dump(), ev) for c in verdict.confirmations)
+            if c["evidence"]  # a confirmation must stand on evidence that exists
+        ],
         "findings": findings,
         "needs_human_confirmation": [
             f["id"] for f in findings if f["severity"] in CONFIRM_SEVERITIES
@@ -295,6 +446,8 @@ def judge_run(run_dir: Path, model: Model, model_id: str) -> dict[str, Any]:
     if (assessment := getattr(verdict, "assessment", None)) is not None:
         report["assessment"] = to_assessment(charter["purpose"], assessment.model_dump(), ev)
     config.validate("report", report, source=f"{run_dir.name}/report.json")
+    if previous := keep_previous_report(run_dir):
+        report["previous_report"] = previous
     (run_dir / "report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )

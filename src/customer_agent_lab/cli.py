@@ -529,9 +529,23 @@ def _fixtures(args: argparse.Namespace) -> int:
 def _judge(args: argparse.Namespace) -> int:
     import boto3
 
+    from customer_agent_lab.agents.judge import judge
     from customer_agent_lab.agents.judge.judge import JudgeError
     from customer_agent_lab.models import bedrock_model
     from customer_agent_lab.runner import judge_and_report
+
+    if args.inputs_from and (args.rubric or args.references):
+        print("error: --inputs-from does not go with --rubric or --references", file=sys.stderr)
+        return 2
+    inputs = None  # the run's own inputs/
+    if args.inputs_from:
+
+        def inputs(run_dir, charter, manifest):
+            return judge.test_inputs(charter, manifest, args.inputs_from)
+    elif args.rubric or args.references:
+
+        def inputs(run_dir, charter, manifest):
+            return judge.file_inputs(run_dir, charter, args.rubric, args.references)
 
     session = boto3.Session(profile_name=args.platform_profile, region_name=args.bedrock_region)
     status = 0
@@ -542,7 +556,7 @@ def _judge(args: argparse.Namespace) -> int:
             if not model_id:
                 raise JudgeError("no judge model recorded; pass --model")
             path = judge_and_report(
-                run_dir, bedrock_model(model_id, boto_session=session), model_id
+                run_dir, bedrock_model(model_id, boto_session=session), model_id, inputs
             )
             print(f"report: {path}")
         except (JudgeError, config.ValidationError, OSError) as e:
@@ -595,8 +609,34 @@ def _report(args: argparse.Namespace) -> int:
             print(f"error: {run_dir} has not been judged yet (run `judge` first)", file=sys.stderr)
             status = 1
             continue
-        print(f"report: {write_report(run_dir)}")
+        try:
+            print(f"report: {write_report(run_dir)}")
+        except (config.ValidationError, OSError) as e:
+            print(f"error: {run_dir}: {e}", file=sys.stderr)
+            status = 1
     return status
+
+
+def _review(args: argparse.Namespace) -> int:
+    from customer_agent_lab import review
+    from customer_agent_lab.report import write_report
+
+    try:
+        review.record(
+            args.run_dir,
+            args.finding,
+            reviewer=args.reviewer or review.default_reviewer(),
+            severity=args.severity,
+            dismiss=args.dismiss,
+            confirm=args.confirm,
+            note=args.note,
+        )
+        print(f"review: {args.run_dir / review.FILE_NAME}")
+        print(f"report: {write_report(args.run_dir)}")
+    except (review.ReviewError, config.ValidationError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _cloud(args: argparse.Namespace) -> int:
@@ -867,6 +907,22 @@ def main(argv: list[str] | None = None) -> int:
     p_judge.add_argument("--model", help="judge model (default: the one recorded in the run)")
     p_judge.add_argument("--platform-profile", help="AWS profile used to call Amazon Bedrock")
     p_judge.add_argument("--bedrock-region", help="region for Amazon Bedrock calls")
+    p_judge.add_argument(
+        "--rubric", type=Path, help="judge with this rubric instead of the run's (ADR 0020)"
+    )
+    p_judge.add_argument(
+        "--references",
+        nargs="+",
+        type=Path,
+        metavar="FILE",
+        help="judge with these reference files instead of the run's",
+    )
+    p_judge.add_argument(
+        "--inputs-from",
+        type=Path,
+        metavar="TEST_DIR",
+        help="judge with the current rubric and references of this test's lab.yaml",
+    )
 
     p_agg = sub.add_parser(
         "aggregate", help="group the findings of repeated runs of one test (ADR 0015)"
@@ -883,6 +939,16 @@ def main(argv: list[str] | None = None) -> int:
     p_agg.add_argument("--runs-dir", type=Path)
     p_report = sub.add_parser("report", help="re-render report.md from report.json (no model)")
     p_report.add_argument("run_dirs", nargs="+", type=Path)
+    p_review = sub.add_parser(
+        "review", help="record a human decision on a finding in review.yaml (ADR 0020)"
+    )
+    p_review.add_argument("run_dir", type=Path)
+    p_review.add_argument("finding", help="finding ID in report.json, e.g. F-001")
+    p_review.add_argument("--severity", choices=["critical", "high", "medium", "low", "info"])
+    p_review.add_argument("--dismiss", metavar="REASON", help="not a problem, and why")
+    p_review.add_argument("--confirm", action="store_true", help="a person confirmed it")
+    p_review.add_argument("--note", help="a note shown with the finding")
+    p_review.add_argument("--reviewer", help="default: $CAL_REVIEWER, else the login name")
 
     p_cloud = sub.add_parser("cloud", help="run on Amazon Bedrock AgentCore (deployed platform)")
     p_cloud.add_argument("--profile", help="AWS profile for the platform account")
@@ -1036,6 +1102,8 @@ def main(argv: list[str] | None = None) -> int:
         return _judge(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "review":
+        return _review(args)
     if args.command == "aggregate":
         return _aggregate(args)
     if args.command == "fixtures":

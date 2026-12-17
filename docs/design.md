@@ -92,12 +92,17 @@ Severity reflects **impact on the goal**. The Judge's rubric
 (`src/customer_agent_lab/agents/judge/rubrics/<purpose>.md`) holds the current severity
 table. The finding format is defined in `schemas/finding.schema.json`.
 
+- Findings are for problems only. Behavior that worked as promised is reported as
+  confirmed behavior, outside the findings.
 - The `agent-failure` category separates failures on the agent's side, such as a failed
   browser action, from product issues.
 - A single run gives at most `medium` confidence. `high` confidence requires a finding to
   recur across runs or to be confirmed by a human.
 - A human should confirm critical and high findings before they are final, to guard
-  against Judge mistakes.
+  against Judge mistakes. The person records that, and any severity change or dismissal,
+  in the run's `review.yaml`. The report, `runs`, and `aggregate` apply it; the Judge's
+  `report.json` is never edited
+  ([ADR 0020](decisions/0020-judge-output-and-human-review.md)).
 
 ## Report structure
 
@@ -107,8 +112,11 @@ table. The finding format is defined in `schemas/finding.schema.json`.
    ([ADR 0021](decisions/0021-pin-the-aws-cli.md))
 3. Findings, ordered by severity
 4. Details of each finding
-5. Exploration log: where the agent got stuck, where it guessed, agent-side failures
-6. Appendix: evidence list, links to traces
+5. Confirmed behavior: promised values the customer experienced, and other behavior the
+   evidence shows working (not findings, not counted by severity;
+   [ADR 0020](decisions/0020-judge-output-and-human-review.md))
+6. Exploration log: where the agent got stuck, where it guessed, agent-side failures
+7. Appendix: evidence list, links to traces
 
 ## Glossary
 
@@ -130,6 +138,7 @@ table. The finding format is defined in `schemas/finding.schema.json`.
 | Fixture | A precondition (CloudFormation stack) the harness creates before a run (ADR 0007) |
 | Fault | A condition the harness injects during a run, hidden from the Customer Agent (ADR 0011) |
 | Run inputs | The merged settings and every file they name, copied into `runs/<run_id>/inputs/` |
+| Review | A person's decisions on a run's findings (`review.yaml`): severity changes, dismissals, confirmations; `report.json` stays the Judge's output (ADR 0020) |
 | Aggregate | Findings of repeated runs of one test, grouped by problem with recurrence counts (ADR 0015) |
 | Platform, Deployment | The deployed AgentCore stack; a named copy of it (ADR 0005, 0012) |
 | Platform account, Test account | Where the platform runs; where the customer acts (ADR 0006, 0007) |

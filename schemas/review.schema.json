@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/customer-agent-lab/schemas/review.schema.json",
+  "title": "Human review of a run's findings",
+  "description": "runs/<run_id>/review.yaml: a person's decisions on the Judge's findings (severity changes, dismissals, confirmations, notes). report.json stays the Judge's output; report, runs --json, and aggregate apply this file (ADR 0020).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reviewer", "reviewed_at", "findings"],
+  "properties": {
+    "reviewer": { "type": "string", "minLength": 1, "description": "Who reviewed the findings." },
+    "reviewed_at": { "type": "string", "minLength": 1, "description": "When the review was last changed (ISO 8601)." },
+    "findings": {
+      "type": "array",
+      "description": "One entry per reviewed finding.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "anyOf": [
+          { "required": ["severity"] },
+          { "required": ["dismissed"] },
+          { "required": ["confirmed"] },
+          { "required": ["note"] }
+        ],
+        "if": { "required": ["dismissed"], "properties": { "dismissed": { "const": true } } },
+        "then": {
+          "required": ["reason"],
+          "not": { "required": ["confirmed"], "properties": { "confirmed": { "const": true } } }
+        },
+        "properties": {
+          "id": { "type": "string", "pattern": "^F-\\d{3,}$", "description": "The finding's ID in report.json." },
+          "title": { "type": "string", "description": "The finding's title when it was reviewed. If given, the entry applies only while the finding with this ID has this title (IDs are reassigned when a run is re-judged)." },
+          "judged_at": { "type": "string", "description": "judged_at of the report.json reviewed. An entry without a title applies only to that report." },
+          "severity": { "enum": ["critical", "high", "medium", "low", "info"], "description": "The reviewed severity, replacing the Judge's." },
+          "dismissed": { "type": "boolean", "description": "true: not a problem (for example expected behavior). The finding moves out of the findings and the counts." },
+          "reason": { "type": "string", "minLength": 1, "description": "Why the finding is dismissed. Required when dismissed." },
+          "confirmed": { "type": "boolean", "description": "true: a person confirmed the finding (ADR 0003: high confidence, no longer needs confirmation)." },
+          "note": { "type": "string", "description": "A note shown with the finding." },
+          "reviewer": { "type": "string", "description": "Who reviewed this finding, if not the file's reviewer." },
+          "reviewed_at": { "type": "string", "description": "When this entry was written." }
+        }
+      }
+    }
+  }
+}

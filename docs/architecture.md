@@ -85,6 +85,14 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 `view_screenshot`, `search_guide`, `read_guide_section`. Output: `report.json`
 (`schemas/report.schema.json`, findings per `schemas/finding.schema.json`) and
 `report.md` rendered by `report.py` ([design.md](design.md#report-structure) structure).
+`judge --rubric/--references/--inputs-from` re-judges with other files: they are copied to
+`judge-inputs/<time>/`, the earlier `report.json` is kept as `report.<judged_at>.json`,
+and `inputs/` and `evidence/` are never changed. Findings are problems only; promised values and other confirmations (`value_assessment`,
+`confirmations`) are rendered apart and not counted by severity
+([ADR 0020](decisions/0020-judge-output-and-human-review.md)).
+A person's decisions on the findings go to `review.yaml` (`schemas/review.schema.json`,
+`review.py`); `report.py`, `runlist.py`, and `aggregate.py` apply it on top of
+`report.json`, which stays the Judge's output.
 
 ## Cloud (M3)
 

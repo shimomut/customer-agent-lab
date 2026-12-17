@@ -440,12 +440,13 @@ def cleanup_run(
     return result
 
 
-def judge_and_report(run_dir: Path, model: Any, model_id: str) -> Path:
-    """Judge a finished run and render report.md. Returns the report path."""
+def judge_and_report(run_dir: Path, model: Any, model_id: str, inputs: Any = None) -> Path:
+    """Judge a finished run and render report.md. Returns the report path. ``inputs``
+    picks another rubric and references (re-judging, ADR 0020)."""
     from customer_agent_lab.agents.judge.judge import judge_run
     from customer_agent_lab.report import write_report
 
-    judge_run(run_dir, model, model_id)
+    judge_run(run_dir, model, model_id, inputs)
     return write_report(run_dir)
 
 

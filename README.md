@@ -202,6 +202,7 @@ and redacted from evidence, and the model never sees it. Disable with `--no-cons
 | `runs/<run_id>/inputs/` | The merged settings and every file they name, as the run used them | [lab](schemas/lab.schema.json) |
 | `runs/<run_id>/manifest.json` | Evidence collected in one run | [manifest](schemas/manifest.schema.json) |
 | `runs/<run_id>/report.json` | Judge verdict and findings | [report](schemas/report.schema.json), [finding](schemas/finding.schema.json) |
+| `runs/<run_id>/review.yaml` | A person's review of the findings: severity changes, dismissals, confirmations | [review](schemas/review.schema.json) |
 
 Settings are configuration data; adding a test requires no redeployment.
 The files in `products/example/` are samples with placeholder values.
@@ -212,7 +213,7 @@ To write your own tests, read the [user guide](docs/user-guide.md).
 
 ```
 src/customer_agent_lab/   Agents (Customer Agent, Judge), tools, runner, evidence store, CLI
-schemas/                  JSON Schema for lab.yaml, finding, manifest, report
+schemas/                  JSON Schema for lab.yaml, finding, manifest, report, review, aggregate
 products/example/         Sample lab.yaml settings and two tests
 tests/                    Unit tests
 docs/                     Design, architecture, user guide, decision records, diagrams (slides/)

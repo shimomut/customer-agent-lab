@@ -32,6 +32,8 @@ bug or documentation finding; mention it as agent-failure if it cost the custome
 
 ## What else to assess
 
-- For each value the product promises, whether the customer actually experienced it.
+- For each value the product promises, whether the customer actually experienced it,
+  with the evidence. Behavior that worked is reported there or as a confirmation, not
+  as a finding.
 - Whether the charter's focus areas were exercised, and what was observed.
 - Where the agent got stuck, where it had to guess beyond the guide, and agent-side failures.
