@@ -14,7 +14,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0000](0000-founding-decisions.md) | Founding decisions (D1–D14) | accepted |
 | [0001](0001-repository-layout.md) | Repository layout | accepted, partly superseded by 0013 |
 | [0002](0002-local-prototype-tools.md) | Local prototype tools (M1) | accepted |
-| [0003](0003-judge-and-report.md) | Judge and report (M2) | accepted, partly changed by 0020 |
+| [0003](0003-judge-and-report.md) | Judge and report (M2) | accepted, partly changed by 0020 and 0023 |
 | [0004](0004-agentcore-open-questions.md) | AgentCore open questions (former HANDOFF.md §10), verified 2026-12-09 | accepted (facts as of 2026-12-09; re-check before relying on them) |
 | [0005](0005-agentcore-deployment.md) | Running on AgentCore (M3) | accepted |
 | [0006](0006-test-account-isolation.md) | Test account model, console sign-in, tag enforcement, cleanup (M4) | accepted |
@@ -34,3 +34,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0020](0020-judge-output-and-human-review.md) | Judge output and human review | proposed |
 | [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed |
 | [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed; extended to run_cli and run_script (#58) |
+| [0023](0023-customer-agent-conversation-manager.md) | The Customer Agent's conversation manager and live transcript | proposed |

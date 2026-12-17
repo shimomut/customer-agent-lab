@@ -46,11 +46,15 @@ class FakeSession:
 
 
 class FakeAgent:
-    def __init__(self, tools):
+    def __init__(self, tools, transcript=None):
         self.tools = {t.tool_name: t for t in tools}
         self.messages = [{"role": "user", "content": [{"text": "acct 123456789012"}]}]
+        self.transcript = transcript  # Strands calls it from MessageAddedEvent
 
     def __call__(self, prompt, limits):
+        if self.transcript is not None:
+            for m in self.messages:
+                self.transcript.add_message(m)
         self.tools["record_note"](kind="observation", detail="saw account 123456789012")
         metrics = SimpleNamespace(
             accumulated_usage={"inputTokens": 3, "outputTokens": 2, "totalTokens": 5},
@@ -71,7 +75,9 @@ def product_dir(tmp_path, monkeypatch):
 
     monkeypatch.setattr(strands.models, "BedrockModel", lambda **kw: SimpleNamespace(**kw))
     monkeypatch.setattr(
-        runner, "build_customer_agent", lambda model, tools, *a, **kw: FakeAgent(tools)
+        runner,
+        "build_customer_agent",
+        lambda model, tools, *a, **kw: FakeAgent(tools, kw.get("transcript")),
     )
     return d
 
@@ -98,9 +104,17 @@ def test_run_charter_end_to_end(product_dir, tmp_path, monkeypatch):
         assert hashlib.sha256(snapshot).hexdigest() == manifest["test"]["sha256"]
         assert manifest["test"]["name"] == "smoke" and manifest["test"]["product"] == "demo"
         assert (d / "inputs" / "guide" / "guide.md").is_file()
-        for name in ("manifest.json", "journal.jsonl", "agent_transcript.json"):
+        for name in ("manifest.json", "journal.jsonl", "agent_transcript.jsonl"):
             assert "123456789012" not in (d / name).read_text()
-        assert "<account-id>" in json.dumps(json.loads((d / "agent_transcript.json").read_text()))
+        [line] = (d / "agent_transcript.jsonl").read_text().splitlines()
+        assert json.loads(line)["content"] == [{"text": "acct <account-id>"}]
+        assert manifest["context"] == {
+            "turns": 0,
+            "messages": 1,
+            "summarizations": 0,
+            "summarized_at_turns": [],
+            "messages_summarized": 0,
+        }
 
 
 def test_judge_failure_keeps_evidence(product_dir, tmp_path, monkeypatch):
@@ -250,14 +264,14 @@ def test_judge_references_are_snapshotted_but_not_given_to_the_agent(
 
     def fake_agent(model, tools, product, charter, run_id, *a, **kw):
         prompts.append(build_system_prompt(product, charter, run_id))
-        return FakeAgent(tools)
+        return FakeAgent(tools, kw.get("transcript"))
 
     monkeypatch.setattr(runner, "build_customer_agent", fake_agent)
     opts = runner.RunOptions(test_dir=product_dir, runs_root=tmp_path / "runs", repeat=1)
     [d] = runner.run_test(opts)
     assert (d / "inputs" / "references" / "secret.md").read_text() == "EXPECTED-VALUE-42\n"
     assert prompts and "EXPECTED-VALUE-42" not in prompts[0]
-    for name in ("manifest.json", "journal.jsonl", "agent_transcript.json"):
+    for name in ("manifest.json", "journal.jsonl", "agent_transcript.jsonl"):
         assert "EXPECTED-VALUE-42" not in (d / name).read_text()
 
 
@@ -295,7 +309,9 @@ def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
             return super().__call__(prompt, limits)
 
     monkeypatch.setattr(
-        runner, "build_customer_agent", lambda model, tools, *a, **kw: TriggeringAgent(tools)
+        runner,
+        "build_customer_agent",
+        lambda model, tools, *a, **kw: TriggeringAgent(tools, kw.get("transcript")),
     )
     opts = runner.RunOptions(
         test_dir=product_dir,
@@ -308,7 +324,7 @@ def test_agent_triggered_fault_is_evidence_the_agent_does_not_see(
     manifest = config.load("manifest", d / "manifest.json")
     [fault] = [i for i in manifest["items"] if i["kind"] == "fault"]
     assert "SECRET-FAULT-DETAIL" in (d / fault["path"]).read_text()  # for the Judge
-    assert "SECRET-FAULT-DETAIL" not in (d / "agent_transcript.json").read_text()
+    assert "SECRET-FAULT-DETAIL" not in (d / "agent_transcript.jsonl").read_text()
 
 
 def test_faults_need_a_test_account(product_dir, tmp_path):

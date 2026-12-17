@@ -28,6 +28,7 @@ import httpx
 from customer_agent_lab import config, faults, lab
 from customer_agent_lab.agents.customer_agent.agent import TimeLimit, build_customer_agent
 from customer_agent_lab.agents.customer_agent.prompt import build_task
+from customer_agent_lab.agents.customer_agent.transcript import Transcript
 from customer_agent_lab.evidence import EvidenceStore, Masker, new_run_id, utcnow
 from customer_agent_lab.lambdas import endpoints, service_models
 from customer_agent_lab.tools import node_command
@@ -482,6 +483,7 @@ def _run_once(
     started_at, t0 = utcnow(), time.monotonic()
     state = SessionState()
     time_limit = TimeLimit(product["budget"]["max_minutes_per_run"] * 60)
+    transcript = Transcript(store)  # agent_transcript.jsonl, never given to the Judge (D3)
     allowed = product["allowed_domains"]
 
     http = httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30)
@@ -580,6 +582,7 @@ def _run_once(
             environment=environment,
             method=_read_optional(inputs, settings.get("working_method")),
             workspace_files=workspace_files,
+            transcript=transcript,
         )
         limits: dict[str, int] = {"turns": max_turns(opts, charter, product)}
         if token_cap := product["budget"].get("max_total_tokens_per_run"):
@@ -599,7 +602,6 @@ def _run_once(
         finally:
             if fault_ctl is not None:
                 fault_ctl.stop()
-            store.write_json("agent_transcript.json", agent.messages)
     except Exception as e:
         outcome = {
             "status": "error",
@@ -639,6 +641,7 @@ def _run_once(
         "elapsed_seconds": round(time.monotonic() - t0, 1),
         "outcome": {**outcome, "summary": masker.mask(outcome.get("summary", ""))},
         "usage": usage,
+        "context": transcript.context(),
         "items": store.items_as_dicts(),
     }
     config.validate("manifest", manifest, source=f"{run_id}/manifest.json")

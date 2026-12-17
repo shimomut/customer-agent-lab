@@ -1,7 +1,7 @@
 """The Judge (D3): an independent agent that sees only the charter, the guide snapshots,
 and the evidence manifest of a run, and determines findings and severities.
 
-It never sees the Customer Agent's conversation (agent_transcript.json) or its
+It never sees the Customer Agent's conversation (agent_transcript.jsonl) or its
 credentials, and it has no tools that touch the test account.
 """
 

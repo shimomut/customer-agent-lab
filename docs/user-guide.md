@@ -535,6 +535,10 @@ working method, or inside the workspace); `validate` and `run` reject that.
 1. **Summary**: whether the Judge thinks the goal was achieved, the agent's own outcome,
    findings by severity, elapsed time, and model usage. Critical and high findings are
    listed under *needs human confirmation*. Confirm them before acting on them.
+   *Customer Agent context* says whether the agent still saw its whole conversation, or
+   how often its oldest messages were replaced by a summary and after which turn. After a
+   summary, the agent may forget details the summary left out; keep that in mind when you
+   read a late `agent-failure` finding.
 2. **Run conditions**: the test, its merged settings and guide versions (sha256), models,
    rubric and its source, Judge references, region, stage, backend, and the client
    versions the agent's commands ran with (`aws --version`; boto3 and botocore in the
@@ -577,6 +581,10 @@ Notes:
   `runs/<run_id>/judge-inputs/<time>/`, and the earlier `report.json` is kept as
   `report.<judged_at>.json`. *Run conditions* shows the rubric and references with their
   sha256, and that the run was re-judged.
+- `agent_transcript.jsonl` in the run folder is the Customer Agent's whole conversation,
+  one message per line, written as it happens (so it is there even if the run crashed),
+  with a `summarized` line each time the context was summarized (the summary text and
+  which lines it replaced). It is for investigating the agent. The Judge never sees it.
 - Model usage is in the summary. AWS cost of what the agent created shows up in the test
   account's billing, under the run's tags.
 - Review evidence before sharing it. Account IDs are masked by default and credentials

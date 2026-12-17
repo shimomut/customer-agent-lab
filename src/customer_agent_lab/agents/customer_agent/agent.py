@@ -11,6 +11,7 @@ from strands.models import Model
 from strands.tools.executors import SequentialToolExecutor
 
 from customer_agent_lab.agents.customer_agent.prompt import build_system_prompt
+from customer_agent_lab.agents.customer_agent.transcript import Transcript, conversation_manager
 
 
 class TimeLimit:
@@ -49,10 +50,13 @@ def build_customer_agent(
     environment: list[dict[str, Any]] | None = None,
     method: str | None = None,
     workspace_files: list[str] | None = None,
+    transcript: Transcript | None = None,
 ) -> Agent:
     kwargs: dict[str, Any] = {}
     if callback_handler is not None:
         kwargs["callback_handler"] = callback_handler
+    if transcript is not None:
+        hooks = [*hooks, transcript]
     return Agent(
         model=model,
         tools=tools,
@@ -67,6 +71,8 @@ def build_customer_agent(
             workspace_files=workspace_files,
         ),
         hooks=hooks,
+        # Summarize the oldest messages only when the context window overflows (ADR 0023).
+        conversation_manager=conversation_manager(transcript),
         name="customer-agent",
         # A customer acts one step at a time; concurrent tool calls also make the
         # evidence order ambiguous (e.g. a read racing a delete).

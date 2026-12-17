@@ -361,6 +361,19 @@ def test_progress_once_copies_journal_and_evidence(tmp_path):
     assert beat["evidence_uploaded"] == 1
 
 
+def test_progress_once_copies_the_transcript_when_it_grows(tmp_path):
+    """ADR 0023: the Customer Agent's conversation survives a lost session."""
+    run_dir = tmp_path / "20261215T000000Z-abcdef"
+    run_dir.mkdir()
+    s3, state = _RecordingS3(), {"last_size": -1, "uploaded": set()}
+    cloud_app._progress_once(s3, "b", run_dir, state)
+    assert s3.uploads == []
+    (run_dir / "agent_transcript.jsonl").write_text('{"seq": 1}\n')
+    cloud_app._progress_once(s3, "b", run_dir, state)
+    cloud_app._progress_once(s3, "b", run_dir, state)  # unchanged: not uploaded again
+    assert s3.uploads == [f"runs/{run_dir.name}/agent_transcript.jsonl"]
+
+
 def test_judge_async_mode_returns_at_once_and_records_failures(monkeypatch):
     """ADR 0014: scheduled runs start the Judge without waiting for it."""
     monkeypatch.setenv("CAL_ROLE", "judge")

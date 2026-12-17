@@ -7,7 +7,8 @@ Layout::
       journal.jsonl        # every evidence item, in order, as it was recorded
       evidence/            # files referenced by the manifest
       workspace/           # scratch dir for the Customer Agent's commands (not evidence)
-      agent_transcript.json  # executor's own conversation; NOT given to the Judge (D3)
+      agent_transcript.jsonl # Customer Agent's full conversation, appended as it happens,
+                             # with summarization events (ADR 0023); NOT given to the Judge (D3)
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+TRANSCRIPT_FILE = "agent_transcript.jsonl"
 
 EVIDENCE_KINDS = (
     "command",

@@ -39,6 +39,30 @@ def _usage_line(usage: dict[str, Any] | None) -> str:
     )
 
 
+def context_line(context: dict[str, Any] | None) -> str:
+    """Whether the Customer Agent still saw its whole conversation (#50, ADR 0023)."""
+    if not context:
+        return "n/a"
+    turns = context.get("turns", 0)
+    n = context.get("summarizations", 0)
+    if not n:
+        line = f"full conversation ({turns} turns)"
+    else:
+        at = context.get("summarized_at_turns") or []
+        times = "once" if n == 1 else f"{n} times"
+        line = f"summarized {times}"
+        if at:
+            line += f", first after turn {at[0]} of {turns}"
+            if len(at) > 1:
+                line += " (then after " + ", ".join(str(t) for t in at[1:]) + ")"
+        line += f"; {context.get('messages_summarized', 0)} messages replaced by summaries"
+    if t := context.get("truncations"):
+        line += f"; large text blocks shortened {t} time(s)"
+    if n or t:
+        line += " (see `agent_transcript.jsonl`)"
+    return line
+
+
 CLIENT_SOURCES = {
     "sandbox": "the sandbox's own",
     "pinned": "pinned by target.aws_cli",
@@ -104,6 +128,8 @@ def render(
         w(f"| Needs human confirmation | {ids} |")
     w(f"| Elapsed | {manifest.get('elapsed_seconds', 'n/a')} s |")
     w(f"| Customer Agent usage | {_usage_line(manifest.get('usage'))} |")
+    if "context" in manifest:
+        w(f"| Customer Agent context | {context_line(manifest['context'])} |")
     w(f"| Judge usage | {_usage_line(report['judge'].get('usage'))} |")
     w("| Runs | 1 |")
     w("")

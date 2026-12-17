@@ -100,6 +100,20 @@
         "tool_calls": { "type": "integer", "minimum": 0 }
       }
     },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turns", "summarizations"],
+      "description": "How the Customer Agent's conversation was kept within the model's context window (#50, ADR 0023). Counts only: the conversation and the summaries are in agent_transcript.jsonl, which the Judge never sees (D3).",
+      "properties": {
+        "turns": { "type": "integer", "minimum": 0, "description": "Model replies (assistant messages) in the conversation." },
+        "messages": { "type": "integer", "minimum": 0, "description": "Messages recorded in agent_transcript.jsonl." },
+        "summarizations": { "type": "integer", "minimum": 0, "description": "Times the oldest messages were replaced by a summary." },
+        "summarized_at_turns": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "The turn after which each summary was made; later turns saw the summary instead of those messages." },
+        "messages_summarized": { "type": "integer", "minimum": 0, "description": "Messages replaced by summaries, in total." },
+        "truncations": { "type": "integer", "minimum": 0, "description": "Times large text blocks were shortened because summarizing could not free enough context." }
+      }
+    },
     "items": {
       "type": "array",
       "items": {

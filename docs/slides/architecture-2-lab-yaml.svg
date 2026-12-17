@@ -112,7 +112,7 @@
 <text x="1120" y="517.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">charter · guide snapshots · evidence (manifest)</text>
 <text x="1120" y="534.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">rubric (or the built-in one for charter.purpose)</text>
 <text x="1120" y="551.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">references</text>
-<text x="1120" y="568.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">never agent_transcript.json (D3)</text>
+<text x="1120" y="568.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">never agent_transcript.jsonl (D3)</text>
 <text x="1120" y="585.0" font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1F2933" text-anchor="start" xml:space="preserve">→ writes report.json + report.md</text>
 <rect x="1110" y="618" width="460" height="108" rx="8" fill="#FDF3E8" stroke="#C96F1A" stroke-width="1.5"/>
 <text x="1120" y="638" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#C96F1A" text-anchor="start" xml:space="preserve">Harness uses</text>
