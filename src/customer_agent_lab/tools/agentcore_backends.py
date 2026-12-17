@@ -21,6 +21,11 @@ from customer_agent_lab.tools.browser import ACTION_TIMEOUT_MS, PlaywrightBrowse
 from customer_agent_lab.tools.sandbox_tools import TOOLS_DIR, CliTool, install_script, resolve_tools
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
+# How long the SDK's data-plane client waits for an InvokeCodeInterpreter response
+# (bedrock-agentcore 1.30 sets read_timeout=300). A command that runs longer fails the
+# call with a read timeout, and botocore's standard retry mode sends it again, running the
+# command again (#51, ADR 0022).
+SDK_READ_TIMEOUT_SECONDS = 300
 # Where target.service_models go in the sandbox, relative to its working directory (#28).
 SERVICE_MODELS_DIR = ".cal-service-models"
 
@@ -132,6 +137,18 @@ class CodeInterpreterRunner:
         if exit_code != 0 or not cwd.startswith("/"):
             raise RuntimeError(f"could not locate the service models: {stderr[-300:]}")
         self.extra_env["AWS_DATA_PATH"] = f"{cwd}/{SERVICE_MODELS_DIR}"
+
+    @property
+    def max_call_seconds(self) -> float:
+        """How long one command may run before the client gives up on its response: the
+        data-plane client's read timeout. Tools that run long commands stay below it."""
+        config = getattr(
+            getattr(getattr(self.client, "data_plane_client", None), "meta", None), "config", None
+        )
+        read_timeout = getattr(config, "read_timeout", None)
+        if isinstance(read_timeout, int | float) and not isinstance(read_timeout, bool):
+            return float(read_timeout)
+        return float(SDK_READ_TIMEOUT_SECONDS)
 
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
         self._ensure()

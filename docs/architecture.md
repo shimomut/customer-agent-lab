@@ -41,7 +41,7 @@ In more detail: the resources in each account and the interface each user works 
 | `run_cli` (aws; kubectl/helm if configured) | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter (tools installed at start) |
 | `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser |
 | `sign_in_to_console` | `tools/console.py` | URL from the target credentials | sign-in Lambda (same account) or the assumed test-account credentials |
-| `run_on_nodes` (if `node_commands`; ADR 0017) | `tools/node_command.py`, `tools/node_shell.py` | helper opens `aws ssm start-session` shells in a pseudo-terminal, one per node | same helper in Code Interpreter, plugin installed at start |
+| `run_on_nodes` (if `node_commands`; ADR 0017) | `tools/node_command.py`, `tools/node_shell.py` | helper opens `aws ssm start-session` shells in a pseudo-terminal, one per node | same helper in Code Interpreter, plugin installed at start; one deadline per call below the client's read timeout (ADR 0022) |
 | `run_script` (if `allow_scripts`) | `tools/scripts.py` | disabled | bash/python in Code Interpreter |
 | `wait` | `tools/journal.py` | sleep within the time budget | same |
 | `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |

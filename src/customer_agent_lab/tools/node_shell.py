@@ -14,6 +14,10 @@ waits for the shell prompt, sends one line, and reads until a sentinel that the 
 prints after the command, with its exit code. Then it closes the session. Nothing carries
 over between calls. It prints one JSON document with a result per node.
 
+``deadline_seconds`` bounds the whole call (#51): a node whose command still runs then is
+reported as ``timed_out`` with the output so far, and a node not started yet as
+``not_run``. So the helper always prints its result before the backend gives up on it.
+
 The approach follows hyperpod_run_on_multi_nodes in
 github.com/shimomut/sagemaker-solutions: prompt patterns for Amazon Linux and Ubuntu, a
 sentinel assembled at run time so the echo of the input line cannot match it, collapsed
@@ -45,6 +49,7 @@ MAX_OUTPUT_CHARS = 20000
 MAX_NODES = 64
 MAX_WORKERS = 8
 PROMPT_SECONDS = 30
+MIN_START_SECONDS = 5  # a node is not started with less time than this left
 # A shell prompt at the end of the output: sh-4.2# (AL2), sh-5.2# (AL2023), bash, ...
 PROMPT = re.compile(r"[#$]\s*$")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]")
@@ -73,21 +78,21 @@ def extract(raw: str, sentinel: str) -> tuple[str, int | None]:
     """The command's output and exit code from what the terminal showed.
 
     The output starts after the last echo of our input line (shells may echo it twice,
-    and long lines wrap) and ends at the sentinel the shell printed.
+    and long lines wrap) and ends at the sentinel the shell printed. Without a sentinel
+    (the command still runs), it is the output so far, with no exit code.
     """
     text = clean(raw)
-    matches = list(re.finditer(re.escape(sentinel) + r":(\d+)", text))
-    if not matches:
-        return text, None
-    match = matches[-1]  # the shell's; the input's echo cannot contain it (see wrap)
-    before = text[: match.start()]
+    code = None
+    if matches := list(re.finditer(re.escape(sentinel) + r":(\d+)", text)):
+        match = matches[-1]  # the shell's; the input's echo cannot contain it (see wrap)
+        text, code = text[: match.start()], int(match.group(1))
     marker = 'echo "$S$T:$?"'
-    cut = before.rfind(marker)
+    cut = text.rfind(marker)
     if cut >= 0:
-        before = before[cut + len(marker) :]
-        if before.startswith("\n"):
-            before = before[1:]
-    return before.rstrip("\n"), int(match.group(1))
+        text = text[cut + len(marker) :]
+        if text.startswith("\n"):
+            text = text[1:]
+    return text.rstrip("\n"), code
 
 
 class Session:
@@ -156,7 +161,20 @@ class Session:
             self.proc.wait(timeout=5)
 
 
-def run_on(target: str, command: str, timeout: float, env: dict[str, str]) -> dict[str, Any]:
+def run_on(
+    target: str,
+    command: str,
+    timeout: float,
+    env: dict[str, str],
+    deadline: float = float("inf"),
+) -> dict[str, Any]:
+    """Run on one node. ``deadline`` (monotonic) ends the call for every node."""
+    if deadline - time.monotonic() < MIN_START_SECONDS:
+        return {
+            "target": target,
+            "status": "not_run",
+            "error": "the call's time limit was reached before this node started",
+        }
     sentinel = f"__cal_done_{secrets.token_hex(6)}__"
     head, tail = sentinel[: len(sentinel) // 2], sentinel[len(sentinel) // 2 :]
     line = wrap(command, head, tail)
@@ -168,23 +186,30 @@ def run_on(target: str, command: str, timeout: float, env: dict[str, str]) -> di
     except OSError as e:
         return {"target": target, "status": "error", "error": f"could not start: {e}"}
     try:
-        if not session.read_until(PROMPT, start + PROMPT_SECONDS):
+        if not session.read_until(PROMPT, min(start + PROMPT_SECONDS, deadline)):
             if session.closed:
                 return _failed(target, session, "the session ended before a prompt")
             session.send("")  # some banners end without a prompt
-            if not session.read_until(PROMPT, time.monotonic() + 10):
+            if not session.read_until(PROMPT, min(time.monotonic() + 10, deadline)):
                 return _failed(target, session, "no shell prompt")
         session.buffer = ""
         session.send(line)
         done = re.compile(re.escape(sentinel) + r":\d+")
-        if not session.read_until(done, time.monotonic() + timeout):
+        sent = time.monotonic()
+        if not session.read_until(done, min(sent + timeout, deadline)):
             status = "error" if session.closed else "timed_out"
             output, _ = extract(session.buffer, sentinel)
+            if session.closed:
+                error = "the session ended"
+            elif sent + timeout <= deadline:
+                error = f"no result in {timeout:g}s"
+            else:
+                error = f"no result in {time.monotonic() - sent:.0f}s (the call's time limit)"
             return {
                 "target": target,
                 "status": status,
                 "output": output[-MAX_OUTPUT_CHARS:],
-                "error": "the session ended" if session.closed else f"no result in {timeout}s",
+                "error": error,
                 "seconds": round(time.monotonic() - start, 1),
             }
         output, code = extract(session.buffer, sentinel)
@@ -206,32 +231,39 @@ def _failed(target: str, session: Session, why: str) -> dict[str, Any]:
     return {"target": target, "status": "error", "error": why, "output": detail}
 
 
-def _aws_json(args: list[str], env: dict[str, str]) -> Any:
-    proc = subprocess.run(
-        ["aws", *args, "--output", "json"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+def _aws_json(args: list[str], env: dict[str, str], deadline: float = float("inf")) -> Any:
+    try:
+        proc = subprocess.run(
+            ["aws", *args, "--output", "json"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=max(1.0, min(120.0, deadline - time.monotonic())),
+            check=False,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise ShellError(f"aws {args[0]} {args[1]} did not answer in time") from e
     if proc.returncode != 0:
         raise ShellError(proc.stderr.strip()[-1000:] or f"aws {args[0]} {args[1]} failed")
     return json.loads(proc.stdout or "null")
 
 
-def resolve(selector: dict[str, Any], env: dict[str, str]) -> tuple[list[dict], list[dict]]:
+def resolve(
+    selector: dict[str, Any], env: dict[str, str], deadline: float = float("inf")
+) -> tuple[list[dict], list[dict]]:
     """Nodes to run on, and nodes skipped (not running)."""
     kind = selector["kind"]
     if kind == "ids":
         return [{"target": t} for t in selector["targets"]], []
     if kind == "hyperpod":
         name = selector["cluster"]
-        arn = _aws_json(["sagemaker", "describe-cluster", "--cluster-name", name], env)[
+        arn = _aws_json(["sagemaker", "describe-cluster", "--cluster-name", name], env, deadline)[
             "ClusterArn"
         ]
         cluster_id = arn.rsplit("/", 1)[-1]
-        listed = _aws_json(["sagemaker", "list-cluster-nodes", "--cluster-name", name], env)
+        listed = _aws_json(
+            ["sagemaker", "list-cluster-nodes", "--cluster-name", name], env, deadline
+        )
         nodes, skipped = [], []
         for n in listed.get("ClusterNodeSummaries", []):
             group = n.get("InstanceGroupName", "")
@@ -259,12 +291,14 @@ def resolve(selector: dict[str, Any], env: dict[str, str]) -> tuple[list[dict], 
                 "Reservations[].Instances[].InstanceId",
             ],
             env,
+            deadline,
         )
         return [{"target": i} for i in sorted(ids or [])], []
     raise ShellError(f"unknown node selector {kind}")
 
 
 def main(spec: dict[str, Any]) -> dict[str, Any]:
+    deadline = time.monotonic() + float(spec.get("deadline_seconds", float("inf")))
     env = dict(os.environ, AWS_PAGER="", TERM="dumb")
     result: dict[str, Any] = {"nodes": []}
     if script_file := spec.get("script_file"):
@@ -278,7 +312,7 @@ def main(spec: dict[str, Any]) -> dict[str, Any]:
         result["script"] = data.decode("utf-8", errors="replace")
     else:
         command = spec["command"]
-    nodes, skipped = resolve(spec["selector"], env)
+    nodes, skipped = resolve(spec["selector"], env, deadline)
     if len(nodes) > MAX_NODES:
         raise ShellError(f"{len(nodes)} nodes match; select at most {MAX_NODES}")
     if not nodes:
@@ -287,7 +321,9 @@ def main(spec: dict[str, Any]) -> dict[str, Any]:
         return result
     timeout = float(spec.get("timeout_seconds", 120))
     with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(nodes))) as pool:
-        done = list(pool.map(lambda n: {**n, **run_on(n["target"], command, timeout, env)}, nodes))
+        done = list(
+            pool.map(lambda n: {**n, **run_on(n["target"], command, timeout, env, deadline)}, nodes)
+        )
     result["nodes"] = done + skipped
     return result
 

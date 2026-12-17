@@ -22,6 +22,10 @@ programs, checked before any session starts:
   ``node_commands.allow_scripts``. They are not checked line by line, like ``run_script``
   (ADR 0007), and are recorded in full.
 Output is masked like every other command (credentials, account IDs).
+
+Every call is recorded, also one whose backend call fails or times out (#51). A call has
+one time limit for all its nodes (:func:`call_limits`); the helper stops at it and returns
+what each node printed so far, so a long polling script still leaves evidence.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import json
 import re
 import shlex
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -270,9 +275,35 @@ def helper_source() -> bytes:
     return Path(node_shell.__file__).read_bytes()
 
 
-def overall_timeout(policy: NodePolicy) -> int:
+# Starting the helper, closing the sessions after the deadline, and printing the result.
+CLOSE_SECONDS = 30
+# Kept free below a backend's own limit for one command (max_call_seconds).
+BACKEND_MARGIN_SECONDS = 15
+# Finding the nodes and opening a session, before the command runs (usually seconds).
+START_SECONDS = 10
+
+
+def call_limits(policy: NodePolicy, max_call_seconds: float | None = None) -> tuple[int, int]:
+    """The helper's deadline for the whole call, and the command runner's timeout.
+
+    Without a backend limit, the deadline lets every round of nodes use the per-node
+    timeout. A backend that gives up on a command after ``max_call_seconds`` (the
+    AgentCore sandbox, see :class:`CodeInterpreterRunner`) caps both, so the helper
+    prints its result, with partial output, before the backend gives up (#51, ADR 0022).
+    """
     rounds = -(-node_shell.MAX_NODES // node_shell.MAX_WORKERS)
-    return rounds * (policy.timeout_seconds + node_shell.PROMPT_SECONDS) + 300
+    deadline = rounds * (policy.timeout_seconds + node_shell.PROMPT_SECONDS) + 120
+    if max_call_seconds:
+        cap = int(max_call_seconds) - BACKEND_MARGIN_SECONDS - CLOSE_SECONDS
+        deadline = max(min(deadline, cap), node_shell.MIN_START_SECONDS + 1)
+    return deadline, deadline + CLOSE_SECONDS
+
+
+def node_limit(policy: NodePolicy, max_call_seconds: float | None = None) -> int:
+    """How long one node's command can run: the per-node timeout, or less if the call's
+    deadline is shorter (it also covers resolving nodes and opening the session)."""
+    deadline, _ = call_limits(policy, max_call_seconds)
+    return min(policy.timeout_seconds, deadline - START_SECONDS)
 
 
 def summarize(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -304,6 +335,11 @@ RUN_ON_NODES_DOC = """Run one command on one or more nodes (instances or cluster
         grep -E "a|b" file); $, backquotes, backslashes, and ! are not supported even
         in double quotes.{scripts}
 
+        Time limit: a command is stopped after about {node_limit} seconds and reported
+        as timed_out with the output so far, and a call ends after at most about
+        {call_limit} seconds for all its nodes (8 run at a time; nodes not started by
+        then are reported as not_run). Split longer polling into several calls.
+
         Args:
             nodes: Which nodes: instance IDs (i-..., mi-..., comma-separated), a HyperPod
                 node (sagemaker-cluster:<cluster-id>_<group>-<instance-id>), all running
@@ -321,10 +357,44 @@ SCRIPTS_ON = (
 )
 
 
+def _call_helper(
+    runner: CommandRunner, argv: list[str], timeout_seconds: int
+) -> tuple[dict[str, Any], float]:
+    """Run the helper and return its result and the duration. A backend call that
+    raises or times out becomes an ``error`` with what the helper printed, if anything,
+    so the call is still recorded (#51)."""
+    start = time.monotonic()
+    try:
+        result = runner.run(argv, timeout_seconds)
+    except Exception as e:  # the backend (Code Interpreter, subprocess) failed
+        error = f"the node helper did not return: {type(e).__name__}: {str(e)[:500]}"
+        return {"error": error}, round(time.monotonic() - start, 2)
+    duration = round(result.duration_seconds, 2)
+    try:
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        if not isinstance(out, dict):
+            raise ValueError("not an object")
+        return out, duration
+    except (ValueError, IndexError):
+        pass
+    if result.timed_out:
+        error = f"the node helper did not finish in {timeout_seconds}s"
+    else:
+        error = f"node helper failed: {result.stderr.strip()[-500:]}"
+    partial = {
+        k: v[-4000:]
+        for k, v in (("stdout", result.stdout), ("stderr", result.stderr))
+        if v and v.strip()
+    }
+    return {"error": error, **({"partial": partial} if partial else {})}, duration
+
+
 def make_node_tool(
     runner: CommandRunner, store: EvidenceStore, policy: NodePolicy, backend: str
 ) -> Any:
     masker = store.masker
+    max_call = getattr(runner, "max_call_seconds", None)
+    deadline, runner_timeout = call_limits(policy, max_call)
 
     def run_on_nodes(nodes: str, command: str, purpose: str, script_file: str = "") -> dict:
         base = {"tool": "run_on_nodes", "nodes": nodes, "purpose": purpose}
@@ -344,11 +414,8 @@ def make_node_tool(
             )
             return {"status": "rejected", "reason": str(e)}
 
-        result = runner.run(helper_argv(backend, spec), overall_timeout(policy))
-        try:
-            out = json.loads(result.stdout.strip().splitlines()[-1])
-        except (ValueError, IndexError):
-            out = {"error": f"node helper failed: {result.stderr.strip()[-500:]}"}
+        spec["deadline_seconds"] = deadline
+        out, duration = _call_helper(runner, helper_argv(backend, spec), runner_timeout)
         out = json.loads(masker.mask(json.dumps(out)))
         item = store.record(
             "command",
@@ -358,10 +425,14 @@ def make_node_tool(
                 "command": command,
                 "script_file": script_file or None,
                 "selector": spec["selector"],
-                "duration_seconds": round(result.duration_seconds, 2),
+                "duration_seconds": duration,
                 **out,
             },
-            data={**base, "nodes_run": len(out.get("nodes", []))},
+            data={
+                **base,
+                "nodes_run": len(out.get("nodes", [])),
+                **({"error": out["error"][:300]} if "error" in out else {}),
+            },
         )
         if "error" in out:
             return {"status": "error", "reason": out["error"], "evidence": item.path}
@@ -382,6 +453,8 @@ def make_node_tool(
     programs = ", ".join(f"`{p}`" for p in sorted(policy.allowed_commands)) or "(none)"
     run_on_nodes.__doc__ = RUN_ON_NODES_DOC.format(
         programs=programs,
+        node_limit=node_limit(policy, max_call),
+        call_limit=deadline,
         scripts=SCRIPTS_ON if policy.allow_scripts else "",
         script_arg=(
             "Path of a bash script in your working directory, instead of command "

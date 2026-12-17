@@ -179,7 +179,7 @@
               "minimum": 1,
               "maximum": 900,
               "default": 120,
-              "description": "Time limit for one session."
+              "description": "Time limit for one node's command, in seconds. On AgentCore, one run_on_nodes call also ends after about 255 seconds, below the Code Interpreter client's read timeout (ADR 0022)."
             },
             "allow_scripts": {
               "type": "boolean",
