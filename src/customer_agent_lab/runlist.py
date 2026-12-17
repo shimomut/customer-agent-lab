@@ -22,7 +22,7 @@ def summarize(run_dir: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"run_id": run_dir.name, "dir": str(run_dir)}
     manifest = _read(run_dir / "manifest.json")
     if manifest is None:
-        out["state"] = "incomplete"  # in progress, or a partial `cloud fetch`
+        out["state"] = "incomplete"  # in progress, or a partial `fetch`
         return out
     out.update(
         state="ran",

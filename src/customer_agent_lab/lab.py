@@ -48,6 +48,7 @@ BUNDLE_FAULTS = "faults"
 BUNDLE_SERVICE_MODELS = "service_models"  # = lambdas.service_models.BUNDLE_DIR
 
 DEFAULT_PURPOSE = "test"
+DEFAULT_BACKEND = "local"  # where run and cleanup execute (ADR 0019)
 
 
 class LabError(ValueError):
@@ -228,6 +229,7 @@ def test_settings(lab: Lab) -> dict[str, Any]:
     settings = copy.deepcopy(lab.settings)
     settings.setdefault("name", lab.name)
     settings["charter"].setdefault("purpose", DEFAULT_PURPOSE)
+    settings.pop("backend", None)
     settings.pop("run", None)
     settings.pop("cloud", None)
     settings.pop("runs_dir", None)
@@ -516,6 +518,8 @@ def show(lab: Lab, cwd: Path | None = None) -> str:
         lines.append(f"# not a complete test; missing: {', '.join(missing)}")
     else:
         lines.append(f"# a complete test: {lab.name}")
+    if "backend" not in lab.settings:
+        lines.append(f"# backend: {DEFAULT_BACKEND} (the default; no lab.yaml sets it)")
     for key, value in lab.settings.items():
         lines.append("")
         if key in lab.origins:

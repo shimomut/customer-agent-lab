@@ -32,6 +32,7 @@ In more detail: the resources in each account and the interface each user works 
 - M6 (aggregating repeated runs): implemented — #21, [ADR 0015](decisions/0015-aggregate-runs.md) (proposed); `aggregate.py`
 - M7 (more use cases): doc-review, reproduce, workshop, permission implemented — #22, [ADR 0016](decisions/0016-more-use-cases.md) (proposed); demo recording not started
 - Coding agents drive the CLI (account confirmation, approvals in advance, detached cloud runs, JSON output, Customer Agent preview, skill references): implemented — #36–#44, [ADR 0018](decisions/0018-coding-agents-drive-the-cli.md) (proposed); `preview.py`, `runlist.py`, `skill.py`
+- One set of commands, backend in `lab.yaml` (no `cloud` prefix): implemented — #45, [ADR 0019](decisions/0019-backend-in-lab-yaml.md) (proposed); `cli.py`, `tail.py`
 
 ## Customer Agent tools (M1)
 
@@ -88,7 +89,7 @@ Tools (`agents/judge/tools.py`, read-only): `list_evidence`, `read_evidence`,
 ## Cloud (M3)
 
 ```
-CLI (cloud run) ──upload inputs bundle──▶ s3://<bucket>/runs/<run_id>/inputs/
+CLI (run, agentcore) ──upload inputs bundle──▶ s3://<bucket>/runs/<run_id>/inputs/
       │
       ├──InvokeAgentRuntime──▶ Customer Agent runtime ──▶ Code Interpreter (customer role)
       │                                     │                  └──▶ Browser (CDP)
@@ -104,9 +105,15 @@ The client drives the run (`cloud/client.py`). `start_run` uploads the inputs, w
 Customer runtime. `finish_run` waits for `manifest.json`, invokes the Judge unless
 `report.json` exists, downloads the run, and invokes the Janitor unless `janitor.json`
 exists. It also writes `janitor.json` to S3, so `finish_run` can be repeated.
-`cloud run` calls both. `cloud run --detach` calls only `start_run`, and `cloud finish`
-calls `finish_run` later. `cloud status` reads the run's objects in S3
+`run` on the `agentcore` backend calls both. `run --detach` calls only `start_run`, and
+`finish` calls `finish_run` later. `status` reads the run's objects in S3
 ([ADR 0018](decisions/0018-coding-agents-drive-the-cli.md)).
+
+`cli.py` resolves the backend for `run` and `cleanup` from `backend` in the merged
+`lab.yaml` (default `local`), or `--local` / `--agentcore`, and rejects options of the
+other backend. `status`, `finish`, `fetch`, and `schedule` always call the platform;
+`tail` reads a local run's journal when there is one (`tail.py`), else the copy in S3
+([ADR 0019](decisions/0019-backend-in-lab-yaml.md)).
 
 Stack: `infra/platform` (`CustomerAgentLabPlatform`). Bundle: built by the CDK app when
 the sources changed (`make bundle` forces it).
@@ -122,7 +129,7 @@ EventBridge Scheduler (group customer-agent-lab) ──StartExecution──▶ S
 
 One orchestrator Lambda (`lambdas/scheduled_run.py`) runs every step. A failed step goes
 to `cleanup` and `record`. `start` skips the run when 2 scheduled runs are in progress.
-`cloud schedule create` uploads the snapshot and `schedule.json` (model, approval,
+`schedule create` uploads the snapshot and `schedule.json` (model, approval,
 Janitor target, timeout), then creates the schedule with an end date.
 
 ## Account model and cleanup (M4)

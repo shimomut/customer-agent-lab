@@ -62,7 +62,13 @@ def test_skill_prints_and_installs(tmp_path, capsys):
     text = capsys.readouterr().out
     assert text.startswith("---\nname: customer-agent-lab\ndescription: ")
     assert "Never put product insider knowledge" in text
-    for command in ("customer-agent-lab new", "lab.yaml", "validate", "cloud tail", "report.md"):
+    for command in (
+        "customer-agent-lab new",
+        "lab.yaml",
+        "validate",
+        "customer-agent-lab tail",
+        "report.md",
+    ):
         assert command in text
     assert "references/user-guide.md`: " in text  # where the references are (ADR 0018)
     skills = tmp_path / ".claude" / "skills"

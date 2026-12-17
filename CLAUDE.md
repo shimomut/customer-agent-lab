@@ -52,13 +52,13 @@ uv run ruff check . && uv run ruff format .      # lint + format
 uv run customer-agent-lab validate products/     # validate lab.yaml files and tests (ADR 0013)
 uv run customer-agent-lab new <dir> [--shared]   # scaffold a commented lab.yaml
 uv run customer-agent-lab show <dir>             # merged settings and where each came from
-uv run customer-agent-lab run --help             # local run (needs a dedicated test account)
+uv run customer-agent-lab run --help             # run a test: backend local | agentcore (ADR 0019)
 uv run customer-agent-lab judge runs/<run_id>    # (re-)judge a run; `report` re-renders report.md
 uv run customer-agent-lab aggregate runs/<id>... # group findings of repeated runs (ADR 0015)
-uv run customer-agent-lab cleanup --help         # local Janitor for a run (or --sweep)
+uv run customer-agent-lab cleanup --help         # Janitor for a run (or --sweep), by backend
 make cdk-diff / cdk-deploy / cloud-run           # AgentCore platform (see README)
-make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-run --product <dir>")
-uv run customer-agent-lab cloud schedule --help  # scheduled cloud runs (ADR 0014)
+make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-run <test_dir>")
+uv run customer-agent-lab schedule --help        # scheduled cloud runs (ADR 0014)
 make test-account-deploy TEST_PROFILE=...        # roles + Budget in a test account (ADR 0007)
 ```
 

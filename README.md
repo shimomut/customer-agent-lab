@@ -72,8 +72,10 @@ customer-agent-lab show my-product/first-run # merged settings, and where each c
 customer-agent-lab show my-product/first-run --as customer-agent   # what the agent will see
 ```
 
-Then run locally (`run`) or on the platform (`cloud run`, `cloud tail`, `cloud fetch`, or
-`cloud run --detach` with `cloud status` and `cloud finish`), list local runs with `runs`,
+Then run locally or on the platform with `run`: `backend: local | agentcore` in `lab.yaml`
+chooses where, and `--local` / `--agentcore` override it. Follow a run with `tail`; on
+the platform, `run --detach` returns at once, and `status`, `finish`, and `fetch` pick it
+up later. List local runs with `runs`,
 and re-judge or re-render with `judge` and `report`. The commands are the same as below;
 `make` targets need a clone. Install the CLI at the version of the deployed platform
 (ask its operator): the CLI and the runtimes exchange payloads, and newer options need a
@@ -139,7 +141,8 @@ make cdk-deploy PLATFORM_PROFILE=<profile>
 make cloud-run  PLATFORM_PROFILE=<profile> MODEL=<bedrock-model-or-inference-profile-id>
 ```
 
-`cloud-run` uploads the test's inputs (merged settings and the files they name) to S3,
+`cloud-run` (`customer-agent-lab run <test_dir> --agentcore`, or `backend: agentcore` in
+`lab.yaml`) uploads the test's inputs (merged settings and the files they name) to S3,
 starts the run on AgentCore, judges it, and downloads
 the run to `runs/<run_id>/`, then the Janitor deletes what the run created (result in
 `janitor.json`; `make cloud-cleanup RUN_ID=...` / `make cloud-sweep` run it by hand, with
@@ -154,12 +157,12 @@ The CDK app rebuilds the runtime and Lambda bundles when the sources changed, so
 
 ### Scheduled runs
 
-`cloud schedule create <test_dir> --expression 'cron(0 3 * * ? *)'` snapshots a test and
+`schedule create <test_dir> --expression 'cron(0 3 * * ? *)'` snapshots a test and
 runs it on a schedule, with judging and cleanup, and without a redeploy
 ([ADR 0014](docs/decisions/0014-scheduled-runs.md)). Schedules run at most 4 times a day,
 end after 30 days (`--days`, at most 90), and at most 2 scheduled runs are in progress at
-once. `cloud schedule list | show <name> | delete <name>` manage them. `show` lists recent
-runs; `cloud fetch <run_id>` downloads one.
+once. `schedule list | show <name> | delete <name>` manage them. `show` lists recent
+runs; `fetch <run_id>` downloads one.
 
 ### Separate test account
 

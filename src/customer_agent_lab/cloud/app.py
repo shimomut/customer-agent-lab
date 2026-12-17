@@ -6,10 +6,11 @@
   evidence is uploaded to ``s3://$CAL_BUCKET/runs/<run_id>/`` when the run ends. While it
   runs, the (masked) journal is copied to ``runs/<run_id>/progress/`` and new evidence files
   to ``runs/<run_id>/evidence/`` every minute, so operators can follow it
-  (``customer-agent-lab cloud tail``, ``cloud fetch``).
+  (``customer-agent-lab tail``, ``fetch``).
 - ``judge``: judges ``runs/<run_id>`` and uploads report.json / report.md. Synchronous by
-  default (``cloud run``). With ``"async": true`` (scheduled runs, ADR 0014) it returns at
-  once and judges in the background; failures go to ``runs/<run_id>/judge_error.json``.
+  default (``run`` on the agentcore backend). With ``"async": true`` (scheduled runs,
+  ADR 0014) it returns at once and judges in the background; failures go to
+  ``runs/<run_id>/judge_error.json``.
 
 Payloads:
   customer: {"run_id": "...", "model"?: "...",

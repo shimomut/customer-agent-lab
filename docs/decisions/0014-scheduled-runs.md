@@ -1,6 +1,6 @@
 # 0014: Scheduled cloud runs and a one-step platform deploy (M5)
 
-- Status: proposed
+- Status: proposed; `cloud schedule ...` is `schedule ...` since [ADR 0019](0019-backend-in-lab-yaml.md), and `cloud run` is `run` on the `agentcore` backend
 - Date: 2026-12-16
 - Issue: #20
 

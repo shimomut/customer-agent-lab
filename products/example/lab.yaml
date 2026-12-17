@@ -85,6 +85,9 @@ working_method: agent_method.md
 #     high_impact: false
 #     after_minutes: 5
 
+# Where run and cleanup execute: local (default) or agentcore (ADR 0019).
+# backend: local
+
 # CLI defaults (command-line options win). Names only, never credentials.
 # run:
 #   target_profile: <test-account-profile>

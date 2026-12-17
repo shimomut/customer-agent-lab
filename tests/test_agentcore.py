@@ -216,7 +216,7 @@ def test_cloud_run_uploads_inputs_before_starting(tmp_path, monkeypatch):
     with pytest.raises(client.CloudError, match="stop here"):
         client.cloud_run(session, platform, bundle, None, 10, tmp_path, log=lambda m: None)
     assert calls[0] == ("upload", bundle, f"runs/{RUN_ID}/inputs")
-    assert calls[1] == ("put", f"runs/{RUN_ID}/client.json")  # for `cloud finish` (ADR 0018)
+    assert calls[1] == ("put", f"runs/{RUN_ID}/client.json")  # for `finish` (ADR 0018)
     assert calls[2] == ("invoke", {"run_id": RUN_ID})
 
 

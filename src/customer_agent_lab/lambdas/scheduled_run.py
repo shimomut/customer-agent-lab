@@ -2,7 +2,7 @@
 
 The ``ScheduledRun`` state machine calls this function once per step with
 ``{"action": ..., "state": {...}}`` and gets the updated state back. The steps are those
-of ``customer-agent-lab cloud run``:
+of ``customer-agent-lab run`` on the agentcore backend:
 
 - ``start``: check the limits, copy ``schedules/<name>/inputs/`` to a new run's
   ``runs/<run_id>/inputs/``, and start the Customer runtime (asynchronous).
@@ -10,7 +10,7 @@ of ``customer-agent-lab cloud run``:
 - ``judge``: start the Judge runtime in asynchronous mode.
 - ``poll_judge``: has it written ``report.json`` or ``judge_error.json``?
 - ``cleanup``: invoke the Janitor for the run's target.
-- ``record``: write ``schedules/<name>/runs/<run_id>.json`` for ``cloud schedule show``.
+- ``record``: write ``schedules/<name>/runs/<run_id>.json`` for ``schedule show``.
 
 Standard library and boto3 only (ADR 0006).
 """

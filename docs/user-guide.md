@@ -29,10 +29,10 @@ The agent works without a terminal, so the CLI asks for your decisions as option
   agent runs `run <test> --confirm-account <account-id>`. `--yes` is for people.
 - `--approve "<statement>"` approves the charter's `require_approval` actions in advance,
   in your words. Without it, approval requests are denied when there is no terminal.
-- `cloud run --detach` starts a cloud run and returns. `cloud status` and `cloud finish`
-  pick it up later, so judging and cleanup do not depend on the agent's session.
-- `--json` on `validate`, `show`, `run`, `cloud run`, `cloud status`, `cloud finish`, and
-  `runs` gives results as data.
+- `run --detach` on the AgentCore backend starts the run and returns. `status` and
+  `finish` pick it up later, so judging and cleanup do not depend on the agent's session.
+- `--json` on `validate`, `show`, `run`, `status`, `finish`, `cleanup`, and `runs` gives
+  results as data.
 - `skill --check .claude/skills` and `validate` warn when the installed skill is older
   than the CLI. Update it with `skill --install .claude/skills --force`.
 
@@ -110,19 +110,20 @@ directory of your own (for example your campaign directory) can hold the account
 stage, and profiles, while the tests stay shareable. Settings are configuration data, so
 adding a test needs no redeployment.
 
-### CLI defaults: run, cloud, runs_dir
+### CLI defaults: backend, run, cloud, runs_dir
 
 Options you would otherwise type every time can go into `lab.yaml`. Command-line options
 win. Names and IDs only, never credentials:
 
 ```yaml
-run:                      # run, fixtures, cleanup, judge
+backend: local            # where run and cleanup execute: local or agentcore
+run:                      # run, fixtures, cleanup, judge on the local backend
   target_profile: <test-account-profile>
   platform_profile: <bedrock-profile>
   bedrock_region: us-west-2
   model: <model-id>       # overrides model for all agents
-cloud:                    # cloud ...
-  profile: <platform-profile>
+cloud:                    # the platform: run and cleanup on agentcore, status, finish,
+  profile: <platform-profile>   #   tail, fetch, schedule
   region: us-west-2
   stack: CustomerAgentLabPlatform
   model: <model-id>
@@ -130,7 +131,32 @@ runs_dir: runs            # relative to this file; default ./runs in the current
 ```
 
 Commands that take a directory read these from its settings. The others (`judge`,
-`report`, `cloud tail`, `cloud fetch`) read them from the current directory.
+`report`, `status`, `finish`, `tail`, `fetch`) read them from the current directory.
+
+### Where a run executes: backend
+
+`backend` says where `run` and `cleanup` execute
+([ADR 0019](decisions/0019-backend-in-lab-yaml.md)):
+
+- `local` (the default): on your machine, with the `run:` defaults.
+- `agentcore`: on the deployed platform, with the `cloud:` defaults (see
+  [Following a cloud run](#following-a-cloud-run)).
+
+It cascades like every other setting, so `backend: agentcore` in a campaign's top
+`lab.yaml` sends every test below it to AgentCore. `--local` or `--agentcore` overrides
+it for one call. `show <dir>` prints which file set it, or that it is the default.
+
+Some options exist on one backend only. Giving one on the other backend is an error that
+names the option and where the backend came from:
+
+| Command | Local only | AgentCore only |
+|---|---|---|
+| `run` | `--target-profile`, `--platform-profile`, `--bedrock-region`, `--repeat`, `--max-turns`, `--headed`, `--record-video`, `--no-approvals`, `--yes`, `--no-console`, `--confirm-account` | `--profile`, `--region`, `--stack`, `--timeout-minutes`, `--detach` |
+| `cleanup` | `--target-profile` | `--profile`, `--region`, `--stack` |
+
+`status`, `finish`, `fetch`, and `schedule` always use the platform. `tail <run_id>`
+reads a local run's journal when `runs/<run_id>/` holds one, and the platform's copy
+otherwise (`--local` / `--agentcore` to choose).
 
 ### What the product is
 
@@ -232,8 +258,8 @@ Other options:
   storage) never use it. The report and manifest name only the overridden services. The
   URLs and hosts are masked in evidence and in what the model sees. The scheduled TTL
   sweep does not know a test's overrides, so resources that only the override endpoint
-  can see are cleaned by the run's own cleanup, by `cleanup <test_dir> --sweep`, or by
-  `cloud cleanup <run_id> --lab <test_dir>`.
+  can see are cleaned by the run's own cleanup, or by `cleanup <test_dir> --sweep` or
+  `cleanup <test_dir> --run-id <run_id>` (on either backend).
 - `target.service_models`: service models (API definitions) for an API that the public
   SDK and CLI do not ship yet. Point it at the model file as the service team provides
   it, `<service>-<api-version>.normal.json` (`<service>` is the AWS CLI service name), or
@@ -492,22 +518,27 @@ customer-agent-lab aggregate runs/<new_1> runs/<new_2> --baseline <earlier>/aggr
   not show up are listed as *not seen*. Not seeing a problem is not proof it is fixed.
 - Output: `aggregate.json` and `aggregate.md` in `runs/aggregates/<test>-<time>/` (or
   `--out`). All runs must be judged runs of the same test. Fetch cloud runs first
-  (`cloud fetch`).
+  (`fetch`).
 
 ## Following a cloud run
 
-`cloud run <test_dir>` uploads the run's inputs (the merged settings and the files they
-name) and prints the run id. It then waits for the run, judges it, downloads it, and cleans
-up. With `--detach`, it returns right after the start. `cloud status <run_id>` then shows
-where the run is: `running`, `failed`, `ran`, `judge_failed`, or `judged`, and whether it
-has been cleaned up. `cloud finish <run_id>` does the rest: it waits, judges unless a
-report exists, downloads, and runs the Janitor. You can repeat it, for example after an
-interrupted `cloud run`. `cloud run --check` prints the platform account and the run plan
-without starting anything. `customer-agent-lab cloud tail <run_id>` follows the
-journal while the run is in progress and prints the S3 path of each new screenshot.
-Evidence files reach S3 within about a minute of capture. `cloud fetch <run_id>` downloads
-the run: when it has finished, everything; while it is in progress, what has been uploaded
-so far.
+On the `agentcore` backend (`backend: agentcore`, or `--agentcore`), `run <test_dir>`
+uploads the run's inputs (the merged settings and the files they name) and prints the run
+id. It then waits for the run, judges it, downloads it, and cleans up. A run on AgentCore
+is one run: `repeat` applies to local runs. With `--detach`, it returns right after the
+start. `status <run_id>` then shows where the run is: `running`, `failed`, `ran`,
+`judge_failed`, or `judged`, and whether it has been cleaned up. `finish <run_id>` does
+the rest: it waits, judges unless a report exists, downloads, and runs the Janitor. You
+can repeat it, for example after an interrupted `run`. `run --check` prints the platform
+account and the run plan without starting anything. `customer-agent-lab tail <run_id>`
+follows the journal while the run is in progress and prints the S3 path of each new
+screenshot. Evidence files reach S3 within about a minute of capture. `fetch <run_id>`
+downloads the run: when it has finished, everything; while it is in progress, what has
+been uploaded so far. These commands take `--profile`, `--region`, and `--stack` for the
+platform; the defaults come from `cloud:` in `lab.yaml`.
+
+`tail <run_id>` also follows a local run: when `runs/<run_id>/journal.jsonl` exists, it
+reads that file and prints local screenshot paths.
 
 ## Scheduled runs
 
@@ -515,11 +546,11 @@ Run a test on a schedule on the deployed platform, without anyone at a terminal
 ([ADR 0014](decisions/0014-scheduled-runs.md)):
 
 ```bash
-customer-agent-lab cloud schedule create my-product/first-time-setup \
+customer-agent-lab schedule create my-product/first-time-setup \
   --expression 'cron(0 3 * * ? *)' --timezone UTC --days 30
-customer-agent-lab cloud schedule show first-time-setup   # recent runs
-customer-agent-lab cloud fetch <run_id>                     # download one
-customer-agent-lab cloud schedule delete first-time-setup
+customer-agent-lab schedule show first-time-setup   # recent runs
+customer-agent-lab fetch <run_id>                     # download one
+customer-agent-lab schedule delete first-time-setup
 ```
 
 - The test is snapshotted when you create the schedule. Later edits change nothing until
@@ -550,5 +581,6 @@ fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CL
 
 The result is also shown in `report.md`, under *Appendix → Cleanup*.
 - `--no-cleanup` keeps everything for inspection. Clean up later with
-  `customer-agent-lab cleanup <test_dir> --run-id <run_id>` (or `cloud cleanup`). A
-  periodic sweep removes leftovers past their TTL.
+  `customer-agent-lab cleanup <test_dir> --run-id <run_id>` (the local Janitor, or the
+  platform's on the `agentcore` backend). A periodic sweep removes leftovers past their
+  TTL.

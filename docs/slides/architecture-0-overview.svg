@@ -285,9 +285,9 @@
 <polyline points="992,703 1232,703" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
 <text x="1110" y="695" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="middle">⑤ AssumeRole</text>
 <polyline points="208,168 608,210" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
-<text x="268" y="158" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="middle">① cloud run</text>
+<text x="268" y="158" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="middle">① run (agentcore)</text>
 <polyline points="608,525 130,435" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
-<text x="335" y="535" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="start">⑥ cloud fetch → report.md</text>
+<text x="335" y="535" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="start">⑥ fetch → report.md</text>
 <polyline points="225,590 318,590" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>
 <text x="270" y="580" font-family="Helvetica, Arial, sans-serif" font-size="12" font-weight="bold" fill="#111827" text-anchor="middle">cdk deploy</text>
 <polyline points="225,750 290,750 290,860 1375,860 1375,822" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#a)"/>

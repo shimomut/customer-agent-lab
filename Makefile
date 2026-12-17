@@ -25,7 +25,8 @@ TEST_STACK       := customer-agent-lab-test-account$(if $(DEPLOYMENT),-$(DEPLOYM
 UV  := uv
 CLI := $(UV) run customer-agent-lab
 CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROFILE)) CDK_DEFAULT_REGION=$(BEDROCK_REGION) npx --yes aws-cdk@2 $(if $(DEPLOYMENT),-c deployment=$(DEPLOYMENT) -c customerBucketPrefix=cal$(DEPLOYMENT))
-CLOUD := $(CLI) cloud $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION) --stack $(PLATFORM_STACK)
+# Platform options for commands that call the deployed platform (ADR 0019: no `cloud` prefix).
+PLATFORM_OPTS := $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION) --stack $(PLATFORM_STACK)
 
 .DEFAULT_GOAL := help
 .PHONY: help install lint format format-check test validate identifiers hooks check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
@@ -67,7 +68,7 @@ check: lint format-check test validate identifiers ## Run everything CI runs
 run: ## Run a test locally (needs TARGET_PROFILE and MODEL; extra flags via ARGS)
 	@test -n "$(TARGET_PROFILE)" || { echo "TARGET_PROFILE is required (a dedicated test account profile)"; exit 1; }
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLI) run $(TEST) \
+	$(CLI) run $(TEST) --local \
 		--target-profile $(TARGET_PROFILE) \
 		$(if $(PLATFORM_PROFILE),--platform-profile $(PLATFORM_PROFILE)) \
 		--bedrock-region $(BEDROCK_REGION) --model $(MODEL) $(ARGS)
@@ -96,26 +97,26 @@ cdk-deploy: ## Deploy the platform stack (S3, runtimes, code interpreter, browse
 
 cloud-run: ## Run a test on AgentCore, judge it, and download it (needs MODEL)
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }
-	$(CLOUD) run $(TEST) --model $(MODEL) $(ARGS)
+	$(CLI) run $(TEST) --agentcore $(PLATFORM_OPTS) --model $(MODEL) $(ARGS)
 
 cloud-fetch: ## Download a cloud run (RUN_ID=<run_id>)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
-	$(CLOUD) fetch $(RUN_ID)
+	$(CLI) fetch $(RUN_ID) $(PLATFORM_OPTS)
 
 cloud-tail: ## Follow a running cloud run's journal (RUN_ID=<run_id>)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
-	$(CLOUD) tail $(RUN_ID) $(ARGS)
+	$(CLI) tail $(RUN_ID) --agentcore $(PLATFORM_OPTS) $(ARGS)
 
-cloud-cleanup: ## Invoke the Janitor for one cloud run (RUN_ID=<run_id>; ARGS=--dry-run)
+cloud-cleanup: ## Invoke the Janitor for one cloud run (RUN_ID=<run_id>; ARGS="--dry-run <test_dir>")
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
-	$(CLOUD) cleanup $(RUN_ID) $(ARGS)
+	$(CLI) cleanup --agentcore --run-id $(RUN_ID) $(PLATFORM_OPTS) $(ARGS)
 
-cloud-sweep: ## Invoke the Janitor's TTL sweep now (ARGS=--dry-run)
-	$(CLOUD) sweep $(ARGS)
+cloud-sweep: ## Invoke the Janitor's TTL sweep now (ARGS="--dry-run <test_dir>")
+	$(CLI) cleanup --agentcore --sweep $(PLATFORM_OPTS) $(ARGS)
 
 cleanup: ## Local Janitor for one run (RUN_ID=<run_id>; needs TARGET_PROFILE; ARGS=--dry-run)
 	@test -n "$(RUN_ID)" || { echo "RUN_ID is required"; exit 1; }
-	$(CLI) cleanup $(TEST) --run-id $(RUN_ID) $(if $(TARGET_PROFILE),--target-profile $(TARGET_PROFILE)) $(ARGS)
+	$(CLI) cleanup $(TEST) --local --run-id $(RUN_ID) $(if $(TARGET_PROFILE),--target-profile $(TARGET_PROFILE)) $(ARGS)
 
 test-account-deploy: ## Deploy infra/test_account into TEST_PROFILE's account (TEST_STACK_ARGS=Key=Value ...)
 	@test -n "$(TEST_PROFILE)" || { echo "TEST_PROFILE is required (a dedicated test account)"; exit 1; }

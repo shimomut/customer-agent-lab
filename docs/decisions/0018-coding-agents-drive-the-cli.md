@@ -1,6 +1,6 @@
 # 0018: Coding agents drive the CLI
 
-- Status: proposed
+- Status: proposed; the command names are changed by [ADR 0019](0019-backend-in-lab-yaml.md) (`cloud run`, `cloud status`, `cloud finish` became `run` on the `agentcore` backend, `status`, `finish`)
 - Date: 2026-12-16
 - Issues: #36, #37, #38, #39, #40, #41, #42, #43, #44
 
