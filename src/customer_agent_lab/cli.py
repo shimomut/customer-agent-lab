@@ -834,20 +834,21 @@ def _cleanup_agentcore(args: argparse.Namespace) -> int:
 
 
 def _tail(args: argparse.Namespace) -> int:
-    if args.backend == "local":
-        from customer_agent_lab import tail
+    from customer_agent_lab import tail
 
+    fmt = tail.TimeFormat(utc=args.utc, long=args.long)
+    if args.backend == "local":
         run_dir = args.runs_dir / args.run_id
         if not run_dir.is_dir():
             print(f"error: no local run {run_dir}", file=sys.stderr)
             return 1
-        tail.tail_local(run_dir, follow=not args.once)
+        tail.tail_local(run_dir, follow=not args.once, fmt=fmt)
         return 0
 
     def act(session: Any, platform: Any) -> None:
         from customer_agent_lab.cloud import client
 
-        client.tail_run(session, platform, args.run_id, follow=not args.once)
+        client.tail_run(session, platform, args.run_id, follow=not args.once, fmt=fmt)
 
     return _on_platform(args, act)
 
@@ -1132,6 +1133,14 @@ def main(argv: list[str] | None = None) -> int:
     p_tail.add_argument("run_id")
     _add_backend_options(p_tail, "read the local run's journal", "read the journal in S3")
     p_tail.add_argument("--once", action="store_true", help="print what is there and exit")
+    p_tail.add_argument(
+        "--utc", action="store_true", help="times in UTC, marked Z (default: local time)"
+    )
+    p_tail.add_argument(
+        "--long",
+        action="store_true",
+        help="times with the date and UTC offset, e.g. 2026-12-16 14:03:22+09:00",
+    )
     p_fetch = sub.add_parser("fetch", help="download a run on AgentCore from S3")
     p_fetch.add_argument("run_id")
     for p in (p_status, p_finish, p_fetch, p_tail):

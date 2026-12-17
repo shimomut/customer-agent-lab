@@ -165,7 +165,7 @@ def test_tail_reads_a_local_run_and_falls_back_to_agentcore(
     assert lines[-1] == "-- run finished (manifest.json written)"
     assert platform["sessions"] == []
     tailed = []
-    monkeypatch.setattr(client, "tail_run", lambda s, p, run_id, follow: tailed.append(run_id))
+    monkeypatch.setattr(client, "tail_run", lambda s, p, run_id, follow, fmt: tailed.append(run_id))
     assert main(["tail", "r2", "--once"]) == 0
     assert main(["tail", "r1", "--agentcore"]) == 0
     assert tailed == ["r2", "r1"]

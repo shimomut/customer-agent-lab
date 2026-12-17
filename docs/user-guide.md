@@ -538,7 +538,13 @@ been uploaded so far. These commands take `--profile`, `--region`, and `--stack`
 platform; the defaults come from `cloud:` in `lab.yaml`.
 
 `tail <run_id>` also follows a local run: when `runs/<run_id>/journal.jsonl` exists, it
-reads that file and prints local screenshot paths.
+reads that file and prints local screenshot paths. `--once` prints what is there and
+exits.
+
+`tail` prints each entry's time in your local time zone (`14:03:22`). `--utc` prints UTC
+instead, marked with `Z` (`05:03:22Z`). `--long` adds the date and the UTC offset
+(`2026-12-16 14:03:22+09:00`, or `2026-12-16 05:03:22Z` with `--utc`), which helps when a
+run crosses midnight. An entry without a valid time prints with an empty time column.
 
 ## Scheduled runs
 

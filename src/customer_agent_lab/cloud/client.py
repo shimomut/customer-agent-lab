@@ -352,6 +352,7 @@ def tail_run(
     follow: bool = True,
     out: Callable[[str], None] = print,
     poll_seconds: int = 30,
+    fmt: tail.TimeFormat = tail.LOCAL_TIME,
 ) -> None:
     """Print a running cloud run's journal as it grows (masked; updated every minute)."""
     s3 = session.client("s3")
@@ -370,6 +371,7 @@ def tail_run(
             seen,
             out,
             lambda p: f"s3://{platform.bucket}/runs/{run_id}/{p}",
+            fmt,
         )
         if _get_json(s3, platform.bucket, f"runs/{run_id}/manifest.json") is not None:
             out("-- run finished (manifest.json written)")
