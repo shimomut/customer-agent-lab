@@ -1,6 +1,7 @@
 # 0021: Pinning the AWS CLI in the sandbox and recording client versions
 
-- Status: proposed (implemented; not yet verified in a cloud run)
+- Status: proposed (implemented; not yet verified in a cloud run); `agent-failure` is replaced
+  by `test-setup` for an old client ([ADR 0024](0024-test-setup-findings.md))
 - Date: 2026-12-16
 - Issue: #55
 

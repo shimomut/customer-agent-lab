@@ -32,7 +32,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0018](0018-coding-agents-drive-the-cli.md) | Coding agents drive the CLI | proposed, command names changed by 0019 |
 | [0019](0019-backend-in-lab-yaml.md) | One set of commands: the backend comes from `lab.yaml` | proposed |
 | [0020](0020-judge-output-and-human-review.md) | Judge output and human review | proposed |
-| [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed |
+| [0021](0021-pin-the-aws-cli.md) | Pinning the AWS CLI in the sandbox and recording client versions | proposed, category changed by 0024 |
 | [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed; extended to run_cli and run_script (#58) |
 | [0023](0023-customer-agent-conversation-manager.md) | The Customer Agent's conversation manager and live transcript | proposed |
 | [0024](0024-test-setup-findings.md) | Test-setup, agent, and harness findings apart from product findings | proposed |
