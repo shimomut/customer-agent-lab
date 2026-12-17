@@ -31,8 +31,9 @@ DEFAULT_BROWSER_ID = "aws.browser.v1"
 # How long the data-plane client waits for an InvokeCodeInterpreter response (the SDK,
 # bedrock-agentcore 1.30, sets read_timeout=300). A command that runs longer fails the
 # call with a read timeout. The SDK's client leaves botocore's standard retries on, which
-# sent the command again and ran it again (#51, #58), so the runner replaces it with a
-# client that makes one attempt (:func:`single_attempt_client`, ADR 0022).
+# sent the command again and ran it again (#51, #58), so the runner sends the agent's
+# commands through a client that makes one attempt (:func:`single_attempt_client`,
+# ADR 0022). Everything else (session start/stop, writeFiles, installs) keeps the SDK's.
 SDK_READ_TIMEOUT_SECONDS = 300
 # Where target.service_models go in the sandbox, relative to its working directory (#28).
 SERVICE_MODELS_DIR = ".cal-service-models"
@@ -118,6 +119,7 @@ class CodeInterpreterRunner:
         service_models: dict[str, bytes] | None = None,
         files: dict[str, bytes] | None = None,
         aws_cli: AwsCli | None = None,
+        command_client: Any = None,
     ) -> None:
         if client is None:
             import boto3
@@ -125,9 +127,12 @@ class CodeInterpreterRunner:
 
             session = boto3.Session()
             client = CodeInterpreter(region, session=session)
-            # The SDK's own attribute; every call of the session goes through it.
-            client.data_plane_client = single_attempt_client(client.data_plane_client, session)
+            if command_client is None:
+                command_client = single_attempt_client(client.data_plane_client, session)
         self.client = client
+        # Data-plane client for run()'s executeCommand calls, one attempt each (#58). None
+        # (a test's fake client): commands go through client.invoke like everything else.
+        self.command_client = command_client
         self.identifier = identifier
         self.command_region = command_region
         self.session_timeout_seconds = session_timeout_seconds
@@ -197,9 +202,8 @@ class CodeInterpreterRunner:
         """How long one command may run before the client gives up on its response: the
         data-plane client's read timeout. ``run_cli``, ``run_script``, and
         ``run_on_nodes`` keep their commands below it (#51, #58)."""
-        config = getattr(
-            getattr(getattr(self.client, "data_plane_client", None), "meta", None), "config", None
-        )
+        dp = self.command_client or getattr(self.client, "data_plane_client", None)
+        config = getattr(getattr(dp, "meta", None), "config", None)
         read_timeout = getattr(config, "read_timeout", None)
         if isinstance(read_timeout, int | float) and not isinstance(read_timeout, bool):
             return float(read_timeout)
@@ -216,7 +220,7 @@ class CodeInterpreterRunner:
             path_prefix=self._path_prefix,
         )
         start = time.monotonic()
-        response = self.client.invoke("executeCommand", {"command": command})
+        response = self._execute(command)
         stdout, stderr, exit_code = parse_command_result(response)
         timed_out = exit_code == 124  # exit status of `timeout` on expiry
         return CommandResult(
@@ -226,6 +230,19 @@ class CodeInterpreterRunner:
             stderr,
             time.monotonic() - start,
             timed_out=timed_out,
+        )
+
+    def _execute(self, command: str) -> dict[str, Any]:
+        """executeCommand for the agent's commands: the request the SDK's ``invoke``
+        builds, sent through the single-attempt client, so a read timeout raises instead
+        of running the command again."""
+        if self.command_client is None:
+            return self.client.invoke("executeCommand", {"command": command})
+        return self.command_client.invoke_code_interpreter(
+            codeInterpreterIdentifier=self.client.identifier,
+            sessionId=self.client.session_id,
+            name="executeCommand",
+            arguments={"command": command},
         )
 
     def write_file(self, path: str, data: bytes) -> None:

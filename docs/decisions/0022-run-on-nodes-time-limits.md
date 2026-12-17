@@ -87,13 +87,15 @@ same run were not retried. The consequence listed above is resolved by #58:
   result has a `note` saying so; its default becomes 4 minutes there. Both tool
   descriptions state the limit and suggest splitting long polling into several calls.
   Locally nothing changes.
-- **No retries.** `CodeInterpreterRunner` replaces the SDK's `data_plane_client`
-  attribute with a client from the same boto3 session, region, endpoint, and user agent,
-  with `read_timeout=300` and one attempt per call. botocore's `max_attempts` counts
-  retries, not attempts, so the setting is `total_max_attempts: 1`. This applies to every
-  call of the session (start, stop, `writeFiles`, `executeCommand`), so a throttled start
-  now fails at once instead of being retried. A read timeout or other failed backend call
-  becomes the tool result's error; it says the command was not retried and may have run
-  in part.
+- **No retries for commands.** `CodeInterpreterRunner` sends the agent's commands
+  (`executeCommand` in `run()`, which `run_cli`, `run_script`, and `run_on_nodes` use)
+  through a second data-plane client: from the same boto3 session, region, endpoint, and
+  user agent as the SDK's, with `read_timeout=300` and one attempt per call. botocore's
+  `max_attempts` counts retries, not attempts, so the setting is `total_max_attempts: 1`.
+  The request is the one the SDK's `invoke` builds (`invoke_code_interpreter` with the
+  session's interpreter and session ID). The SDK's own client, with its retries, still
+  serves everything else: session start and stop, `writeFiles`, and the installs at
+  start. A read timeout or other failed backend call becomes the tool result's error; it
+  says the command was not retried and may have run in part.
 - **Every call is recorded,** also a failed one, with the error and the effective
   `timeout_seconds`. A command stopped by the cap is `timed_out` with the output so far.

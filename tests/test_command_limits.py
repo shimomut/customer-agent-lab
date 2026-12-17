@@ -4,6 +4,7 @@ import json
 
 import boto3
 import pytest
+from test_agentcore import FakeCI
 
 from customer_agent_lab.evidence import EvidenceStore, Masker
 from customer_agent_lab.tools.agentcore_backends import (
@@ -157,9 +158,67 @@ def test_single_attempt_client_keeps_region_endpoint_and_user_agent(offline_aws)
     assert client.meta.config.retries["total_max_attempts"] == 1
 
 
-def test_runner_replaces_the_sdk_client(offline_aws):
+def test_runner_keeps_the_sdk_client_for_the_session(offline_aws):
     runner = CodeInterpreterRunner("ci-1", "us-west-2", "us-west-2")
-    dp = runner.client.data_plane_client
-    assert dp.meta.config.retries["total_max_attempts"] == 1
-    assert dp.meta.region_name == "us-west-2"
+    sdk = runner.client.data_plane_client
+    assert sdk.meta.config.retries.get("total_max_attempts") != 1  # SDK's retries kept
+    command = runner.command_client
+    assert command is not sdk and command.meta.config.retries["total_max_attempts"] == 1
+    assert command.meta.region_name == "us-west-2"
+    assert command.meta.endpoint_url == sdk.meta.endpoint_url
     assert runner.max_call_seconds == SDK_READ_TIMEOUT_SECONDS
+
+
+class SessionCI(FakeCI):
+    """The SDK client after start(): it knows its interpreter and session."""
+
+    identifier, session_id = "ci-1", "session-1"
+
+
+class FakeCommandClient:
+    def __init__(self):
+        self.calls = []
+
+    def invoke_code_interpreter(self, **kw):
+        self.calls.append(kw)
+        content = {"stdout": "done", "stderr": "", "exitCode": 0}
+        return {"stream": [{"result": {"structuredContent": content}}]}
+
+
+def test_only_the_agents_commands_use_the_single_attempt_client():
+    sdk, command = SessionCI(), FakeCommandClient()
+    runner = CodeInterpreterRunner(
+        "ci-1", "us-west-2", "eu-west-1", client=sdk, command_client=command, cli_tools=["kubectl"]
+    )
+    result = runner.run(["aws", "s3", "ls"], 60)
+    runner.write_file("a.txt", b"a")
+    runner.close()
+    assert result.exit_code == 0 and result.stdout == "done"
+    assert len(command.calls) == 1
+    call = command.calls[0]
+    assert call["codeInterpreterIdentifier"] == "ci-1" and call["sessionId"] == "session-1"
+    assert (
+        call["name"] == "executeCommand" and "AWS_REGION=eu-west-1" in call["arguments"]["command"]
+    )
+    # session start/stop, the tool install, and writeFiles stay on the SDK client
+    assert sdk.started == 1 and sdk.stopped == 1
+    assert [m for m, _ in sdk.calls] == ["executeCommand", "writeFiles"]
+
+
+def test_a_read_timeout_is_not_sent_again(tmp_path):
+    from botocore.exceptions import ReadTimeoutError
+
+    class TimingOut(FakeCommandClient):
+        def invoke_code_interpreter(self, **kw):
+            self.calls.append(kw)
+            raise ReadTimeoutError(endpoint_url="https://example.invalid")
+
+    command = TimingOut()
+    runner = CodeInterpreterRunner(
+        "ci-1", "us-west-2", "us-west-2", client=SessionCI(), command_client=command
+    )
+    store = EvidenceStore(tmp_path, "r1")
+    out = make_script_tool(runner, store)(language="bash", code="sleep 400", purpose="poll")
+    assert len(command.calls) == 1
+    assert out["status"] == "error" and "ReadTimeoutError" in out["reason"]
+    assert _saved(store, out)["error"] == out["reason"]
