@@ -28,10 +28,11 @@ from customer_agent_lab.tools.sandbox_tools import (
 )
 
 DEFAULT_BROWSER_ID = "aws.browser.v1"
-# How long the SDK's data-plane client waits for an InvokeCodeInterpreter response
-# (bedrock-agentcore 1.30 sets read_timeout=300). A command that runs longer fails the
-# call with a read timeout, and botocore's standard retry mode sends it again, running the
-# command again (#51, ADR 0022).
+# How long the data-plane client waits for an InvokeCodeInterpreter response (the SDK,
+# bedrock-agentcore 1.30, sets read_timeout=300). A command that runs longer fails the
+# call with a read timeout. The SDK's client leaves botocore's standard retries on, which
+# sent the command again and ran it again (#51, #58), so the runner replaces it with a
+# client that makes one attempt (:func:`single_attempt_client`, ADR 0022).
 SDK_READ_TIMEOUT_SECONDS = 300
 # Where target.service_models go in the sandbox, relative to its working directory (#28).
 SERVICE_MODELS_DIR = ".cal-service-models"
@@ -54,6 +55,30 @@ def build_shell_command(
         env.append(f"PATH={path_prefix}:/usr/local/bin:/usr/bin:/bin")
     env += [f"{k}={v}" for k, v in (extra_env or {}).items()]
     return shlex.join([*env, "timeout", str(timeout_seconds), *argv])
+
+
+def single_attempt_client(sdk_client: Any, session: Any) -> Any:
+    """A data-plane client like the SDK's, from the same boto3 session, region, endpoint,
+    and user agent, but with one attempt per call (#58).
+
+    ``executeCommand`` is not idempotent: a retry after a read timeout runs the command
+    again. botocore's ``max_attempts`` counts retries, so ``total_max_attempts=1`` is the
+    setting for "no retries".
+    """
+    from botocore.config import Config
+
+    meta = sdk_client.meta
+    config = Config(
+        read_timeout=SDK_READ_TIMEOUT_SECONDS,
+        retries={"total_max_attempts": 1, "mode": "standard"},
+        user_agent_extra=getattr(meta.config, "user_agent_extra", None),
+    )
+    return session.client(
+        "bedrock-agentcore",
+        region_name=meta.region_name,
+        endpoint_url=meta.endpoint_url,
+        config=config,
+    )
 
 
 def parse_command_result(response: dict[str, Any]) -> tuple[str, str, int | None]:
@@ -95,9 +120,13 @@ class CodeInterpreterRunner:
         aws_cli: AwsCli | None = None,
     ) -> None:
         if client is None:
+            import boto3
             from bedrock_agentcore.tools.code_interpreter_client import CodeInterpreter
 
-            client = CodeInterpreter(region)
+            session = boto3.Session()
+            client = CodeInterpreter(region, session=session)
+            # The SDK's own attribute; every call of the session goes through it.
+            client.data_plane_client = single_attempt_client(client.data_plane_client, session)
         self.client = client
         self.identifier = identifier
         self.command_region = command_region
@@ -166,7 +195,8 @@ class CodeInterpreterRunner:
     @property
     def max_call_seconds(self) -> float:
         """How long one command may run before the client gives up on its response: the
-        data-plane client's read timeout. Tools that run long commands stay below it."""
+        data-plane client's read timeout. ``run_cli``, ``run_script``, and
+        ``run_on_nodes`` keep their commands below it (#51, #58)."""
         config = getattr(
             getattr(getattr(self.client, "data_plane_client", None), "meta", None), "config", None
         )

@@ -299,6 +299,13 @@ Other options:
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.
+
+  On AgentCore, one `run_cli` or `run_script` call runs for at most 285 seconds, below
+  the Code Interpreter client's 300-second read timeout. A script is stopped then and
+  reported as timed out with its output so far; a longer `timeout_minutes` is clamped,
+  and the agent is told so and splits longer polling into several calls. Calls are never
+  retried, so a command does not run twice, and a call whose backend call fails is still
+  recorded (ADR 0022, #58). Locally, `run_cli` keeps its 300-second limit.
 - `target.endpoint_overrides`: points services at a non-public endpoint, to test a
   feature before launch. Keys are service names as in the AWS CLI; values are https URLs.
   Set this in a parent `lab.yaml` outside the repository, never in a shared test:
