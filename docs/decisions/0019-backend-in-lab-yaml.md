@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-16
-- Issue: #45
+- Issues: #45, #54
 - Changes the command names of [ADR 0014](0014-scheduled-runs.md) and
   [ADR 0018](0018-coding-agents-drive-the-cli.md). Extends the CLI defaults of
   [ADR 0013](0013-cascading-lab-yaml.md).
@@ -55,6 +55,19 @@ Where a test runs is a property of the campaign more than of each call, and the 
 - The `cloud` group is removed outright, without deprecated aliases: the repository has no
   outside users yet. The `make cloud-*` targets keep their names and call the new
   commands.
+
+### The target account on AgentCore (#54)
+- With one `run` for both backends, `--check` and `--confirm-account` (ADR 0018) work on
+  both. On AgentCore, `--check` prints the account the run acts in, with its role: the
+  account of `target.account_role_arn` (ADR 0007), or the platform account and its
+  customer role when it is not set (ADR 0006). It also prints the platform account.
+- `--confirm-account <id>` starts the run only if that target account is `<id>`. The skill
+  asks the user to confirm the target account before every run, on both backends.
+- The client does not try to assume the target role before starting. The platform's
+  Customer runtime assumes it. The role trusts that runtime (and, for local runs, the
+  test account itself), not the operator's platform credentials, so a check with those
+  would fail for correct setups. A wrong role still
+  fails at the start of the run, in `error.json`.
 
 ## Consequences
 

@@ -3,6 +3,7 @@ No AWS calls: boto3 sessions and the platform are faked."""
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,7 +12,15 @@ from customer_agent_lab.cli import main
 from customer_agent_lab.cloud import client
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "products" / "example"
-PLATFORM = client.Platform("bucket", "arn:c", "arn:j", "janitor")
+PLATFORM_ACCOUNT = "111122223333"
+TEST_ACCOUNT = "444455556666"
+PLATFORM = client.Platform(
+    "bucket",
+    "arn:c",
+    "arn:j",
+    "janitor",
+    customer_role_arn=f"arn:aws:iam::{PLATFORM_ACCOUNT}:role/customer",
+)
 
 
 @pytest.fixture
@@ -24,6 +33,10 @@ def platform(monkeypatch):
             seen["sessions"].append((profile_name, region_name))
 
         def client(self, name, **kw):
+            if name == "sts":  # the platform identity
+                return SimpleNamespace(
+                    get_caller_identity=lambda: {"Account": PLATFORM_ACCOUNT, "Arn": "arn:x"}
+                )
             raise AssertionError(f"unexpected AWS client {name}")
 
     monkeypatch.setattr("boto3.Session", Session)
@@ -170,3 +183,43 @@ def test_tail_reads_a_local_run_and_falls_back_to_agentcore(
     assert main(["tail", "r1", "--agentcore"]) == 0
     assert tailed == ["r2", "r1"]
     assert main(["tail", "r1", "--local", "--profile", "p"]) == 1
+
+
+# -- #54 the target account of a run on AgentCore ---------------------------------------
+
+ROLE = f"arn:aws:iam::{TEST_ACCOUNT}:role/customer-like"
+
+
+@pytest.mark.parametrize(
+    ("parent", "account", "role"),
+    [
+        ("", PLATFORM_ACCOUNT, PLATFORM.customer_role_arn),
+        (f"target: {{account_role_arn: '{ROLE}'}}\n", TEST_ACCOUNT, ROLE),
+    ],
+)
+def test_agentcore_check_shows_the_target_account(
+    tmp_path, monkeypatch, platform, capsys, parent, account, role
+):
+    test = _campaign(tmp_path, parent)
+    monkeypatch.setattr(client, "start_run", lambda *a, **k: pytest.fail("must not run"))
+    assert main(["run", str(test), "--agentcore", "--check", "--model", "m", "--json"]) == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["target"] == {"account": account, "role": role}
+    assert info["platform"] == {"account": PLATFORM_ACCOUNT, "stack": cli.DEFAULT_STACK}
+    assert info["plan"]["repeat"] == 1
+    assert main(["run", str(test), "--agentcore", "--check", "--model", "m"]) == 0
+    assert f"then add --confirm-account {account}." in capsys.readouterr().out
+
+
+def test_agentcore_run_honours_confirm_account(tmp_path, monkeypatch, platform, capsys):
+    test = _campaign(tmp_path, f"backend: agentcore\ntarget: {{account_role_arn: '{ROLE}'}}\n")
+    started = []
+    monkeypatch.setattr(client, "start_run", lambda *a, **k: started.append(a) or "r1")
+    args = ["run", str(test), "--model", "m", "--detach"]
+    assert main([*args, "--confirm-account", PLATFORM_ACCOUNT]) == 1
+    err = capsys.readouterr().err
+    assert f"Target account: {TEST_ACCOUNT}" in err and f"not {PLATFORM_ACCOUNT}" in err
+    assert started == []
+    assert main([*args, "--confirm-account", TEST_ACCOUNT, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"run_id": "r1", "state": "running"}
+    assert len(started) == 1

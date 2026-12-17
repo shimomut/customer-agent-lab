@@ -25,8 +25,9 @@ campaign as references, at the version of the installed CLI.
 The agent works without a terminal, so the CLI asks for your decisions as options:
 
 - `run <test> --check` prints the target account and the plan (models, limits, longest
-  total time, approvals) without running anything. After you confirm the account, the
-  agent runs `run <test> --confirm-account <account-id>`. `--yes` is for people.
+  total time, approvals) without running anything, on either backend. After you confirm
+  the account, the agent runs `run <test> --confirm-account <account-id>`. `--yes` is
+  for people (local runs).
 - `--approve "<statement>"` approves the charter's `require_approval` actions in advance,
   in your words. Without it, approval requests are denied when there is no terminal.
 - `run --detach` on the AgentCore backend starts the run and returns. `status` and
@@ -151,7 +152,7 @@ names the option and where the backend came from:
 
 | Command | Local only | AgentCore only |
 |---|---|---|
-| `run` | `--target-profile`, `--platform-profile`, `--bedrock-region`, `--repeat`, `--max-turns`, `--headed`, `--record-video`, `--no-approvals`, `--yes`, `--no-console`, `--confirm-account` | `--profile`, `--region`, `--stack`, `--timeout-minutes`, `--detach` |
+| `run` | `--target-profile`, `--platform-profile`, `--bedrock-region`, `--repeat`, `--max-turns`, `--headed`, `--record-video`, `--no-approvals`, `--yes`, `--no-console` | `--profile`, `--region`, `--stack`, `--timeout-minutes`, `--detach` |
 | `cleanup` | `--target-profile` | `--profile`, `--region`, `--stack` |
 
 `status`, `finish`, `fetch`, and `schedule` always use the platform. `tail <run_id>`
@@ -529,8 +530,11 @@ is one run: `repeat` applies to local runs. With `--detach`, it returns right af
 start. `status <run_id>` then shows where the run is: `running`, `failed`, `ran`,
 `judge_failed`, or `judged`, and whether it has been cleaned up. `finish <run_id>` does
 the rest: it waits, judges unless a report exists, downloads, and runs the Janitor. You
-can repeat it, for example after an interrupted `run`. `run --check` prints the platform
-account and the run plan without starting anything. `customer-agent-lab tail <run_id>`
+can repeat it, for example after an interrupted `run`. `run --check` prints the target
+account and role (the account of `target.account_role_arn`, or the platform account when
+it is not set), the platform account, and the run plan, without starting anything.
+`--confirm-account <account-id>` starts the run only if the target is that account, as
+for local runs. `customer-agent-lab tail <run_id>`
 follows the journal while the run is in progress and prints the S3 path of each new
 screenshot. Evidence files reach S3 within about a minute of capture. `fetch <run_id>`
 downloads the run: when it has finished, everything; while it is in progress, what has

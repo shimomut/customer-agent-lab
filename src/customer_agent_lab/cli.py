@@ -102,7 +102,6 @@ _BACKEND_ONLY: dict[str, dict[str, dict[str, str]]] = {
             "no_approvals": "--no-approvals",
             "yes": "--yes",
             "no_console": "--no-console",
-            "confirm_account": "--confirm-account",
         },
         "agentcore": {
             **_PLATFORM_FLAGS,
@@ -196,6 +195,17 @@ def _target_settings(directory: Path) -> dict:
     return settings
 
 
+def _account_confirmed(confirmed: str, target: str) -> bool:
+    """--confirm-account: the account the user confirmed must be the run's target."""
+    if confirmed.strip() == target:
+        return True
+    print(
+        f"Refusing to run: the target is account {target}, not {confirmed} (--confirm-account).",
+        file=sys.stderr,
+    )
+    return False
+
+
 def _confirm_target(assume_yes: bool, account: str | None = None):
     def confirm(identity) -> bool:
         print(
@@ -205,14 +215,7 @@ def _confirm_target(assume_yes: bool, account: str | None = None):
             file=sys.stderr,
         )
         if account is not None:  # ADR 0018: the user confirmed this account by its ID
-            if account.strip() == identity.account:
-                return True
-            print(
-                f"Refusing to run: the target is account {identity.account}, "
-                f"not {account} (--confirm-account).",
-                file=sys.stderr,
-            )
-            return False
+            return _account_confirmed(account, identity.account)
         if assume_yes:
             return True
         if not sys.stdin.isatty():
@@ -430,17 +433,21 @@ def _run_check(args: argparse.Namespace) -> int:
     finally:
         prepared.close()
     info = {"target": {"account": ident["Account"], "arn": ident["Arn"]}, "plan": plan}
-    if args.json:
-        print(json.dumps(info, indent=2))
-    else:
-        import yaml
-
-        print(yaml.safe_dump(info, sort_keys=False, allow_unicode=True), end="")
-        print(
-            f"\nTo run: confirm with the user that {ident['Account']} is a dedicated test "
-            f"account, then add --confirm-account {ident['Account']}."
-        )
+    _print_check(info, ident["Account"], args.json)
     return 0
+
+
+def _print_check(info: dict[str, Any], account: str, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return
+    import yaml
+
+    print(yaml.safe_dump(info, sort_keys=False, allow_unicode=True), end="")
+    print(
+        f"\nTo run: confirm with the user that {account} is a dedicated test "
+        f"account, then add --confirm-account {account}."
+    )
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -723,7 +730,7 @@ def _run_agentcore(args: argparse.Namespace) -> int:
     def act(session: Any, platform: Any) -> int:
         from customer_agent_lab import fixtures
         from customer_agent_lab.cloud import client
-        from customer_agent_lab.runner import RunError, prepare
+        from customer_agent_lab.runner import RunError, prepare, target_role_arn
 
         _print_merged(args.test_dir)
         try:
@@ -732,21 +739,36 @@ def _run_agentcore(args: argparse.Namespace) -> int:
             raise ValueError(str(e)) from e
         try:
             product, charter = prepared.product, prepared.charter
+            try:
+                role_arn = target_role_arn(product)
+                plan = _plan(product, charter, prepared.bundle_dir, args) if args.check else {}
+            except RunError as e:
+                raise ValueError(str(e)) from e
             # The agent's budget starts after the fixtures are ready.
             timeout = args.timeout_minutes or (
                 product["budget"]["max_minutes_per_run"]
                 + fixtures.setup_minutes(product, charter, prepared.bundle_dir)
                 + 15
             )
-            if args.check:
-                ident = session.client("sts").get_caller_identity()
+            ident = session.client("sts").get_caller_identity()
+            target = client.run_target(role_arn, platform, ident["Account"])
+            if args.check:  # #54: the account the run acts in, not only the platform's
                 info = {
+                    "target": target,
                     "platform": {"account": ident["Account"], "stack": args.stack},
-                    "plan": _plan(product, charter, prepared.bundle_dir, args),
+                    "plan": plan,
                     "timeout_minutes": timeout,
                 }
-                print(json.dumps(info, indent=2))
+                _print_check(info, target["account"], args.json)
                 return 0
+            _log(
+                f"Target account: {target['account']}\nRole:           {target['role']}\n"
+                "The Customer Agent will create and delete real resources here."
+            )
+            if args.confirm_account is not None and not _account_confirmed(
+                args.confirm_account, target["account"]
+            ):
+                return 1
             if charter.get("repeat", 1) != 1:
                 _log(f"note: a run on AgentCore runs once (repeat {charter['repeat']} is local)")
             run_id = client.start_run(
@@ -1030,13 +1052,14 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--check",
         action="store_true",
-        help="print the target identity (agentcore: the platform account) and the run plan, "
-        "and exit without running",
+        help="print the target account (and identity, or role on agentcore) and the run "
+        "plan, and exit without running",
     )
     p_run.add_argument(
         "--confirm-account",
         metavar="ACCOUNT_ID",
-        help="[local] run only if the target identity is in this account (no terminal needed)",
+        help="run only if the target account is this one (no terminal needed); agentcore: "
+        "the account of target.account_role_arn, or the platform account",
     )
     p_run.add_argument(
         "--approve",

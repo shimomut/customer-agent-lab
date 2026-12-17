@@ -42,6 +42,8 @@ class Platform:
     state_machine_arn: str | None = None
     schedule_group: str | None = None
     scheduler_role: str | None = None
+    # The same-account customer role (ADR 0006); None on old platforms.
+    customer_role_arn: str | None = None
 
 
 def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
@@ -59,6 +61,7 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
             outputs.get("ScheduledRunStateMachineArn"),
             outputs.get("ScheduleGroupName"),
             outputs.get("SchedulerRoleArn"),
+            outputs.get("CustomerRoleArn"),
         )
     except KeyError as e:
         raise CloudError(f"platform stack is missing output {e}") from e
@@ -303,6 +306,15 @@ def invoke_janitor(session: boto3.Session, platform: Platform, event: dict[str, 
     if resp.get("FunctionError"):
         raise CloudError(f"janitor failed: {data.get('errorMessage', data)}")
     return data
+
+
+def run_target(role_arn: str | None, platform: Platform, platform_account: str) -> dict[str, str]:
+    """Where a run on AgentCore acts (#54): the test account of ``target.account_role_arn``
+    (ADR 0007), or the platform account with its customer role (ADR 0006)."""
+    if role_arn:
+        return {"account": role_arn.split(":")[4], "role": role_arn}
+    role = platform.customer_role_arn or "the platform's CustomerRole"
+    return {"account": platform_account, "role": role}
 
 
 def janitor_target(product: dict[str, Any]) -> dict[str, Any]:

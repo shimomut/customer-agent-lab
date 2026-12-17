@@ -169,14 +169,20 @@ customer-agent-lab run <test-dir> --confirm-account <account-id> \
 ### On the deployed platform
 
 ```bash
-customer-agent-lab run <test-dir> --agentcore --check    # platform account and plan; runs nothing
-customer-agent-lab run <test-dir> --agentcore --detach --json   # starts it, prints the run id
+customer-agent-lab run <test-dir> --agentcore --check    # target account, role, plan; runs nothing
+customer-agent-lab run <test-dir> --agentcore --confirm-account <account-id> \
+  --detach --json                               # starts it, prints the run id
 customer-agent-lab status <run_id> --json     # running, failed, ran, judged; cleaned up?
 customer-agent-lab tail <run_id> --once       # the journal so far
 customer-agent-lab finish <run_id> --json     # wait, judge, download, clean up
 ```
 
 - `--agentcore` is not needed when `backend: agentcore` is set in `lab.yaml`.
+- `--check` prints the **target** account and role: the account of
+  `target.account_role_arn`, or the platform account when it is not set. That is where
+  the Customer Agent acts. Ask the user the same questions as for a local run, and pass
+  the account they confirmed with `--confirm-account`. The run refuses to start in any
+  other account.
 - Prefer `--detach`. Without it, `run` waits in your shell, and if the shell ends,
   judging and cleanup don't happen. `finish` completes the run at any time, and you
   can repeat it. If `status` shows `next`, run that command.
