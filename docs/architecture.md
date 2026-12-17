@@ -41,7 +41,7 @@ In more detail: the resources in each account and the interface each user works 
 |---|---|---|---|
 | `search_guide`, `read_guide_section`, `list_guide_sections`, `open_guide_link` | `tools/guide.py` | httpx + BeautifulSoup | same |
 | `run_cli` (aws; kubectl/helm if configured) | `tools/api_exec.py` | policy-checked subprocess | Code Interpreter (tools, and the AWS CLI if `target.aws_cli` pins one, installed at start; ADR 0021); a command stops below the client's read timeout, no retries (ADR 0022) |
-| `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser |
+| `use_browser` | `tools/browser.py` | Playwright + inner operator loop | AgentCore Browser; a lost connection is replaced by a new session on the next call, and the agent is told to sign in again (#64) |
 | `sign_in_to_console` | `tools/console.py` | URL from the target credentials | sign-in Lambda (same account) or the assumed test-account credentials |
 | `run_on_nodes` (if `node_commands`; ADR 0017) | `tools/node_command.py`, `tools/node_shell.py` | helper opens `aws ssm start-session` shells in a pseudo-terminal, one per node | same helper in Code Interpreter, plugin installed at start; one deadline per call below the client's read timeout (ADR 0022) |
 | `run_script` (if `allow_scripts`) | `tools/scripts.py` | disabled | bash/python in Code Interpreter, below the client's read timeout like `run_cli` (ADR 0022) |

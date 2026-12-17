@@ -563,3 +563,82 @@ def test_schema_accepts_product_defined_tools():
         product["target"]["cli_tools"] = [bad]
         with pytest.raises(config.ValidationError):
             config.validate("lab", product)
+
+
+class TargetClosedError(Exception):
+    """Stands in for playwright's TargetClosedError (matched by name)."""
+
+
+class _FakeRemoteBrowser:
+    def __init__(self, connected=True):
+        self.connected, self.closed = connected, False
+
+    def is_connected(self):
+        return self.connected
+
+    def close(self):
+        self.closed = True
+
+
+def _browser_with_session(connected=True):
+    from customer_agent_lab.tools.browser import PlaywrightBrowser
+
+    b = PlaywrightBrowser(["console.aws.amazon.com"])
+    ctx = _FakeContext()
+    b._context, b._page = ctx, ctx.new_page()
+    b._page.url = "https://console.aws.amazon.com/a"
+    b._browser = _FakeRemoteBrowser(connected)
+    starts = []
+
+    def ensure():  # a new session, as _ensure would start one
+        if b._page is None:
+            starts.append(1)
+            new = _FakeContext()
+            b._context, b._page, b._browser = new, new.new_page(), _FakeRemoteBrowser()
+            b._page.url = "about:blank"
+        return b._page
+
+    b._ensure = ensure
+    return b, starts
+
+
+def test_a_lost_browser_session_is_replaced_on_the_next_call():
+    """A dropped CDP connection is not reused for the rest of the run (#64)."""
+    b, starts = _browser_with_session(connected=False)
+    old = b._browser
+    try:
+        state = b.switch_tab(0)
+        assert old.closed and starts == [1]  # discarded before the action, new session
+        assert state["url"] == "about:blank" and "error" not in state
+    finally:
+        b._executor.shutdown()
+
+
+def test_target_closed_during_an_action_resets_the_session():
+    from customer_agent_lab.tools.browser import SESSION_LOST
+
+    b, starts = _browser_with_session()
+
+    def boom(page):
+        raise TargetClosedError("Target page, context or browser has been closed")
+
+    try:
+        state = b._guarded(boom)
+        assert state["error"].startswith("TargetClosedError") and SESSION_LOST in state["error"]
+        assert b._page is None and not starts  # the next call starts a new session
+        assert b.switch_tab(0)["url"] == "about:blank" and starts == [1]
+    finally:
+        b._executor.shutdown()
+
+
+def test_other_errors_keep_the_session():
+    b, starts = _browser_with_session()
+
+    def fail(page):
+        raise ValueError("element not found")
+
+    try:
+        state = b._guarded(fail)
+        assert "element not found" in state["error"] and b._page is not None and not starts
+    finally:
+        b._executor.shutdown()
