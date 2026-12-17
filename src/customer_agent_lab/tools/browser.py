@@ -87,6 +87,13 @@ class BrowserBackend(Protocol):
     def close(self) -> None: ...
 
 
+SESSION_LOST = (
+    "The browser session was lost and has been reset: the next browser action starts a new "
+    "session without your sign-in or open tabs. Sign in to the console again, then reopen "
+    "the pages you need."
+)
+
+
 class PlaywrightBrowser:
     """Local Playwright (Chromium) backend.
 
@@ -114,7 +121,42 @@ class PlaywrightBrowser:
 
     # -- thread plumbing -------------------------------------------------------------
     def _call(self, fn: Callable[[], Any]) -> Any:
-        return self._executor.submit(fn).result()
+        def run() -> Any:
+            if self._page is not None and self._is_lost():
+                self._discard()
+            try:
+                return fn()
+            except Exception as e:
+                if self._is_lost(e):
+                    self._discard()
+                    raise RuntimeError(f"{type(e).__name__}: {str(e)[:300]}. {SESSION_LOST}") from e
+                raise
+
+        return self._executor.submit(run).result()
+
+    # -- lost sessions (#64) ----------------------------------------------------------
+    def _is_lost(self, error: BaseException | None = None) -> bool:
+        """Whether the browser connection is gone, so the session must be replaced. A
+        remote (CDP) browser can drop its connection mid-run."""
+        if error is not None and type(error).__name__ == "TargetClosedError":
+            return True
+        if self._browser is None:
+            return False
+        try:
+            return not self._browser.is_connected()
+        except Exception:
+            return True
+
+    def _discard(self) -> None:
+        """Forget a dead session; the next call starts a new one. Sign-in cookies are lost."""
+        for obj in (self._context, self._browser):
+            if obj is not None:
+                with contextlib.suppress(Exception):
+                    obj.close()
+        if self._pw is not None:
+            with contextlib.suppress(Exception):
+                self._pw.stop()
+        self._page = self._context = self._browser = self._pw = None
 
     def _ensure(self) -> Any:
         if self._page is None:
@@ -170,7 +212,11 @@ class PlaywrightBrowser:
             try:
                 note = action(page) or ""
             except Exception as e:  # surface any Playwright error to the operator
-                return {**self._state(), "error": f"{type(e).__name__}: {str(e)[:300]}"}
+                error = f"{type(e).__name__}: {str(e)[:300]}"
+                if self._is_lost(e):
+                    self._discard()
+                    return {"error": f"{error}. {SESSION_LOST}"}
+                return {**self._state(), "error": error}
             state = self._state(note)
             if len(self.blocked) > before:
                 state["blocked_navigation"] = self.blocked[before:]

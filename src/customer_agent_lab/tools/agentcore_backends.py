@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import shlex
 import time
 from collections.abc import Callable
@@ -323,6 +324,13 @@ class AgentCoreBrowser(PlaywrightBrowser):
             pages = self._context.pages
             self._page = pages[0] if pages else self._context.new_page()
         return self._page
+
+    def _discard(self) -> None:
+        super()._discard()
+        if self._client is not None:  # end the dead AgentCore Browser session too (#64)
+            with contextlib.suppress(Exception):
+                self._client.stop()
+            self._client = None
 
     def close(self) -> None:
         try:
