@@ -244,3 +244,19 @@ def test_migrate_old_product_directory(tmp_path, capsys):
     capsys.readouterr()
     assert main(["migrate", str(d)]) == 1  # never overwrites
     assert "already exists" in capsys.readouterr().err
+
+
+def test_presigned_url_commands_start_with_a_known_program(tree, tmp_path):
+    """ADR 0026: product commands run through run_cli's programs."""
+    ok = (
+        "target: {stage: beta, presigned_url_commands: "
+        "[{command: aws x get-url, url_field: Url}]}\n"
+    )
+    _write(tree / "feature" / "lab.yaml", ok)
+    settings = lab.bundle(lab.load(tree / "feature" / "t1"), tmp_path / "ok")
+    lab.check_bundle(tmp_path / "ok", settings)
+    settings["target"]["presigned_url_commands"][0]["command"] = "curl x get-url"
+    with pytest.raises(lab.LabError, match="must start with aws"):
+        lab.check_bundle(tmp_path / "ok", settings)
+    with pytest.raises(config.ValidationError):
+        lab.validate_file({"target": {"presigned_url_commands": [{"command": "aws"}]}}, "x")

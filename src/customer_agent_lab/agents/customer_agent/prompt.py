@@ -69,6 +69,11 @@ def build_system_prompt(
             "\n- To use the AWS Management Console, call sign_in_to_console first; then "
             "use_browser works there as you. Never type credentials into any page."
         )
+    console_text += (
+        "\n- Where the guide has you run a command that prints a sign-in or presigned URL "
+        "and open it (for example aws sagemaker create-presigned-domain-url), call "
+        "open_presigned_url with that command; it opens the page in the browser for you."
+    )
     return f"""\
 {opening} Stay in this role for the whole session.
 

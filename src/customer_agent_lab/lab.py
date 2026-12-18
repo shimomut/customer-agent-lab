@@ -444,7 +444,14 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
         )
     references.resolve(directory, product, charter)
     faults.check(directory, product, charter)
-    resolve_tools(product["target"].get("cli_tools", []))
+    tools = resolve_tools(product["target"].get("cli_tools", []))
+    programs = {"aws", *(t.name for t in tools)}
+    for entry in product["target"].get("presigned_url_commands", []):
+        if entry["command"].split()[0] not in programs:
+            raise LabError(
+                f"presigned_url_commands: {entry['command']!r} must start with aws or one of "
+                "target.cli_tools"
+            )
     try:
         node_command.policy_from(product["target"].get("node_commands"))
     except (ValueError, KeyError) as e:

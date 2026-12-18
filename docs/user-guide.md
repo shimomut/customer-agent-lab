@@ -304,6 +304,24 @@ Other options:
   version, checked with SHA-256) is installed when the run starts; `plugin` (url,
   sha256, archive_member) overrides it. Locally, your installed `session-manager-plugin`
   is used.
+- `target.presigned_url_commands`: commands that print a sign-in or presigned URL the
+  customer opens in a browser, besides the built-in ones (ADR 0026). The Customer Agent
+  calls `open_presigned_url` with the command; the harness runs it like `run_cli`, reads
+  the URL from its JSON output, and opens it in the browser. The URL and its token never
+  reach the model or the evidence. Built in: `aws sagemaker create-presigned-domain-url`
+  (Studio), `create-presigned-mlflow-app-url`, `create-presigned-mlflow-tracking-server-url`,
+  `create-presigned-notebook-instance-url`, and `create-partner-app-presigned-url`. Add
+  the URL's domain (for example `sagemaker.aws`) to `allowed_domains`.
+
+  ```yaml
+  target:
+    presigned_url_commands:
+      - command: aws example create-login-url   # program and subcommands, no options
+        url_field: LoginUrl                     # key in the JSON output; a.b for nested keys
+  ```
+
+  The program is `aws` or one of `cli_tools`. For `aws`, the harness adds `--output json`;
+  other programs must print JSON themselves.
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.
