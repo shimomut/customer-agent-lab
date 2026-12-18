@@ -47,6 +47,7 @@ from customer_agent_lab.tools.journal import (
     make_journal_tools,
     make_wait_tool,
 )
+from customer_agent_lab.tools.presigned import make_presigned_url_tool, presign_commands
 from customer_agent_lab.tools.sandbox_tools import AwsCli, CliTool, aws_cli_from, resolve_tools
 from customer_agent_lab.tools.scripts import make_script_tool
 
@@ -564,6 +565,16 @@ def _run_once(
                 )
         if backend.signin is not None:
             tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
+        tools.append(
+            make_presigned_url_tool(
+                backend.command_runner,
+                backend.browser,
+                store,
+                allowed,
+                presign_commands(product["target"].get("presigned_url_commands")),
+                cli_tools,
+            )
+        )
         fault_ctl = _fault_controller(
             opts, inputs, product, charter, customer, run_id, region, store, environment
         )

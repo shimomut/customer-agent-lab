@@ -71,6 +71,11 @@ target:
   #   allowed_commands: [nvidia-smi, sinfo]
   #   timeout_seconds: 120   # per node session
   #   allow_scripts: false   # short bash scripts the agent wrote
+  # Commands that print a sign-in URL to open, besides the built-in SageMaker ones
+  # (ADR 0026). Add the URL's domain to allowed_domains.
+  # presigned_url_commands:
+  #   - command: aws example create-login-url
+  #     url_field: LoginUrl
   # Non-public stage endpoints (service -> https URL). Set these only in a lab.yaml
   # outside the repository (D13).
   # endpoint_overrides:

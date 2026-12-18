@@ -191,6 +191,38 @@
           "default": false,
           "description": "Let the Customer Agent run its own bash/python scripts in the sandbox (AgentCore backend only; ADR 0007)."
         },
+        "presigned_url_commands": {
+          "type": "array",
+          "description": "Commands, besides the built-in ones, that print a sign-in or presigned URL the customer opens in a browser (ADR 0026). The Customer Agent runs them with open_presigned_url: the harness runs the command, reads the URL from its JSON output, and opens it in the browser, so the URL never reaches the model or the evidence. Built in: aws sagemaker create-presigned-domain-url, create-presigned-mlflow-app-url, create-presigned-mlflow-tracking-server-url, create-presigned-notebook-instance-url, and create-partner-app-presigned-url. The URL's host must be in allowed_domains.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "command",
+              "url_field"
+            ],
+            "properties": {
+              "command": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)+$",
+                "description": "The program and subcommands that start the command, without options, for example 'aws example create-login-url'. The program is aws or one of target.cli_tools; the command still passes run_cli's policy."
+              },
+              "url_field": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$",
+                "description": "Where the URL is in the command's JSON output: a key, or dot-separated keys for nested objects (for example 'LoginUrl' or 'Session.Url')."
+              }
+            }
+          },
+          "examples": [
+            [
+              {
+                "command": "aws example create-login-url",
+                "url_field": "LoginUrl"
+              }
+            ]
+          ]
+        },
         "node_commands": {
           "type": "object",
           "additionalProperties": false,

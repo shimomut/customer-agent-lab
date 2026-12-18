@@ -21,6 +21,7 @@ from the AgentCore runtime (M3) and test-account isolation (M4).
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -289,6 +290,20 @@ class LocalSubprocessRunner:
             return CommandResult(argv, -1, out, err, time.monotonic() - start, timed_out=True)
 
 
+_REDACTED_URL = re.compile(r"https?://\S*=<redacted>")
+
+
+def redacted_url_hint(stdout: str) -> str | None:
+    """A pointer to open_presigned_url when output had a URL's token redacted (ADR 0026)."""
+    if _REDACTED_URL.search(stdout):
+        return (
+            "A URL in this output had its token redacted, so it cannot be opened from "
+            "here. To open a sign-in or presigned URL that a command prints, call "
+            "open_presigned_url with the same command."
+        )
+    return None
+
+
 def _truncate(text: str, limit: int = MAX_OUTPUT_TO_MODEL) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
@@ -371,7 +386,7 @@ def make_api_tool(
         )
         out, out_cut = _truncate(stdout)
         err, err_cut = _truncate(stderr, 3000)
-        return {
+        reply = {
             "status": "timed_out" if result.timed_out else "completed",
             "exit_code": result.exit_code,
             "stdout": out,
@@ -379,6 +394,9 @@ def make_api_tool(
             "truncated": out_cut or err_cut,
             "evidence": item.path,
         }
+        if hint := redacted_url_hint(stdout):
+            reply["hint"] = hint
+        return reply
 
     names = ["aws", *sorted(extra)]
     run_cli.__doc__ = RUN_CLI_DOC.format(
