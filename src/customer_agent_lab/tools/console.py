@@ -4,7 +4,7 @@ customer role, without the login URL ever reaching the model or the evidence.
 The login URL is a bearer secret (valid 15 minutes). It is produced by a
 :class:`SigninProvider`, opened directly in the browser backend, and dropped. Anything
 that might echo it (errors, page URLs) passes through the masker, which redacts
-``SigninToken=`` values.
+``SigninToken=`` values (and other presigned URL tokens and signatures).
 """
 
 from __future__ import annotations

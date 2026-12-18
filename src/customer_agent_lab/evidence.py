@@ -60,7 +60,16 @@ class Masker:
             r"(?i)(\"?(?:aws_)?(?:secret_?access_?key|session_?token|secretaccesskey|sessiontoken)"
             r"\"?\s*[:=]\s*\"?)([A-Za-z0-9/+=]{16,})"
         ),
-        re.compile(r"(?i)(SigninToken=)[^&\s\"']+"),
+        # Bearer values in URL query strings: console sign-in (``SigninToken``), SigV4/SigV2
+        # presigned URLs (``aws s3 presign`` and similar), and SageMaker presigned URLs
+        # (Studio ``token``, notebook instance and MLflow ``authToken``). The rest of the
+        # URL stays readable. Also matches URL-encoded (``%26token%3D``) and JSON-escaped
+        # (``\u0026token=``) parameters.
+        re.compile(
+            r"(?i)((?:\b|(?<=%26)|(?<=%3F)|(?<=\\u0026))"
+            r"(?:SigninToken|X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|Signature"
+            r"|authToken|token)(?:=|%3D))(?:(?!%26)[^&\s\"'\\<>#])+"
+        ),
     )
 
     def __init__(self, known: dict[str, str] | None = None) -> None:
