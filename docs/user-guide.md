@@ -175,9 +175,11 @@ names the option and where the backend came from:
 
 A run on `agentcore` uses the code deployed on the platform, not your CLI's.
 `customer-agent-lab version` prints both (`--version` prints only the CLI's): from a source
-checkout they read `0.0.1+g<commit>`, with `.dirty` for uncommitted changes to the code,
-and it notes when they differ. A platform deployed before this was recorded shows
-`unknown` until its next deploy.
+checkout they read `0.1.0+g<commit>`, with `.dirty` for uncommitted changes to the code,
+and it notes when they differ. When the CLI and the platform are different MINOR
+releases (`0.1.x` and `0.2.x`), `version` and `run` warn: they may not work together, so
+install the CLI at the platform's release tag ([releasing.md](releasing.md)). A platform
+deployed before versions were recorded shows `unknown` until its next deploy.
 
 `status`, `finish`, `fetch`, `schedule`, and `version` always use the platform. `tail <run_id>`
 reads a local run's journal when `runs/<run_id>/` holds one, and the platform's copy

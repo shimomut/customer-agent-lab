@@ -1,0 +1,25 @@
+# Categories for generated GitHub Release notes (ADR 0025, docs/releasing.md).
+# A PR or issue goes in the first category whose label it has.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: Breaking changes
+      labels:
+        - breaking
+    - title: Needs a platform redeploy
+      labels:
+        - platform-redeploy
+    - title: Features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Other changes
+      labels:
+        - "*"

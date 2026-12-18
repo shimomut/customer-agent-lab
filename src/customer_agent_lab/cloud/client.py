@@ -44,6 +44,8 @@ class Platform:
     scheduler_role: str | None = None
     # The same-account customer role (ADR 0006); None on old platforms.
     customer_role_arn: str | None = None
+    # ``PlatformVersion`` (#59); None on platforms deployed before it.
+    version: str | None = None
 
 
 def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platform:
@@ -62,6 +64,7 @@ def load_platform(session: boto3.Session, stack_name: str = STACK_NAME) -> Platf
             outputs.get("ScheduleGroupName"),
             outputs.get("SchedulerRoleArn"),
             outputs.get("CustomerRoleArn"),
+            outputs.get("PlatformVersion"),
         )
     except KeyError as e:
         raise CloudError(f"platform stack is missing output {e}") from e

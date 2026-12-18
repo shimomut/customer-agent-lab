@@ -17,6 +17,7 @@ ARGS             ?=
 RUN              ?= $(lastword $(sort $(wildcard runs/*/)))
 TEST_PROFILE     ?=
 TEST_STACK_ARGS  ?=
+VERSION          ?=
 # Optional name of a separate platform copy (e.g. perf); empty = the default platform.
 DEPLOYMENT       ?=
 PLATFORM_STACK   := CustomerAgentLabPlatform$(if $(DEPLOYMENT),-$(DEPLOYMENT))
@@ -29,7 +30,7 @@ CDK := cd infra/platform && $(if $(PLATFORM_PROFILE),AWS_PROFILE=$(PLATFORM_PROF
 PLATFORM_OPTS := $(if $(PLATFORM_PROFILE),--profile $(PLATFORM_PROFILE)) --region $(BEDROCK_REGION) --stack $(PLATFORM_STACK)
 
 .DEFAULT_GOAL := help
-.PHONY: help install lint format format-check test validate identifiers hooks check run judge report runs bundle cdk-synth cdk-diff cdk-deploy cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
+.PHONY: help install lint format format-check test validate identifiers hooks check run judge report runs bundle cdk-synth cdk-diff cdk-deploy release cloud-run cloud-fetch cloud-tail cloud-cleanup cloud-sweep cleanup test-account-deploy clean clean-runs
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -93,7 +94,12 @@ cdk-diff: ## Show what cdk-deploy would change
 	$(CDK) diff
 
 cdk-deploy: ## Deploy the platform stack (S3, runtimes, code interpreter, browser, Lambdas)
+	@$(UV) run python scripts/release.py check
 	$(CDK) deploy --require-approval broadening
+
+release: ## Bump the version, commit, and tag vVERSION on a clean main (no push; VERSION=0.1.0)
+	@test -n "$(VERSION)" || { echo "VERSION is required (MAJOR.MINOR.PATCH, see docs/releasing.md)"; exit 1; }
+	@$(UV) run python scripts/release.py cut $(VERSION)
 
 cloud-run: ## Run a test on AgentCore, judge it, and download it (needs MODEL)
 	@test -n "$(MODEL)" || { echo "MODEL is required (Bedrock model or inference profile ID)"; exit 1; }

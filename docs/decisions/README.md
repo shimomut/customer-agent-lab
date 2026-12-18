@@ -23,7 +23,7 @@ here (the next number), list it below, and update the current-state docs.
 | [0009](0009-judge-references.md) | Judge-only reference material | accepted, partly superseded by 0013, extended by 0020 |
 | [0010](0010-product-cli-tools.md) | Product-defined CLI tools | accepted |
 | [0011](0011-fault-injection.md) | Fault injection by the harness | accepted, partly superseded by 0013 |
-| [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted |
+| [0012](0012-who-needs-a-clone.md) | Who needs a clone | accepted, release process in 0025 |
 | [0013](0013-cascading-lab-yaml.md) | One cascading settings file (`lab.yaml`) instead of products and charters | accepted |
 | [0014](0014-scheduled-runs.md) | Scheduled cloud runs and a one-step platform deploy (M5) | proposed, command names changed by 0019 |
 | [0015](0015-aggregate-runs.md) | Aggregating repeated runs (M6) | proposed, extended by 0020 and 0024 |
@@ -36,3 +36,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0022](0022-run-on-nodes-time-limits.md) | Time limits of run_on_nodes | proposed; extended to run_cli and run_script (#58) |
 | [0023](0023-customer-agent-conversation-manager.md) | The Customer Agent's conversation manager and live transcript | proposed |
 | [0024](0024-test-setup-findings.md) | Test-setup, agent, and harness findings apart from product findings | proposed |
+| [0025](0025-release-process-and-version-policy.md) | Release process and version policy | accepted |

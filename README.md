@@ -47,7 +47,7 @@ your tests anywhere, for example in a campaign directory of your own. The usual 
 let your coding agent write and run the tests:
 
 ```bash
-uv tool install git+https://github.com/shimomut/customer-agent-lab@<version>   # the platform's version
+uv tool install git+https://github.com/shimomut/customer-agent-lab@v<X.Y.Z>    # the platform's release tag
 customer-agent-lab install-browser                  # Chromium for local runs, once per machine
 customer-agent-lab version                          # this CLI's version and the platform's
 cd my-campaign
@@ -165,6 +165,9 @@ bucket without the `product` and `run_id` tags. Use a dedicated account. Setting
 
 The CDK app rebuilds the runtime and Lambda bundles when the sources changed, so a plain
 `cdk deploy` in `infra/platform` deploys current code too (`CAL_SKIP_BUNDLE=1` skips it).
+
+Deploy shared platforms from a release tag; `make cdk-deploy` warns otherwise. How to cut
+a release and what a version number promises: [docs/releasing.md](docs/releasing.md).
 
 ### Scheduled runs
 
