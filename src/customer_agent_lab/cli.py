@@ -571,8 +571,14 @@ def _cleanup(args: argparse.Namespace) -> int:
         )
         session = customer.session()
         if args.sweep:
+            role = (target_role_arn(product) or "").rsplit("/", 1)[-1]
             result = janitor.run(
-                session, prefix, ttl_hours=args.ttl_hours, dry_run=args.dry_run, deployment=dep
+                session,
+                prefix,
+                ttl_hours=args.ttl_hours,
+                dry_run=args.dry_run,
+                deployment=dep,
+                customer_roles={role} if role else None,  # runs of this role only (ADR 0027)
             )
         else:
             result = janitor.run(

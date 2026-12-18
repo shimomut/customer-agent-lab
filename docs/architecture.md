@@ -15,7 +15,7 @@ In more detail: the resources in each account and the interface each user works 
 |---|---|---|
 | Customer Agent | Strands agent on AgentCore Runtime | Pursues the charter's goal through APIs and the browser; saves evidence |
 | Judge | Strands agent on AgentCore Runtime | Reads only the charter, guide, and evidence manifest; writes findings |
-| Janitor | Lambda | Deletes resources by `run_id` tag and TTL |
+| Janitor | Lambda | Attributes what a run created from CloudTrail and tags it (ADR 0027), then deletes resources by `run_id` tag and TTL |
 | Sign-in URL | Lambda | Builds a console federation URL; never exposed to the model |
 
 ## Status

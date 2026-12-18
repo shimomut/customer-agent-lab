@@ -202,7 +202,9 @@ The essentials:
   `max_usd_per_run` is only told to the agent, so the test account's cost Budget is the
   real limit.
 - `tags`: `product` is required. The harness adds `run_id` and tells the agent to tag
-  everything it creates. The Janitor finds resources by these tags.
+  what it creates where the request accepts tags. Untagged creates (console wizards,
+  one-click setup) are allowed: the Janitor finds what the run created from CloudTrail
+  and tags it ([ADR 0027](decisions/0027-attribute-runs-from-cloudtrail.md)).
 - `model`: Bedrock model or inference profile IDs. `--model` overrides them for one run.
 - `name` (optional): the test name in reports. Default: the test directory's name.
 
@@ -777,7 +779,11 @@ customer-agent-lab schedule delete first-time-setup
 ## Cleanup
 
 After each run, the Janitor deletes resources tagged with the run's `run_id`, including
-fixtures, in dependency order. It covers SageMaker HyperPod clusters, CloudFormation
+fixtures, in dependency order. First it reads CloudTrail for what the run created with or
+without tags: every create call of the run's role sessions (`cal-<run_id>`) and of roles
+the run created. It tags those resources with the run's `run_id`, and deletes IAM roles
+the run created ([ADR 0027](decisions/0027-attribute-runs-from-cloudtrail.md)). CloudTrail
+delivers events in about 5 minutes, so the TTL sweep looks again later. It covers SageMaker HyperPod clusters, CloudFormation
 stacks, and S3 buckets. It also deletes stacks a product console created for the run's
 fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CLI.
 
@@ -785,6 +791,11 @@ fixtures (ADR 0008). The result is written to `janitor.json` and shown by the CL
   are evidence for the feature team. SageMaker lineage entities (contexts, actions,
   artifacts) that SageMaker creates with the run's tags are listed here too; they cost
   nothing. Deleted SageMaker projects that the tagging API still returns are skipped.
+- **Found in CloudTrail**: what was attributed to the run, and create calls whose resource
+  could not be identified (check those by hand). Resources that services create on their
+  own (a cluster's instances, a domain's file system) go with their parent.
+  Same-account runs (no `target.account_role_arn`) are not attributed: their sessions
+  are not named for the run, so S3 buckets there still need tags when created.
 - **Reported, not deleted**: untagged resources that look old, and any other resource
   type tagged with the run's `run_id`. The Janitor finds these through the Resource Groups
   Tagging API (for example EBS volumes or security groups the agent created outside a

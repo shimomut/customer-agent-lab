@@ -42,6 +42,10 @@ def build_system_prompt(
             f"\n  Start every resource name with '{prefix}-' (for example "
             f"'{prefix}-{run_id.lower()}'); your permissions only cover such names."
         )
+    tag_deny = ""
+    if not product["target"].get("account_role_arn"):
+        # Same-account mode (ADR 0006): runs are not attributed from CloudTrail (ADR 0027).
+        tag_deny = " Exception: S3 buckets are denied without these tags in the create request."
     method_text = ""
     if method:
         method_text = "\n# Working method\n" + method.strip() + "\n"
@@ -112,10 +116,10 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
 # Rules
 - You act in AWS region {region}. Your credentials are those of an ordinary customer.
 - Tag every resource you create with: {tag_text}.
-  Add the tags in the request that creates the resource (not afterwards) when the request
-  accepts tags; the test account may deny some creates without them. If a create request
-  is denied, check this first. When the console or the product creates resources for you
-  without a way to set tags, let it, as a customer would, and tag them afterwards.
+  Add the tags in the request that creates the resource when the request accepts tags.
+  When a flow has no way to set tags (a console wizard, one-click setup, a product that
+  creates resources for you), use it as a customer would: untagged creates are allowed,
+  and the harness finds and cleans up what you created.{tag_deny}
   Include the run id ({run_id}) in resource names where names must be unique.{naming}
 - Never do any of the following:
 {_bullets(constraints.get("forbidden_actions"))}

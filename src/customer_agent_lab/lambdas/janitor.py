@@ -443,6 +443,133 @@ def _execute(items: list[dict], kind: str, dry_run: bool, action) -> list[dict]:
     return results
 
 
+TAG_BATCH = 20  # TagResources takes at most 20 ARNs per call
+# Sweeps attribute runs that started up to this long before the TTL (late events, ADR 0027).
+SWEEP_LOOKBACK_EXTRA_HOURS = 24
+
+
+def _chunks(items: list[str], n: int) -> list[list[str]]:
+    return [items[i : i + n] for i in range(0, len(items), n)]
+
+
+def _role_of_session(arn: str) -> str:
+    """``x-customer`` from ``arn:aws:sts::1:assumed-role/x-customer/cal-...``."""
+    return arn.split(":assumed-role/", 1)[-1].split("/", 1)[0]
+
+
+def attribute_runs(
+    session: Any,
+    region: str | None,
+    run_id: str | None,
+    ttl_hours: float | None,
+    now: datetime,
+    customer_roles: set[str] | None,
+    sleep: Any = None,
+) -> dict[str, Any]:
+    """Runs' write events from CloudTrail (the run's region and us-east-1, where IAM is
+    logged) -> {run_id: Attribution} (ADR 0027). Run mode: that run only. Sweep: every
+    run whose session belongs to one of ``customer_roles`` (this deployment's), else none."""
+    from customer_agent_lab.lambdas import attribution
+
+    if run_id is not None:
+        started = run_id_time(run_id) or now
+        start, end = attribution.window(started, now)
+        wanted: set[str] | None = {run_id}
+    else:
+        if not customer_roles:
+            return {}
+        start = now - timedelta(hours=(ttl_hours or 0) + SWEEP_LOOKBACK_EXTRA_HOURS)
+        end, wanted = now, None
+    regions = list(dict.fromkeys([region or "us-east-1", "us-east-1"]))
+    events: list[dict[str, Any]] = []
+    truncated: list[bool] = []
+    for r in regions:
+        ct = session.client("cloudtrail", region_name=r)
+        kw: dict[str, Any] = {"sleep": sleep} if sleep is not None else {}
+        events += list(attribution.lookup_write_events(ct, start, end, truncated=truncated, **kw))
+    if customer_roles is not None:
+        # Run sessions of this deployment's customer role, and events of roles they made.
+        allowed = [
+            e
+            for e in events
+            if attribution.run_of(e) is None
+            or _role_of_session(e.get("userIdentity", {}).get("arn", "")) in customer_roles
+        ]
+        events = allowed
+    found = attribution.attribute(events, wanted)
+    if truncated:
+        for att in found.values():
+            att.unresolved.append(
+                {"event": "(CloudTrail lookup stopped early; the next sweep reads the rest)"}
+            )
+    return found
+
+
+def tag_attributed(
+    tagging: Any, attributions: dict[str, Any], deployment: str | None, dry_run: bool
+) -> list[dict[str, Any]]:
+    """Tag what runs created with their run_id, so the planners below find it. Never
+    re-tags a resource of another run or another deployment."""
+    report: list[dict[str, Any]] = []
+    for run_id, att in attributions.items():
+        arns = [a for a in att.arns if ":iam::" not in a]  # roles are deleted directly
+        current: dict[str, dict[str, str]] = {}
+        for chunk in _chunks(arns, 100):
+            try:
+                page = tagging.get_resources(ResourceARNList=chunk)
+            except Exception:  # a type the tagging API does not know; tag_resources reports it
+                continue
+            for r in page.get("ResourceTagMappingList", []):
+                current[r["ResourceARN"]] = {t["Key"]: t["Value"] for t in r.get("Tags", [])}
+        to_tag: list[str] = []
+        for arn in arns:
+            tags = current.get(arn, {})
+            entry = {"run_id": run_id, "arn": arn, "event": att.arns[arn]}
+            if tags.get("run_id") == run_id:
+                entry["status"] = "already tagged"
+            elif tags.get("run_id") or tags.get("deployment", deployment) != deployment:
+                entry["status"] = "skipped: tagged for another run or deployment"
+            else:
+                entry["status"] = "would tag" if dry_run else "tagged"
+                to_tag.append(arn)
+            report.append(entry)
+        if dry_run:
+            continue
+        tags = {"run_id": run_id, **({"deployment": deployment} if deployment else {})}
+        failed: dict[str, Any] = {}
+        for chunk in _chunks(to_tag, TAG_BATCH):
+            try:
+                failed.update(
+                    tagging.tag_resources(ResourceARNList=chunk, Tags=tags).get(
+                        "FailedResourcesMap", {}
+                    )
+                )
+            except Exception as e:
+                failed.update({a: {"ErrorMessage": str(e)} for a in chunk})
+        for entry in report:
+            if entry["arn"] in failed and entry["run_id"] == run_id:
+                why = failed[entry["arn"]].get("ErrorMessage", "")
+                entry["status"] = f"could not tag: {why}"[:300]
+    return report
+
+
+def delete_role(iam: Any, name: str) -> dict[str, str]:
+    """Delete an IAM role the run created: detach and delete its policies first."""
+    for page in iam.get_paginator("list_attached_role_policies").paginate(RoleName=name):
+        for p in page.get("AttachedPolicies", []):
+            iam.detach_role_policy(RoleName=name, PolicyArn=p["PolicyArn"])
+    for page in iam.get_paginator("list_role_policies").paginate(RoleName=name):
+        for policy in page.get("PolicyNames", []):
+            iam.delete_role_policy(RoleName=name, PolicyName=policy)
+    for page in iam.get_paginator("list_instance_profiles_for_role").paginate(RoleName=name):
+        for ip in page.get("InstanceProfiles", []):
+            iam.remove_role_from_instance_profile(
+                InstanceProfileName=ip["InstanceProfileName"], RoleName=name
+            )
+    iam.delete_role(RoleName=name)
+    return {"status": "deleted"}
+
+
 def run(
     session: Any,
     prefix: str | None,
@@ -457,8 +584,10 @@ def run(
         "cloudformation-stack",
         "s3-bucket",
         "tagged-scan",
+        "attribution",
     ),
     deployment: str | None = None,
+    customer_roles: set[str] | None = None,
 ) -> dict[str, Any]:
     if (run_id is None) == (ttl_hours is None):
         raise ValueError("pass exactly one of run_id or ttl_hours")
@@ -471,6 +600,26 @@ def run(
     kw = {"region_name": region} if region else {}
     results: list[dict] = []
     skipped: list[dict] = []
+    now = datetime.now(UTC)
+
+    # ADR 0027: what the run created without tags, from CloudTrail; tagged before planning.
+    attributions: dict[str, Any] = {}
+    attributed: list[dict] = []
+    unattributed: list[dict] = []
+    if "attribution" in types:
+        try:
+            attributions = attribute_runs(session, region, run_id, ttl_hours, now, customer_roles)
+            attributed = tag_attributed(
+                session.client("resourcegroupstaggingapi", **kw),
+                attributions,
+                deployment,
+                dry_run,
+            )
+            unattributed = [
+                {"run_id": rid, **u} for rid, att in attributions.items() for u in att.unresolved
+            ]
+        except Exception as e:  # best effort: tag-based cleanup still runs
+            attributed = [{"arn": "-", "status": f"attribution failed: {type(e).__name__}: {e}"}]
 
     if "ec2-instance" in types:
         ec2 = session.client("ec2", **kw)
@@ -542,6 +691,25 @@ def run(
         )
         skipped += [{"type": "s3-bucket", "name": x["bucket"], "reason": x["reason"]} for x in sk]
 
+    # IAM roles the run created, after the resources that may use them.
+    roles = [
+        (rid, arn)
+        for rid, att in attributions.items()
+        if run_id is not None or _older(run_id_time(rid) or now, ttl_hours or 0, now)
+        for arn in sorted(att.roles)
+    ]
+    if roles:
+        iam = session.client("iam")
+        results += _execute(
+            [
+                {"name": arn.rsplit("/", 1)[-1], "arn": arn, "reason": f"created by run {rid}"}
+                for rid, arn in roles
+            ],
+            "iam-role",
+            dry_run,
+            lambda i: delete_role(iam, i["name"]),
+        )
+
     leftovers: list[dict] = []
     kept: list[dict] = []
     if "tagged-scan" in types:
@@ -569,6 +737,8 @@ def run(
         "skipped": skipped,
         "leftovers": leftovers,
         "kept": kept,
+        "attributed": attributed,
+        "unattributed_creates": unattributed,
     }
 
 
@@ -618,6 +788,16 @@ def _target_session(boto3: Any, account_id: str | None) -> Any:
 PLATFORM_ACCOUNT_TYPES = ("s3-bucket", "tagged-scan")
 
 
+def _customer_roles(account_id: str) -> set[str] | None:
+    """The customer role of this deployment's test-account stack: the Janitor role there is
+    ``<NamePrefix>-janitor``, the customer role ``<NamePrefix>-customer`` (ADR 0007)."""
+    targets = json.loads(os.environ.get("CAL_TARGET_ACCOUNTS") or "{}")
+    name = str(targets.get(str(account_id), "")).rsplit("/", 1)[-1]
+    if not name.endswith("-janitor"):
+        return None
+    return {name[: -len("janitor")] + "customer"}
+
+
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     import boto3
 
@@ -632,6 +812,8 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     kw: dict[str, Any] = {"dry_run": dry_run, "region": region, "deployment": deployment}
     if not event.get("account_id"):
         kw["types"] = PLATFORM_ACCOUNT_TYPES
+    else:
+        kw["customer_roles"] = _customer_roles(event["account_id"])
     if event.get("sweep"):
         ttl = float(event.get("ttl_hours", DEFAULT_TTL_HOURS))
         return run(session, prefix, ttl_hours=ttl, **kw)
