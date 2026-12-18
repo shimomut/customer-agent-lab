@@ -363,7 +363,9 @@ Other options:
 - `evidence.mask_account_ids` (default `true`): replaces account IDs with `<account-id>`
   in evidence, screenshots, and what the model sees. Turn it off only for internal
   testing, where the feature team needs real ARNs to investigate. Credentials are always
-  redacted.
+  redacted: access keys, secret keys, session tokens, and the tokens and signatures in
+  sign-in and presigned URLs (console `SigninToken`, SigV4 `X-Amz-Signature`, SageMaker
+  `token` / `authToken`).
 
 ## Writing a charter
 
