@@ -73,7 +73,7 @@ make release VERSION=X.Y.Z                       # bump, commit, tag on clean ma
 - The Judge must not see the Customer Agent's reasoning — only charter, guide, and evidence (D3).
 - Model IDs come from configuration, never hard-coded (D7).
 - All evidence for a run goes under one `run_id` folder (locally `runs/<run_id>/`, gitignored).
-- Every AWS resource created during a test carries `product` and `run_id` tags (D12).
+- Every AWS resource created during a test carries `product` and `run_id` tags where the request allows it; the Janitor attributes the rest from CloudTrail (D12, ADR 0027).
 - Change a data format by editing the JSON Schema in `schemas/` first, then samples and tests.
 
 ## AWS changes

@@ -374,6 +374,12 @@ def summarize_janitor(result: dict[str, Any]) -> str:
             f"{len(leftovers)} leftover(s), check by hand: "
             + ", ".join(f"{x['type']} {x['name']}" for x in leftovers)
         )
+    if attributed := [a for a in result.get("attributed", []) if a["status"] == "tagged"]:
+        parts.append(f"tagged from CloudTrail: {len(attributed)}")
+    if failed := [a for a in result.get("attributed", []) if "fail" in a["status"]]:
+        parts.append(f"CloudTrail attribution: {failed[0]['status']}")
+    if unresolved := result.get("unattributed_creates"):
+        parts.append(f"{len(unresolved)} create call(s) without a resource ID, check by hand")
     return "; ".join(parts)
 
 

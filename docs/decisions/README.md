@@ -38,3 +38,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0024](0024-test-setup-findings.md) | Test-setup, agent, and harness findings apart from product findings | proposed |
 | [0025](0025-release-process-and-version-policy.md) | Release process and version policy | accepted |
 | [0026](0026-presigned-url-tool.md) | Opening CLI-generated sign-in URLs without exposing them | accepted |
+| [0027](0027-attribute-runs-from-cloudtrail.md) | Attribute what a run created from CloudTrail, not only from tags | accepted |

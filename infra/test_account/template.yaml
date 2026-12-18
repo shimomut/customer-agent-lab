@@ -46,8 +46,8 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      Comma-separated stack-name patterns that may be created without run tags, for stacks
-      a product console creates on the customer's behalf (e.g. "console-cal-*").
+      Not used since ADR 0027: stacks may be created without run tags, and the Janitor
+      attributes them to the run from CloudTrail. Kept so existing parameter files work.
   ProtectedResourceArns:
     Type: CommaDelimitedList
     Default: ""
@@ -66,7 +66,6 @@ Conditions:
   TrustSelf: !Equals [!Ref TrustThisAccount, "true"]
   HasEmail: !Not [!Equals [!Ref BudgetEmail, ""]]
   HasMutableStacks: !Not [!Equals [!Ref MutableStackNamePatterns, ""]]
-  HasUntaggedStacks: !Not [!Equals [!Ref UntaggedStackNamePatterns, ""]]
   HasProtected: !Not [!Equals [!Join ["", !Ref ProtectedResourceArns], ""]]
   ClusterTagRule: !Equals [!Ref RequireRunTagForClusterChanges, "true"]
 
@@ -158,35 +157,6 @@ Resources:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
         - !Ref Guardrails
       Policies:
-        - PolicyName: tag-enforcement
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # D12: stacks (the usual entry point for cluster products) carry run tags.
-              - !If
-                - HasUntaggedStacks
-                - Sid: DenyStackWithoutRunId
-                  Effect: Deny
-                  Action: cloudformation:CreateStack
-                  NotResource: !Split [",", !Sub ["arn:aws:cloudformation:*:*:stack/${P}/*", {P: !Join ["/*,arn:aws:cloudformation:*:*:stack/", !Split [",", !Ref UntaggedStackNamePatterns]]}]]
-                  Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
-                - Sid: DenyStackWithoutRunId
-                  Effect: Deny
-                  Action: cloudformation:CreateStack
-                  Resource: "*"
-                  Condition: {"Null": {"aws:RequestTag/run_id": "true"}}
-              - !If
-                - HasUntaggedStacks
-                - Sid: DenyStackWithoutProduct
-                  Effect: Deny
-                  Action: cloudformation:CreateStack
-                  NotResource: !Split [",", !Sub ["arn:aws:cloudformation:*:*:stack/${P}/*", {P: !Join ["/*,arn:aws:cloudformation:*:*:stack/", !Split [",", !Ref UntaggedStackNamePatterns]]}]]
-                  Condition: {"Null": {"aws:RequestTag/product": "true"}}
-                - Sid: DenyStackWithoutProduct
-                  Effect: Deny
-                  Action: cloudformation:CreateStack
-                  Resource: "*"
-                  Condition: {"Null": {"aws:RequestTag/product": "true"}}
         - !If
           - HasMutableStacks
           - PolicyName: shared-account-stacks

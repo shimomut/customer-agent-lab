@@ -586,6 +586,29 @@ def _render_cleanup(w: Any, janitor: dict[str, Any]) -> None:
     if janitor.get("leftovers"):
         w("Leftovers are tagged for this run but were not deleted. Check the account by hand.")
         w("")
+    _render_attribution(w, janitor)
+
+
+def _render_attribution(w: Any, janitor: dict[str, Any]) -> None:
+    """What the Janitor found the run created from CloudTrail (ADR 0027)."""
+    attributed = janitor.get("attributed") or []
+    unresolved = janitor.get("unattributed_creates") or []
+    if not attributed and not unresolved:
+        return
+    w("**Found in CloudTrail** (resources the run created, with or without tags)")
+    w("")
+    if attributed:
+        w("| Resource | Created by | Result |")
+        w("|---|---|---|")
+        for a in attributed:
+            w(f"| `{_cell(a['arn'])}` | {_cell(a.get('event', ''))} | {_cell(a['status'])} |")
+        w("")
+    if unresolved:
+        w(
+            "Create calls of the run whose resource could not be identified (check by hand): "
+            + ", ".join(f"{u['event']} ({u.get('source', '')})" for u in unresolved)
+        )
+        w("")
 
 
 def write_report(run_dir: Path) -> Path:

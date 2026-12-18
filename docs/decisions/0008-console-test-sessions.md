@@ -1,6 +1,6 @@
 # 0008: Scripted console test sessions and shared accounts
 
-- Status: accepted; charter rubrics and budget overrides are now `rubric` (a path) and `budget` in a test's `lab.yaml` ([ADR 0013](0013-cascading-lab-yaml.md))
+- Status: accepted; untagged console stacks no longer need `UntaggedStackNamePatterns` ([ADR 0027](0027-attribute-runs-from-cloudtrail.md)); charter rubrics and budget overrides are now `rubric` (a path) and `budget` in a test's `lab.yaml` ([ADR 0013](0013-cascading-lab-yaml.md))
 - Date: 2026-12-14
 
 ## Context

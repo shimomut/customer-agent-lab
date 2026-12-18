@@ -220,8 +220,11 @@ def test_prompt_mentions_console_only_when_available():
     assert "sign_in_to_console" in build_system_prompt(product, charter, "r", console=True)
     prompt = build_system_prompt(product, charter, "r")
     assert "in the request that creates the resource" in prompt
-    # Not every untagged create is denied; console flows without tag fields stay usable (#63).
-    assert "without a way to set tags, let it" in prompt
+    # Flows without tag fields stay usable; the harness attributes them (#63, ADR 0027).
+    assert "untagged creates are allowed" in prompt
+    assert "S3 buckets are denied without these tags" in prompt  # same-account mode
+    product["target"]["account_role_arn"] = "arn:aws:iam::111122223333:role/customer"
+    assert "S3 buckets are denied" not in build_system_prompt(product, charter, "r")
 
 
 def test_placeholder_account_role_arn_is_an_error(product_dir, tmp_path):
