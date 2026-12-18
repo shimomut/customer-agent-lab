@@ -777,7 +777,11 @@ def _run_agentcore(args: argparse.Namespace) -> int:
         from customer_agent_lab import fixtures
         from customer_agent_lab.cloud import client
         from customer_agent_lab.runner import RunError, prepare, target_role_arn
+        from customer_agent_lab.version import full_version, mismatch_warning
 
+        warning = mismatch_warning(full_version(), platform.version)
+        if warning:
+            _log(f"warning: {warning}")
         _print_merged(args.test_dir)
         try:
             prepared = prepare(args.test_dir)
@@ -1021,7 +1025,7 @@ def _version(args: argparse.Namespace) -> int:
     from botocore.exceptions import BotoCoreError, ClientError
 
     from customer_agent_lab.cloud import client
-    from customer_agent_lab.version import full_version
+    from customer_agent_lab.version import full_version, mismatch_warning
 
     cli_version = full_version()
     try:
@@ -1030,10 +1034,13 @@ def _version(args: argparse.Namespace) -> int:
         error = None
     except (client.CloudError, BotoCoreError, ClientError) as e:  # no credentials, no stack
         platform, error = None, str(e)
+    warning = mismatch_warning(cli_version, platform["version"]) if platform else None
     if args.json:
         out: dict[str, Any] = {"cli": cli_version, "platform": platform}
         if error:
             out["platform_error"] = error
+        if warning:
+            out["warning"] = warning
         print(json.dumps(out, indent=2))
         return 1 if error else 0
     print(f"customer-agent-lab {cli_version}")
@@ -1045,6 +1052,9 @@ def _version(args: argparse.Namespace) -> int:
         f"platform           {shown} (stack {platform['stack']}, {platform['status']}, "
         f"last deployed {platform['updated']})"
     )
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
+        return 0
     note = _version_note(cli_version, platform["version"])
     if note:
         print(f"note: {note}")

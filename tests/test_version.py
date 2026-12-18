@@ -138,3 +138,78 @@ def test_version_command_reports_an_unreachable_platform(monkeypatch, tmp_path, 
     captured = capsys.readouterr()
     assert "customer-agent-lab 0.0.1" in captured.out
     assert "unavailable: platform stack X not found" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("cli_version", "platform_version", "warned"),
+    [
+        ("0.1.0", None, False),
+        ("0.1.0", "0.1.5+gabc", False),
+        ("0.1.0+gaaa.dirty", "0.1.0+gbbb", False),
+        ("0.1.0", "0.2.0+gabc", True),
+        ("1.0.0+gaaa", "0.9.0", True),
+        ("0.1.0", "garbage", False),
+    ],
+)
+def test_mismatch_warning_compares_major_minor(cli_version, platform_version, warned):
+    warning = version.mismatch_warning(cli_version, platform_version)
+    assert (warning is not None) is warned
+    if warned:
+        assert f"v{version.release(platform_version)}" in warning
+
+
+def test_version_command_warns_on_a_minor_mismatch(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    _fake_platform(monkeypatch, {"PlatformVersion": "0.9.0+gbbb"})
+    assert cli.main(["version"]) == 0
+    captured = capsys.readouterr()
+    assert "warning: this CLI (0.0.1) and the platform (0.9.0)" in captured.err
+    assert "note:" not in captured.out
+    assert cli.main(["version", "--json"]) == 0
+    assert "different MINOR releases" in json.loads(capsys.readouterr().out)["warning"]
+
+
+def test_load_platform_reads_the_version():
+    outputs = {"BucketName": "b", "CustomerRuntimeArn": "c", "JudgeRuntimeArn": "j"}
+    assert client.load_platform(FakeSession(outputs), "S").version is None
+    outputs["PlatformVersion"] = "0.1.0+gabc"
+    assert client.load_platform(FakeSession(outputs), "S").version == "0.1.0+gabc"
+
+
+def test_the_version_has_one_source():
+    """ADR 0025: pyproject.toml reads the version from __init__.py; it cannot drift."""
+    import importlib.metadata
+    import re
+    import tomllib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text())
+    assert "version" not in project["project"]
+    assert "version" in project["project"]["dynamic"]
+    assert project["tool"]["hatch"]["version"]["path"] == "src/customer_agent_lab/__init__.py"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
+    assert importlib.metadata.version("customer-agent-lab") == __version__
+
+
+@pytest.mark.parametrize(
+    ("tags", "dirty", "expected"),
+    [
+        (f"v{__version__}", False, []),
+        (f"other\nv{__version__}", False, []),
+        ("", False, ["release tag"]),
+        (f"v{__version__}", True, ["uncommitted"]),
+        ("v0.0.0", True, ["release tag", "uncommitted"]),
+    ],
+)
+def test_deploy_warnings(monkeypatch, tags, dirty, expected):
+    monkeypatch.setattr(version, "source_commit", lambda: ("abc123def456", dirty))
+    monkeypatch.setattr(version, "_git", lambda *a: tags)
+    warnings = version.deploy_warnings()
+    assert len(warnings) == len(expected)
+    assert all(e in w for e, w in zip(expected, warnings, strict=True))
+
+
+def test_no_deploy_warnings_outside_a_checkout(monkeypatch):
+    monkeypatch.setattr(version, "source_commit", lambda: None)
+    assert version.deploy_warnings() == []

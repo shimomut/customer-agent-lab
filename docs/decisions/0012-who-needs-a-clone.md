@@ -1,6 +1,6 @@
 # 0012: Who needs a clone
 
-- Status: accepted
+- Status: accepted; the release process and version policy are in ADR 0025
 - Date: 2026-12-15
 
 ## Context

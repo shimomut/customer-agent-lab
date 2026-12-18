@@ -61,6 +61,7 @@ make cloud-cleanup RUN_ID=... / cloud-sweep      # Janitor Lambda (ARGS="--dry-r
 uv run customer-agent-lab schedule --help        # scheduled cloud runs (ADR 0014)
 uv run customer-agent-lab version                # this CLI's and the deployed platform's version
 make test-account-deploy TEST_PROFILE=...        # roles + Budget in a test account (ADR 0007)
+make release VERSION=X.Y.Z                       # bump, commit, tag on clean main; no push (ADR 0025)
 ```
 
 ## Implementation rules

@@ -1,6 +1,7 @@
 [project]
 name = "customer-agent-lab"
-version = "0.0.1"
+# The version lives in src/customer_agent_lab/__init__.py only (ADR 0025).
+dynamic = ["version"]
 description = "A multi-agent system that uses a product from the customer's point of view and independently evaluates the results."
 readme = "README.md"
 license = "MIT"
@@ -37,6 +38,9 @@ runtime = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "src/customer_agent_lab/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/customer_agent_lab"]
 
@@ -57,3 +61,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+
+[tool.uv]
+# Rebuild the editable install when the version changes, so package metadata (used by
+# `skill`) follows __init__.py.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/customer_agent_lab/__init__.py" }]

@@ -223,3 +223,24 @@ def test_agentcore_run_honours_confirm_account(tmp_path, monkeypatch, platform, 
     assert main([*args, "--confirm-account", TEST_ACCOUNT, "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"run_id": "r1", "state": "running"}
     assert len(started) == 1
+
+
+@pytest.mark.parametrize(
+    ("platform_version", "warned"),
+    [("0.2.0+gabc", True), ("0.1.3+gabc", False), (None, False)],
+)
+def test_agentcore_run_warns_on_a_minor_release_mismatch(
+    tmp_path, monkeypatch, platform, capsys, platform_version, warned
+):
+    """ADR 0025: a CLI and a platform at different MAJOR.MINOR may not work together."""
+    import dataclasses
+
+    from customer_agent_lab import version
+
+    test = _campaign(tmp_path, "")
+    monkeypatch.setattr(version, "full_version", lambda: "0.1.0")
+    deployed = dataclasses.replace(PLATFORM, version=platform_version)
+    monkeypatch.setattr(client, "load_platform", lambda s, stack: deployed)
+    assert main(["run", str(test), "--agentcore", "--check", "--model", "m", "--json"]) == 0
+    err = capsys.readouterr().err
+    assert ("warning: this CLI (0.1.0) and the platform (0.2.0)" in err) is warned
