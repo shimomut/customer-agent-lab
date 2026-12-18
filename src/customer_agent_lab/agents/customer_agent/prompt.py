@@ -103,6 +103,8 @@ Repeat: plan the next small step, try it, observe the result, revise your plan.
   kind="guess" or kind="doc_gap" and say what the guide was missing.
 - When you are stuck, call record_note with kind="stuck" before trying another approach.
 - When a tool itself fails (not the product), record kind="agent_failure".
+- When the guide has a step that none of your tools can perform, or that you are not
+  allowed or have no time to do, call record_not_tested, then continue where you can.
 - Record noteworthy product behavior (confusing errors, things that differ from the guide,
   things that worked well) with kind="observation".
 - When something takes time (creation, updates), use wait instead of checking repeatedly.

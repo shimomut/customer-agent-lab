@@ -69,6 +69,8 @@ class Runs:
     test: dict[str, str]
     runs: list[dict[str, Any]] = field(default_factory=list)
     items: list[Item] = field(default_factory=list)
+    # (run_id, entry) for each guide step a run could not perform (#76).
+    not_tested: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
 
 Grouper = Callable[[list[Item], list[dict[str, Any]]], list[Proposal]]
@@ -114,6 +116,7 @@ def load_runs(run_dirs: list[Path]) -> Runs:
             run["review"] = summary
         loaded.runs.append(run)
         loaded.items += [Item(f"R{i}:{f['id']}", run_id, f) for f in reviewed.findings]
+        loaded.not_tested += [(run_id, x) for x in report.get("not_tested", [])]
     assert loaded is not None
     return loaded
 
@@ -261,8 +264,25 @@ def aggregate(
             for g in base_groups
             if g["id"] not in linked
         ]
+    if untested := group_not_tested(runs):
+        out["not_tested"] = untested
     config.validate("aggregate", out, source="aggregate.json")
     return out
+
+
+def group_not_tested(runs: Runs) -> list[dict[str, Any]]:
+    """Not-tested steps by normalized step text, most runs first (#76). Code only."""
+    order = [r["run_id"] for r in runs.runs]
+    groups: dict[str, dict[str, Any]] = {}
+    for run_id, x in runs.not_tested:
+        g = groups.setdefault(normalize(x["step"]), {"step": x["step"], "reasons": [], "runs": []})
+        if x["reason"] not in g["reasons"]:
+            g["reasons"].append(x["reason"])
+        if run_id not in g["runs"]:
+            g["runs"].append(run_id)
+    for g in groups.values():
+        g["runs"].sort(key=order.index)
+    return sorted(groups.values(), key=lambda g: (-len(g["runs"]), g["step"]))
 
 
 def render(agg: dict[str, Any]) -> str:
@@ -321,6 +341,21 @@ def render(agg: dict[str, Any]) -> str:
             "",
         ]
         out += _group_table(run_side, n, "baseline" in agg)
+    if agg.get("not_tested"):
+        out += [
+            "",
+            "## Not tested",
+            "",
+            "Guide steps that runs could not perform. The findings say nothing about them.",
+            "",
+            "| Step | Why | Runs |",
+            "|---|---|---|",
+        ]
+        out += [
+            f"| {' '.join(g['step'].split())} | {', '.join(g['reasons'])} | "
+            f"{len(g['runs'])} of {n} |"
+            for g in agg["not_tested"]
+        ]
     if agg.get("not_seen"):
         out += [
             "",

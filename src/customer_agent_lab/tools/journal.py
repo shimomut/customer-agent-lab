@@ -16,6 +16,7 @@ NoteKind = Literal[
     "stuck", "guess", "doc_gap", "observation", "agent_failure", "progress", "section"
 ]
 Outcome = Literal["achieved", "not_achieved", "stuck"]
+NotTestedReason = Literal["no_tool", "denied", "out_of_time", "other"]
 NOTE_KINDS = set(NoteKind.__args__)
 
 
@@ -103,11 +104,33 @@ def make_journal_tools(
             }
             for i in store.items_as_objects()
             if i.kind == "note"
-            and i.data.get("kind") in NOTE_KINDS
+            and i.data.get("kind") in NOTE_KINDS | {"not_tested"}
             and (not kind or i.data.get("kind") == kind)
         ]
         n = max(1, min(last, 100))
         return {"total": len(notes), "notes": notes[-n:]}
+
+    @tool
+    def record_not_tested(step: str, reason: NotTestedReason, detail: str) -> dict[str, Any]:
+        """Record a step of the guide that you cannot perform here, so the report shows
+        where testing stopped. Use it instead of skipping a step silently, then carry on
+        with the rest of the guide where you can.
+
+        Args:
+            step: The guide step, as the guide names it (with its section).
+            reason: no_tool (none of your tools can do it, for example an interactive
+                terminal, a port forward, or a container build), denied (the test's
+                settings or permissions do not allow it), out_of_time (time or budget
+                ran out), or other.
+            detail: What you tried or would have needed.
+        """
+        item = store.record(
+            "note",
+            f"not_tested ({reason}): {step[:160]}",
+            data={"kind": "not_tested", "step": step, "reason": reason, "detail": detail},
+        )
+        state.notes["not_tested"] = state.notes.get("not_tested", 0) + 1
+        return {"recorded": item.seq}
 
     @tool
     def request_approval(action: str, reason: str) -> dict[str, Any]:
@@ -144,7 +167,7 @@ def make_journal_tools(
         tool_context.agent.cancel(message=summary, after_current_tools=True)
         return "Session ended."
 
-    return [record_note, review_my_notes, request_approval, finish]
+    return [record_note, review_my_notes, record_not_tested, request_approval, finish]
 
 
 MAX_WAIT_MINUTES = 30

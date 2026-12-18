@@ -129,6 +129,20 @@
           "severity": { "type": "string" }
         }
       }
+    },
+    "not_tested": {
+      "type": "array",
+      "description": "Guide steps that runs could not perform (#76), grouped by step, with the runs that reported them. Not findings.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "reasons", "runs"],
+        "properties": {
+          "step": { "type": "string" },
+          "reasons": { "type": "array", "items": { "enum": ["no_tool", "denied", "out_of_time", "other"] } },
+          "runs": { "type": "array", "items": { "type": "string" } }
+        }
+      }
     }
   }
 }

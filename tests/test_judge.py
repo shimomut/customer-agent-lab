@@ -499,3 +499,42 @@ def test_usage_line_shows_prompt_cache_tokens():
     assert _usage_line({"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}) == (
         "15 tokens (10 in / 5 out)"
     )
+
+
+def test_not_tested_steps_are_listed_apart_from_findings(run_dir, monkeypatch):
+    """#76: where coverage ends, not counted as findings."""
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    prompt = build_judge_prompt(load_charter_for_run(run_dir, manifest), load_rubric("test"))
+    assert "not_tested" in prompt
+    verdict = JudgeVerdict(
+        goal_achieved="partially",
+        goal_assessment="most steps (#2)",
+        not_tested=[
+            {
+                "step": "Open TensorBoard | through a port forward",
+                "reason": "no_tool",
+                "detail": "no forward",
+                "guide_reference": "guide.md#tensorboard",
+                "evidence": [2, 99],
+            }
+        ],
+        findings=[_finding("low")],
+    )
+    fake_judge(monkeypatch, verdict)
+    report = judge.judge_run(run_dir, model=None, model_id="judge-model")
+    config.validate("report", report)
+    assert report["not_tested"][0]["evidence"] == [2]
+    md = write_report(run_dir).read_text()
+    assert md.index("## 6. Confirmed behavior") < md.index("## Not tested")
+    assert md.index("## Not tested") < md.index("## 7. Exploration log")
+    assert (
+        "| Open TensorBoard \\| through a port forward | no tool for it | no forward | "
+        "guide.md#tensorboard | #2 |" in md
+    )
+    assert "| Guide steps not tested | 1 (see Not tested) |" in md
+    assert "| Findings | 1 (critical: 0, high: 0, medium: 0, low: 1, info: 0) |" in md
+
+
+def test_no_not_tested_section_without_steps(run_dir):
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert "## Not tested" not in render(manifest, _report([]))

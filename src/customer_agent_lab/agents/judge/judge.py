@@ -277,6 +277,11 @@ Constraints (forbidden): {", ".join(charter.get("constraints", {}).get("forbidde
      be loaded or parsed) for reasons unrelated to the product.
    A product that denies what the guide says the customer may do is still a product
    finding (bug, documentation, or security), not test-setup.
+11. List in not_tested every guide step on the way to the goal that the customer could
+   not perform: notes of kind not_tested, and steps the evidence shows were skipped or
+   impossible (for example a command the harness rejected as interactive). Give the
+   reason and cite evidence. These show where the run's coverage ends; they are not
+   findings. A step that failed because of the product is a finding, not not_tested.
 """
 
 
@@ -462,6 +467,7 @@ def judge_run(
             for c in (_cited(c.model_dump(), ev) for c in verdict.confirmations)
             if c["evidence"]  # a confirmation must stand on evidence that exists
         ],
+        "not_tested": [_cited(n.model_dump(), ev) for n in verdict.not_tested],
         "findings": findings,
         "needs_human_confirmation": [
             f["id"] for f in findings if f["severity"] in CONFIRM_SEVERITIES

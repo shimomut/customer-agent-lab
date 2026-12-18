@@ -228,3 +228,38 @@ def test_cli_writes_aggregate_without_a_model(three_runs, tmp_path, capsys):
     assert config.load("aggregate", again / "aggregate.json")["groups"][0]["status"] == (
         "still_open"
     )
+
+
+def test_not_tested_steps_are_grouped_across_runs(tmp_path):
+    """#76: counted by code, apart from the findings."""
+    dirs = [write_run(tmp_path, r, []) for r in (R1, R2, R3)]
+    steps = {
+        R1: [{"step": "Open the Ray dashboard", "reason": "no_tool", "evidence": [1]}],
+        R2: [
+            {"step": "Open the Ray  dashboard!", "reason": "out_of_time"},
+            {"step": "Build the image", "reason": "no_tool"},
+        ],
+    }
+    for d in dirs:
+        report = json.loads((d / "report.json").read_text())
+        report["not_tested"] = steps.get(d.name, [])
+        (d / "report.json").write_text(json.dumps(report))
+    agg = aggregate.aggregate(
+        aggregate.load_runs(dirs), aggregate.group_by_title, {"method": "title"}
+    )
+    config.validate("aggregate", agg)
+    assert agg["groups"] == []
+    assert agg["not_tested"] == [
+        {"step": "Open the Ray dashboard", "reasons": ["no_tool", "out_of_time"], "runs": [R1, R2]},
+        {"step": "Build the image", "reasons": ["no_tool"], "runs": [R2]},
+    ]
+    md = aggregate.render(agg)
+    assert "## Not tested" in md
+    assert "| Open the Ray dashboard | no_tool, out_of_time | 2 of 3 |" in md
+
+
+def test_no_not_tested_key_without_steps(three_runs):
+    agg = aggregate.aggregate(
+        aggregate.load_runs(three_runs), aggregate.group_by_title, {"method": "title"}
+    )
+    assert "not_tested" not in agg and "## Not tested" not in aggregate.render(agg)
