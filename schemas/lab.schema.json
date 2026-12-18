@@ -191,6 +191,18 @@
           "default": false,
           "description": "Let the Customer Agent run its own bash/python scripts in the sandbox (AgentCore backend only; ADR 0007)."
         },
+        "shells": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Interactive shells for the Customer Agent (open_shell, shell_send, close_shell; ADR 0028): a program in a pseudo-terminal that stays running between calls, such as bash, aws ssm start-session to a node (then srun --pty or a REPL inside it), kubectl exec -it, or a port forward. What a shell can do is bounded by the credentials it runs with, so only the program that starts it is checked. On AgentCore they are on and run in the sandbox. On the local backend they would run on your machine, so they are off unless local is true.",
+          "properties": {
+            "local": {
+              "type": "boolean",
+              "default": false,
+              "description": "Allow shells on the local backend, where they run on the operator's machine with the customer's credentials. Use only when that is acceptable."
+            }
+          }
+        },
         "presigned_url_commands": {
           "type": "array",
           "description": "Commands, besides the built-in ones, that print a sign-in or presigned URL the customer opens in a browser (ADR 0026). The Customer Agent runs them with open_presigned_url: the harness runs the command, reads the URL from its JSON output, and opens it in the browser, so the URL never reaches the model or the evidence. Built in: aws sagemaker create-presigned-domain-url, create-presigned-mlflow-app-url, create-presigned-mlflow-tracking-server-url, create-presigned-notebook-instance-url, and create-partner-app-presigned-url. The URL's host must be in allowed_domains.",

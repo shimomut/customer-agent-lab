@@ -30,6 +30,7 @@ def build_system_prompt(
     environment: list[dict[str, Any]] | None = None,
     method: str | None = None,
     workspace_files: list[str] | None = None,
+    shells: bool = False,
 ) -> str:
     constraints = charter.get("constraints", {})
     tags = config.run_tags(product, run_id)
@@ -54,6 +55,13 @@ def build_system_prompt(
         script_text = (
             "\n- You can also write and run small scripts (run_script), as a customer "
             "would, e.g. to poll a status over time or summarize long output."
+        )
+    if shells:
+        script_text += (
+            "\n- For interactive programs the guide uses (aws ssm start-session to a node, "
+            "srun --pty, kubectl exec -it, a REPL, prompts that wait for an answer, a port "
+            "forward), use open_shell, type with shell_send, and close_shell when done. The "
+            "shell keeps its state between calls, like your own terminal."
         )
     if product["target"].get("node_commands"):
         script_text += (

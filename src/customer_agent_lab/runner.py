@@ -50,6 +50,7 @@ from customer_agent_lab.tools.journal import (
 from customer_agent_lab.tools.presigned import make_presigned_url_tool, presign_commands
 from customer_agent_lab.tools.sandbox_tools import AwsCli, CliTool, aws_cli_from, resolve_tools
 from customer_agent_lab.tools.scripts import make_script_tool
+from customer_agent_lab.tools.shells import make_shell_tools
 
 
 class RunError(RuntimeError):
@@ -554,6 +555,13 @@ def _run_once(
                     backend.command_runner, store, node_policy, backend.name
                 )
             )
+        close_shells: Callable[[], None] | None = None
+        if backend.name == "agentcore" or product["target"].get("shells", {}).get("local"):
+            shell_tools, close_shells = make_shell_tools(
+                backend.command_runner, store, backend.name, cli_tools
+            )
+            tools += shell_tools
+        # Locally, shells would run on the operator's machine: only with target.shells.local.
         if product["target"].get("allow_scripts"):
             if backend.name == "agentcore":
                 tools.append(make_script_tool(backend.command_runner, store))
@@ -590,6 +598,7 @@ def _run_once(
             callback_handler=opts.callback_handler,
             console=backend.signin is not None,
             scripts=any(getattr(t, "tool_name", "") == "run_script" for t in tools),
+            shells=any(getattr(t, "tool_name", "") == "open_shell" for t in tools),
             environment=environment,
             method=_read_optional(inputs, settings.get("working_method")),
             workspace_files=workspace_files,
@@ -613,6 +622,8 @@ def _run_once(
         finally:
             if fault_ctl is not None:
                 fault_ctl.stop()
+            if close_shells is not None:
+                close_shells()
     except Exception as e:
         outcome = {
             "status": "error",

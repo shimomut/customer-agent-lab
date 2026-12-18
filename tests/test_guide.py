@@ -48,6 +48,14 @@ def test_url_allowed(url, ok):
     assert url_allowed(url, ALLOWED) is ok
 
 
+def test_plain_http_only_to_listed_localhost():
+    """ADR 0028: a port-forwarded web UI on the local backend."""
+    assert url_allowed("http://localhost:8888/lab", ["localhost"])
+    assert url_allowed("http://127.0.0.1:6006/", ["127.0.0.1"])
+    assert not url_allowed("http://localhost:8888/", ALLOWED)
+    assert not url_allowed("http://docs.example.com/", ["docs.example.com", "localhost"])
+
+
 def test_html_to_text_extracts_main_content():
     title, text, links = html_to_text(HTML, "https://docs.example.com/start.html")
     assert title == "Getting started"
