@@ -182,6 +182,49 @@
         }
       }
     },
+    "not_tested": {
+      "type": "array",
+      "description": "Guide steps the run could not perform, with why (#76). Not findings and not counted by severity: they show where the run's coverage ends.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "reason"
+        ],
+        "properties": {
+          "step": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The guide step, as the guide names it."
+          },
+          "reason": {
+            "enum": [
+              "no_tool",
+              "denied",
+              "out_of_time",
+              "other"
+            ],
+            "description": "no_tool: the test framework offers no way to do it (for example an interactive terminal, a port forward, a container build); denied: the test's settings or permissions did not allow it; out_of_time: the run's time or budget ran out first; other: see detail."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "guide_reference": {
+            "type": "string",
+            "description": "Guide URL and heading, if any."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Evidence item numbers."
+          }
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

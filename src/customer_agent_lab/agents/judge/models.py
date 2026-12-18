@@ -75,6 +75,21 @@ class Confirmation(BaseModel):
     evidence: list[int] = Field(min_length=1, description="Evidence item numbers that show it.")
 
 
+class NotTested(BaseModel):
+    """A guide step the run could not perform (#76): not a finding."""
+
+    step: str = Field(min_length=1, description="The guide step, as the guide names it.")
+    reason: Literal["no_tool", "denied", "out_of_time", "other"] = Field(
+        description="no_tool: the framework offers no way to do it (an interactive terminal, "
+        "a port forward, a container build, a sign-in it cannot perform); denied: the test's "
+        "settings or permissions did not allow it; out_of_time: time or budget ran out "
+        "first; other: say why in detail."
+    )
+    detail: str = ""
+    guide_reference: str = Field(default="", description="Guide URL and heading, if any.")
+    evidence: list[int] = Field(default_factory=list, description="Evidence item numbers.")
+
+
 class Exploration(BaseModel):
     stuck_points: list[str] = Field(default_factory=list)
     guesses_beyond_guide: list[str] = Field(default_factory=list)
@@ -97,6 +112,10 @@ class JudgeVerdict(BaseModel):
     confirmations: list[Confirmation] = Field(
         default_factory=list,
         description="Other behavior shown to work as the guide, charter, or references say.",
+    )
+    not_tested: list[NotTested] = Field(
+        default_factory=list,
+        description="Guide steps the customer could not perform, and why. Not findings.",
     )
     exploration: Exploration = Field(default_factory=Exploration)
 

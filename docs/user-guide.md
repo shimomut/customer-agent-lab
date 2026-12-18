@@ -582,6 +582,12 @@ working method, or inside the workspace); `validate` and `run` reject that.
    and other behavior the evidence shows working as the guide, the charter, or the Judge
    references say (for example measured values that match). These are not findings and
    are not counted by severity.
+
+   **Not tested** follows when the run could not perform some guide steps: each step,
+   why (no tool for it, not allowed by the test, out of time, other), and the evidence.
+   The Customer Agent records these with `record_not_tested`; the Judge lists them and
+   adds steps the evidence shows were skipped. The findings say nothing about these
+   steps, so a report with no product findings may still have untested parts.
 7. **Exploration log**: where the agent got stuck, where it guessed beyond the guide,
    documentation gaps, and failures on the run's side.
 8. **Appendix**: the evidence list.
@@ -707,6 +713,8 @@ customer-agent-lab aggregate runs/<new_1> runs/<new_2> --baseline <earlier>/aggr
   often the same harness defect or setup gap recurs. Each run's product `findings` count
   leaves them out; `run_findings` counts them by category. A baseline from before the
   split may say `agent-failure`; it is read as `agent`.
+- Guide steps the runs could not perform are listed under *Not tested*, with how many
+  runs reported each (grouped by step text, no model).
 - With `--baseline`, each problem is `new` or `still_open`, and earlier problems that did
   not show up are listed as *not seen*. Not seeing a problem is not proof it is fixed.
 - Output: `aggregate.json` and `aggregate.md` in `runs/aggregates/<test>-<time>/` (or

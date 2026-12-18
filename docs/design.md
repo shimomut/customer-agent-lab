@@ -129,7 +129,9 @@ table. The finding format is defined in `schemas/finding.schema.json`.
    `test-setup` findings ([ADR 0024](decisions/0024-test-setup-findings.md))
 6. Confirmed behavior: promised values the customer experienced, and other behavior the
    evidence shows working (not findings, not counted by severity;
-   [ADR 0020](decisions/0020-judge-output-and-human-review.md))
+   [ADR 0020](decisions/0020-judge-output-and-human-review.md)). Then *Not tested*: guide
+   steps the run could not perform and why (no tool for it, not allowed by the test, out of
+   time), so the report shows where its coverage ends (#76)
 7. Exploration log: where the agent got stuck, where it guessed, failures on the run's side
 8. Appendix: evidence list, links to traces
 

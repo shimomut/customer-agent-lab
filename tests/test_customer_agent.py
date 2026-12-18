@@ -64,11 +64,21 @@ def test_outcome_precedence():
 def test_journal_tools_record_notes_and_approvals(tmp_path):
     store = EvidenceStore(tmp_path, "r1")
     state = SessionState()
-    record_note, _review, request_approval, _finish = make_journal_tools(store, state, DenyAll())
+    record_note, review, not_tested, request_approval, _finish = make_journal_tools(
+        store, state, DenyAll()
+    )
     record_note(kind="doc_gap", detail="The guide does not say which region to use")
     assert request_approval(action="launch GPU", reason="x")["approved"] is False
-    assert state.notes == {"doc_gap": 1}
-    assert [i.kind for i in store.items] == ["note", "approval"]
+    not_tested(step="Open Jupyter through a port forward", reason="no_tool", detail="no forward")
+    assert state.notes == {"doc_gap": 1, "not_tested": 1}
+    assert [i.kind for i in store.items] == ["note", "approval", "note"]
+    assert store.items[2].data == {
+        "kind": "not_tested",
+        "step": "Open Jupyter through a port forward",
+        "reason": "no_tool",
+        "detail": "no forward",
+    }
+    assert [n["kind"] for n in review()["notes"]] == ["doc_gap", "not_tested"]
 
 
 def test_manifest_schema_accepts_minimal_manifest():

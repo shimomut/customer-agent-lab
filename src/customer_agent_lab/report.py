@@ -23,6 +23,13 @@ NOTE_LABELS = {
     "observation": "Observation",
     "progress": "Progress",
     "section": "Workshop section",
+    "not_tested": "Not tested (claimed by the agent)",
+}
+NOT_TESTED_REASONS = {
+    "no_tool": "no tool for it",
+    "denied": "not allowed by the test",
+    "out_of_time": "out of time",
+    "other": "other",
 }
 
 
@@ -151,6 +158,8 @@ def render(
     if values := report.get("value_assessment"):
         yes = sum(1 for v in values if v["experienced"] == "yes")
         w(f"| Promised values experienced | {yes} of {len(values)} |")
+    if untested := report.get("not_tested"):
+        w(f"| Guide steps not tested | {len(untested)} (see Not tested) |")
     if needs_confirmation:
         ids = ", ".join(needs_confirmation)
         w(f"| Needs human confirmation | {ids} |")
@@ -239,6 +248,7 @@ def render(
 
     # 6. Confirmed behavior: not findings, not counted by severity (ADR 0020)
     _render_confirmed(w, report)
+    _render_not_tested(w, report)
 
     # 7. Exploration log
     w("## 7. Exploration log")
@@ -263,7 +273,11 @@ def render(
     w("")
     if notes:
         for n in notes:
-            w(f"- #{n['seq']} {NOTE_LABELS[n['data']['kind']]}: {n['data'].get('detail', '')}")
+            d = n["data"]
+            text = d.get("detail", "")
+            if d["kind"] == "not_tested":
+                text = f"{d.get('step', '')} ({d.get('reason', '')}): {text}"
+            w(f"- #{n['seq']} {NOTE_LABELS[d['kind']]}: {text}")
     else:
         w("none")
     w("")
@@ -454,6 +468,29 @@ def _render_confirmed(w: Any, report: dict[str, Any]) -> None:
                 f"{_cell(c.get('notes', ''))} | {_seqs(c.get('evidence'))} |"
             )
         w("")
+
+
+def _render_not_tested(w: Any, report: dict[str, Any]) -> None:
+    """Guide steps the run could not perform (#76): where coverage ends, not findings."""
+    steps = report.get("not_tested")
+    if not steps:
+        return
+    w("## Not tested")
+    w("")
+    w(
+        "Guide steps this run could not perform. They were not tested, so the findings say "
+        "nothing about them. Not counted above."
+    )
+    w("")
+    w("| Step | Why | Detail | Guide | Evidence |")
+    w("|---|---|---|---|---|")
+    for x in steps:
+        w(
+            f"| {_cell(x['step'])} | {NOT_TESTED_REASONS.get(x['reason'], x['reason'])} | "
+            f"{_cell(x.get('detail', ''))} | {_cell(x.get('guide_reference', ''))} | "
+            f"{_seqs(x.get('evidence'))} |"
+        )
+    w("")
 
 
 def _render_assessment(w: Any, a: dict[str, Any]) -> None:
