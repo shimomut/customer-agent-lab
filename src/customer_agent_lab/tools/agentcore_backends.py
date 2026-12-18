@@ -89,6 +89,15 @@ def single_attempt_client(sdk_client: Any, session: Any) -> Any:
     )
 
 
+def task_of(response: dict[str, Any]) -> str | None:
+    """The task ID in a startCommandExecution response stream (``taskId``)."""
+    for event in response.get("stream", []):
+        structured = (event.get("result") or {}).get("structuredContent") or {}
+        if structured.get("taskId"):
+            return str(structured["taskId"])
+    return None
+
+
 def parse_command_result(response: dict[str, Any]) -> tuple[str, str, int | None]:
     """Extract (stdout, stderr, exit_code) from an InvokeCodeInterpreter response stream."""
     stdout, stderr, exit_code = [], [], None
@@ -263,6 +272,29 @@ class CodeInterpreterRunner:
             name="executeCommand",
             arguments={"command": command},
         )
+
+    def start_background(self, argv: list[str], max_seconds: int) -> str:
+        """Start a long-running command as an asynchronous task of the session
+        (``startCommandExecution``; ADR 0028). Returns the task ID."""
+        self._ensure()
+        command = build_shell_command(
+            argv,
+            self.command_region,
+            max_seconds,
+            extra_env={**self.extra_env, **(self.credentials() if self.credentials else {})}
+            or None,
+            path_prefix=self._path_prefix,
+        )
+        response = self.client.invoke("startCommandExecution", {"command": command})
+        task_id = task_of(response)
+        if not task_id:
+            _, stderr, _ = parse_command_result(response)
+            raise RuntimeError(f"the sandbox did not start the command: {stderr[-300:]}")
+        return task_id
+
+    def stop_background(self, task_id: str) -> None:
+        with contextlib.suppress(Exception):  # the task may have ended already
+            self.client.invoke("stopTask", {"taskId": task_id})
 
     def write_file(self, path: str, data: bytes) -> None:
         self._ensure()

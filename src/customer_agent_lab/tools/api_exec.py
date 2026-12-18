@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import time
 from collections.abc import Callable
@@ -219,7 +220,7 @@ def parse_and_check(command: str, workspace: Path, tools: Any = ()) -> list[str]
     if (service, operation) in INTERACTIVE_OPERATIONS:
         raise CommandRejected(
             f"'aws {service} {operation}' opens an interactive session, which run_cli cannot "
-            "drive; use run_on_nodes if it is available"
+            "drive; use open_shell (or run_on_nodes) if it is available"
         )
 
     for arg in argv[1:]:
@@ -268,6 +269,26 @@ class LocalSubprocessRunner:
         env.update(self.extra_env)
         env.update(self._credentials())
         return env
+
+    def start_background(self, argv: list[str], max_seconds: int) -> subprocess.Popen:
+        """Start a long-running helper (ADR 0028) in its own process group."""
+        return subprocess.Popen(  # argv is built by the shell tool, not the model
+            ["timeout", str(max_seconds), *argv] if shutil.which("timeout") else argv,
+            cwd=self.workspace,
+            env=self._env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def stop_background(self, proc: subprocess.Popen) -> None:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
     def run(self, argv: list[str], timeout_seconds: int) -> CommandResult:
         start = time.monotonic()

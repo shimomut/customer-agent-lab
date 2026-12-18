@@ -9,6 +9,8 @@
   double quotes, and control characters everywhere.
 - Update (#51): one time limit per call, below the AgentCore client's read timeout, and
   every call recorded; see [0022](0022-run-on-nodes-time-limits.md).
+- Update (#68, #73): sessions that stay open between calls (`srun --pty`, REPLs, port
+  forwards) use the shell tools of [0028](0028-interactive-shells.md).
 
 ## Context
 
