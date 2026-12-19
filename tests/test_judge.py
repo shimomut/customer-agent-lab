@@ -115,7 +115,7 @@ def _finding(severity, seqs=(2,), **kw):
 def test_rubric_loading():
     assert "test-setup" in load_rubric("test") and "agent-failure" not in load_rubric("test")
     with pytest.raises(JudgeError, match="no Judge rubric"):
-        load_rubric("demo")
+        load_rubric("no-such-purpose")
 
 
 def test_charter_comes_from_the_runs_own_inputs(run_dir):

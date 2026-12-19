@@ -435,11 +435,6 @@ def check_bundle(directory: Path, settings: dict[str, Any]) -> None:
     if not settings.get("rubric") and not has_builtin_rubric(charter["purpose"]):
         raise LabError(
             f"purpose {charter['purpose']} has no built-in Judge rubric"
-            + (
-                " (demo recording needs its own design, ADR 0016)"
-                if charter["purpose"] == "demo"
-                else ""
-            )
             + "; set rubric to a file of your own"
         )
     references.resolve(directory, product, charter)

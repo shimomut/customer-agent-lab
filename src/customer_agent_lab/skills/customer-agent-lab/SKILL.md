@@ -108,8 +108,9 @@ customer-agent-lab validate <dir>            # --json for one result per directo
   - Avoid step lists. `rough_flow` is only a hint.
   - `purpose`: `test` (default), `doc-review` (does the guide alone suffice),
     `reproduce` (a reported issue), `workshop` (an attendee's run-through, timed per
-    section), or `permission` (each `value_to_verify` says an action is allowed or
-    denied; the agent probes without side effects). Pick the one that matches what the
+    section), `permission` (each `value_to_verify` says an action is allowed or
+    denied; the agent probes without side effects), or `demo` (a rehearsal for a
+    recorded demo; takes are then recorded with `customer-agent-lab demo`, ADR 0031). Pick the one that matches what the
     user wants to learn.
 - Use fixtures for preconditions the charter is *not* testing. When setup is the subject,
   leave it to the agent.

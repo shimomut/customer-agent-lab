@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from customer_agent_lab import config
+from customer_agent_lab.demo import cli as demo_cli
 
 
 def _validate(roots: list[Path], quiet: bool = False) -> list[dict[str, Any]]:
@@ -1466,6 +1467,7 @@ def main(argv: list[str] | None = None) -> int:
     p_version = sub.add_parser("version", help="this CLI's version and the deployed platform's")
     _add_platform_options(p_version)
     p_version.add_argument("--json", action="store_true", help="print as JSON")
+    demo_cli.add_parser(sub)
     p_schema = sub.add_parser("schema", help="print a JSON Schema (lab, manifest, ...)")
     p_schema.add_argument("kind", choices=config.SCHEMA_KINDS)
     _autocomplete(parser)
@@ -1519,6 +1521,8 @@ def main(argv: list[str] | None = None) -> int:
         return _migrate(args)
     if args.command == "show":
         return _show(args)
+    if args.command == "demo":
+        return demo_cli.run(args)
     if args.command == "test-account":
         text = test_account_template().read_text(encoding="utf-8")
         if args.output:

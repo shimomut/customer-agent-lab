@@ -13,7 +13,7 @@ from customer_agent_lab.agents.judge import judge
 from customer_agent_lab.agents.judge.models import JudgeVerdict, verdict_model
 from customer_agent_lab.report import render
 
-PURPOSES = ("test", "doc-review", "reproduce", "workshop", "permission")
+PURPOSES = ("test", "doc-review", "reproduce", "workshop", "permission", "demo")
 
 
 @pytest.mark.parametrize("purpose", PURPOSES)
@@ -25,7 +25,8 @@ def test_every_purpose_has_a_rubric_and_a_verdict(purpose):
     assert ("assessment" in model.model_fields) == (purpose != "test")
 
 
-def test_demo_fails_before_the_run(tmp_path):
+def test_a_demo_rehearsal_is_a_valid_test(tmp_path):
+    """ADR 0031: purpose demo is a rehearsal with its own rubric."""
     tmp_path = tmp_path / "demo-test"
     tmp_path.mkdir()
     (tmp_path / "guide.md").write_text("# Guide\n")
@@ -35,8 +36,9 @@ def test_demo_fails_before_the_run(tmp_path):
     (tmp_path / "lab.yaml").write_text(text)
     dest = tmp_path / "inputs"
     lab.bundle(lab.load(tmp_path), dest)
-    with pytest.raises(lab.LabError, match="demo recording needs its own design"):
-        lab.check_bundle(dest, lab.read_bundle(dest))
+    lab.check_bundle(dest, lab.read_bundle(dest))
+    opening, extra = purpose_prompt("demo", "Demo")
+    assert "rehearsing a recorded demo" in opening and 'kind="section"' in extra
 
 
 def test_customer_prompts_per_purpose():
@@ -137,6 +139,12 @@ ASSESSMENTS = {
             "evidence": [2],
         }
     },
+    "demo": {
+        "demo_plan": [
+            {"step": "Module 1: Setup", "filmable": "yes", "end_screen": "list", "evidence": [2]},
+            {"step": "Deploy", "filmable": "route_around", "reason": "a 20-minute wait"},
+        ]
+    },
     "permission": {
         "permission_checks": [
             {
@@ -163,6 +171,7 @@ def test_assessments_validate_and_render(run_dir, monkeypatch, purpose):  # noqa
         "doc-review": "The guide covered 1 of 2 step(s)",
         "reproduce": "- Reproduced: **yes** (#2)",
         "permission": "**1 action(s) expected to be denied were allowed.**",
+        "demo": "1 of 2 step(s) can be filmed as rehearsed",
     }[purpose]
     assert expected in md
 

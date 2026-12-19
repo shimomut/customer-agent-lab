@@ -3,6 +3,8 @@
 - Status: proposed
 - Date: 2026-12-16
 - Issue: #22
+- Update (#66): `purpose: demo` is a rehearsal with its own rubric, and takes are
+  recorded with `customer-agent-lab demo`; see [0031](0031-demo-video-recording.md).
 
 ## Context
 

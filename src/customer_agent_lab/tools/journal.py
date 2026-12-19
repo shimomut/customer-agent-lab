@@ -72,7 +72,7 @@ def make_journal_tools(
         - agent_failure: a tool failed for reasons unrelated to the product
         - progress: a milestone of your own plan (what is done, what is next), so you
           can pick up where you were in a long session
-        - section: you start a section of a workshop (detail: its name as written)
+        - section: you start a section of a workshop or a step of a demo (detail: its name)
 
         Args:
             kind: One of stuck, guess, doc_gap, observation, agent_failure, progress,

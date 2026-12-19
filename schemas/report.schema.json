@@ -502,6 +502,73 @@
               }
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purpose",
+            "demo_plan"
+          ],
+          "properties": {
+            "purpose": {
+              "const": "demo"
+            },
+            "demo_plan": {
+              "type": "array",
+              "description": "The demo journey, step by step, as rehearsed (ADR 0031).",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "step",
+                  "filmable"
+                ],
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "description": "The journey step, as the agent's section note names it."
+                  },
+                  "filmable": {
+                    "enum": [
+                      "yes",
+                      "route_around",
+                      "no",
+                      "not_reached"
+                    ],
+                    "description": "yes: a clean take is possible; route_around: only by avoiding a defect, a slow wait, or other people's data; no: cannot be filmed as is."
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "end_screen": {
+                    "type": "string",
+                    "description": "What the screen shows at the end of the step, as a module's last frame."
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "minutes": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Added by the harness from the section notes."
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "description": "Evidence item numbers."
+                  }
+                }
+              }
+            },
+            "total_minutes": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
         }
       ]
     }

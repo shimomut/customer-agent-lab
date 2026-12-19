@@ -170,6 +170,20 @@ def purpose_prompt(purpose: str, product: str) -> tuple[str, str]:
             "- If a section cannot be completed, record why, then go on with the next one "
             "if it does not depend on it.\n",
         )
+    if purpose == "demo":
+        return (
+            f"You are rehearsing a recorded demo of {product}, as the presenter described below.",
+            "\n# This is a demo rehearsal\n"
+            "- Walk the happy path the guide describes, in order, the way it would be shown "
+            "to customers. Nothing is recorded now; the rehearsal decides what can be filmed.\n"
+            '- When you start a step of the journey, call record_note with kind="section" '
+            "and a short name for the step.\n"
+            "- Record an observation for anything that would spoil a take: a defect, an error "
+            "you had to work around, a long wait (say how long), pop-ups or first-run "
+            "prompts, and other people's resources or data on screen.\n"
+            "- At the end of each step, say in an observation what the screen shows; a "
+            "recorded module ends on that screen.\n",
+        )
     if purpose == "permission":
         return (
             f"You are a user of {product} with the limited permissions described below.",
