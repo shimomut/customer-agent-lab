@@ -203,6 +203,14 @@ def render(
                 for i in injected
             )
         )
+    if substituted := [i for i in manifest["items"] if i["data"].get("substitute")]:
+        w(
+            "- Substitutes (harness; not the customer's exact path): "
+            + ", ".join(
+                f"{i['data']['substitute']} {i['data'].get('status', '')} (#{i['seq']})"
+                for i in substituted
+            )
+        )
     w(f"- Region: {cond['region']} · stage: {cond['stage']} · backend: {cond['backend']}")
     if overridden := cond.get("endpoint_overrides"):
         w(f"- Endpoint overrides: {', '.join(overridden)}")

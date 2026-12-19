@@ -59,6 +59,13 @@ Parameters:
     AllowedValues: ["true", "false"]
     Default: "false"
     Description: Deny changes to SageMaker HyperPod clusters that have no run_id tag.
+  ImageBuilds:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: >-
+      Create the CodeBuild project, role, and staging bucket of the build_image tool
+      (ADR 0029), for guides that build and push container images.
 
 Conditions:
   HasCustomerPrincipal: !Not [!Equals [!Ref PlatformCustomerRuntimeRoleArn, ""]]
@@ -68,6 +75,7 @@ Conditions:
   HasMutableStacks: !Not [!Equals [!Ref MutableStackNamePatterns, ""]]
   HasProtected: !Not [!Equals [!Join ["", !Ref ProtectedResourceArns], ""]]
   ClusterTagRule: !Equals [!Ref RequireRunTagForClusterChanges, "true"]
+  HasImageBuilds: !Equals [!Ref ImageBuilds, "true"]
 
 Resources:
   # Explicit denies shared by both roles: no account, billing, audit, or long-lived
@@ -266,6 +274,124 @@ Resources:
       Tags:
         - {Key: customer-agent-lab, Value: test-account}
 
+  # build_image (ADR 0029): the harness uploads the build context to this bucket and runs
+  # this project with a fixed buildspec (docker build and push). Objects expire after a day.
+  ImageBuildBucket:
+    Type: AWS::S3::Bucket
+    Condition: HasImageBuilds
+    Properties:
+      BucketName: !Sub ${NamePrefix}-builds-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      LifecycleConfiguration:
+        Rules:
+          - {Id: expire-build-contexts, Status: Enabled, ExpirationInDays: 1}
+      Tags:
+        - {Key: customer-agent-lab, Value: test-account}
+
+  ImageBuildBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: HasImageBuilds
+    Properties:
+      Bucket: !Ref ImageBuildBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt ImageBuildBucket.Arn
+              - !Sub ${ImageBuildBucket.Arn}/*
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  ImageBuildLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: HasImageBuilds
+    Properties:
+      LogGroupName: !Sub /aws/codebuild/${NamePrefix}-image-build
+      RetentionInDays: 7
+
+  ImageBuildRole:
+    Type: AWS::IAM::Role
+    Condition: HasImageBuilds
+    Properties:
+      RoleName: !Sub ${NamePrefix}-image-build
+      Description: CodeBuild role of the build_image tool (reads build contexts, pushes to ECR)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Principal: {Service: codebuild.amazonaws.com}
+            Condition:
+              StringEquals: {"aws:SourceAccount": !Ref AWS::AccountId}
+      ManagedPolicyArns:
+        - !Ref Guardrails
+      Policies:
+        - PolicyName: image-build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${ImageBuildBucket.Arn}/*
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub ${ImageBuildLogs.Arn}
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              # Base images may come from other accounts' registries (for example AWS
+              # Deep Learning Containers); pushes only go to this account.
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                Resource: !Sub arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*
+      Tags:
+        - {Key: customer-agent-lab, Value: test-account}
+
+  ImageBuildProject:
+    Type: AWS::CodeBuild::Project
+    Condition: HasImageBuilds
+    Properties:
+      Name: !Sub ${NamePrefix}-image-build
+      Description: build_image tool of customer-agent-lab (ADR 0029)
+      ServiceRole: !GetAtt ImageBuildRole.Arn
+      Source:
+        Type: NO_SOURCE
+        BuildSpec: "version: 0.2\nphases:\n  build:\n    commands:\n      - echo set by the harness\n"
+      Artifacts: {Type: NO_ARTIFACTS}
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/standard:7.0
+        PrivilegedMode: true
+      TimeoutInMinutes: 60
+      QueuedTimeoutInMinutes: 30
+      LogsConfig:
+        CloudWatchLogs: {Status: ENABLED, GroupName: !Ref ImageBuildLogs}
+      Tags:
+        - {Key: customer-agent-lab, Value: test-account}
+
   MonthlyBudget:
     Type: AWS::Budgets::Budget
     Properties:
@@ -289,3 +415,11 @@ Outputs:
   JanitorRoleArn:
     Condition: HasJanitorPrincipal
     Value: !GetAtt JanitorRole.Arn
+  ImageBuildProject:
+    Condition: HasImageBuilds
+    Value: !Ref ImageBuildProject
+    Description: Use as target.image_builds.project
+  ImageBuildBucket:
+    Condition: HasImageBuilds
+    Value: !Ref ImageBuildBucket
+    Description: Use as target.image_builds.bucket

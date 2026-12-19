@@ -203,6 +203,16 @@
             }
           }
         },
+        "image_builds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["project", "bucket"],
+          "description": "Container image builds for the Customer Agent (build_image, get_image_build; ADR 0029). Stands in for the guide's docker build, tag, login, and push to Amazon ECR: the harness uploads the build context to the staging bucket and runs the CodeBuild project with a fixed buildspec. Deploy the test-account template with ImageBuilds=true and use its outputs ImageBuildProject and ImageBuildBucket. The report lists the steps that used this substitute.",
+          "properties": {
+            "project": {"type": "string", "minLength": 1, "description": "The CodeBuild project (test-account output ImageBuildProject)."},
+            "bucket": {"type": "string", "minLength": 3, "description": "The staging bucket (test-account output ImageBuildBucket). Objects expire after a day."}
+          }
+        },
         "presigned_url_commands": {
           "type": "array",
           "description": "Commands, besides the built-in ones, that print a sign-in or presigned URL the customer opens in a browser (ADR 0026). The Customer Agent runs them with open_presigned_url: the harness runs the command, reads the URL from its JSON output, and opens it in the browser, so the URL never reaches the model or the evidence. Built in: aws sagemaker create-presigned-domain-url, create-presigned-mlflow-app-url, create-presigned-mlflow-tracking-server-url, create-presigned-notebook-instance-url, and create-partner-app-presigned-url. The URL's host must be in allowed_domains.",

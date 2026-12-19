@@ -334,6 +334,22 @@ Other options:
   `shells: {local: true}`. Locally the browser can open a forwarded port when
   `allowed_domains` lists `localhost`; on AgentCore the browser cannot reach the sandbox,
   so the agent checks the port with `curl` or reports the step as not tested.
+- `target.image_builds`: container image builds (ADR 0029). Guides that have the
+  customer run `docker build` and `docker push` to Amazon ECR cannot do that in the
+  sandbox, so the agent calls `build_image`: the harness zips the build context the agent
+  wrote, uploads it to a staging bucket, and runs a CodeBuild project with a fixed
+  buildspec (ECR login, build, push). Deploy the test-account template with
+  `ImageBuilds=true` and use its outputs:
+
+  ```yaml
+  target:
+    image_builds:
+      project: <ImageBuildProject output>
+      bucket: <ImageBuildBucket output>
+  ```
+
+  The report's header lists the steps that ran through this substitute. The push uses the
+  project's role, not the customer's.
 - `target.allow_scripts`: lets the agent run its own bash or python scripts in the cloud
   sandbox, as a customer would for polling or summaries. Scripts are recorded in full.
   This is never enabled on the local backend, which is your machine.
