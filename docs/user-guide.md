@@ -485,8 +485,8 @@ Guidelines:
   stop.
 - `rough_flow` is optional and only a hint. `repeat` (next to `charter`, not inside it)
   runs the test several times. Recurring findings are more trustworthy.
-- `purpose` (default `test`) selects the built-in Judge rubric and the report format.
-  Only `test` has a built-in rubric so far. Other purposes need a `rubric` file.
+- `purpose` (default `test`) selects the built-in Judge rubric and the report format
+  (see *Purpose* below).
 
 A one-off or generated test is just another directory with a `lab.yaml` that holds the
 charter. Put it under the directory whose settings it should inherit.
@@ -503,12 +503,59 @@ rubric, and an extra section in the report
 | `doc-review` | uses only the guide and records a `doc_gap` note wherever it falls short | *Documentation coverage*: each step the goal needed, and whether the guide covered it |
 | `reproduce` | reproduces the situation the charter describes | *Reproduction*: reproduced or not, conditions, minimal steps |
 | `workshop` | attends the workshop in order, with a `section` note at each section | *Workshop*: outcome, stuck points, and minutes per section |
+| `demo` | rehearses a recorded demo: walks the happy path with a `section` note per journey step and notes what would spoil a take | *Demo plan*: per step, whether it can be filmed, what to route around, the end screen, and minutes |
 | `permission` | checks each `value_to_verify` ("listing buckets is allowed", "deleting other teams' buckets is denied") with probes that do no harm | *Permission checks*: expected and observed, with gaps first |
 
 For `permission`, write each expectation in `value_to_verify` as an action and the
 expected result. The agent probes with read-only calls, `--dry-run`, or resources it
 created, never anything else. An allowed action is still real, so keep the test account
-dedicated. `demo` has no built-in rubric yet: set `rubric` to your own file to use it.
+dedicated.
+
+### Recording a demo video
+
+A demo is built from short modules, each recorded as its own take, so a product change
+costs one take, not the whole video ([ADR 0031](decisions/0031-demo-video-recording.md)).
+Local backend only for now.
+
+1. **Rehearse**: run a test with `purpose: demo`. Read the *Demo plan*: steps marked
+   `route_around` or `no` say what to avoid or leave out. Use an account with no one
+   else's data, and clear first-run prompts and consent banners before recording.
+2. **Script**: write one module JSON per journey step, in your test directory:
+
+   ```json
+   {"name": "m01-create", "url": "https://console.example.com/start", "ready": "main",
+    "viewport": [1600, 900],
+    "steps": [
+      {"pause": 1200},
+      {"click": "@Create", "ms": 900},
+      {"type": "#name", "text": "demo-project", "seed": 11},
+      {"click": "@Submit", "ms": 900},
+      {"wait": "~Created", "timeout": 60000},
+      {"pause": 3000}
+    ]}
+   ```
+
+   Targets are CSS selectors, `@Text` (a control by text or aria-label), `~Text` (the
+   element containing Text), or `=Label` (a form field by its label). `pause` is pacing;
+   `wait` and `gone` are correctness and fail the take on timeout, so never wait for the
+   product with a `pause`. `type` needs a `seed` so a retake types identically; allow
+   about 95 ms per character. Other steps: `ring`, `scroll`, `set`, `follow` (approve an
+   agent's dialogs until it stops), and `caption`. The step reference is in
+   `customer_agent_lab/demo/timeline.py`.
+3. **Sign in once**: `customer-agent-lab demo login <url> --test-dir <dir>` opens a
+   browser; sign in by hand and press Enter. The session is saved to
+   `runs/demo/storage-state.json` (session cookies: delete it after recording).
+4. **Record**: `customer-agent-lab demo record <module.json> --test-dir <dir>
+   --storage-state runs/demo/storage-state.json --mask <account-id>=<placeholder>`. Only
+   the page's viewport is recorded. The take is refused if a selector stops matching, a
+   wait times out, or the typed text differs. Takes and their `.marks.json` (the measured
+   time of every step) go to `runs/demo/takes/`. Needs ffmpeg to cut and encode; without
+   it, the raw WebM is kept.
+5. **Join**: `customer-agent-lab demo build runs/demo/demo.mp4 runs/demo/takes/m01-*.mp4
+   ...` checks that the takes match, joins them, and prints the module boundaries.
+
+Write the narration yourself, against the marks and boundaries, and set the pauses from
+the audio's length. Never take numbers from the product's own generated text.
 
 ### Fixtures are shortcuts, not boundaries
 

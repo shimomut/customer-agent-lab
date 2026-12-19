@@ -479,7 +479,7 @@
             "workshop",
             "permission"
           ],
-          "description": "Use case (ADR 0016). Selects the Customer Agent's opening, the built-in Judge rubric (unless rubric is set), and the report's assessment section. test, doc-review, reproduce, workshop, and permission have built-in rubrics; demo has none yet and needs rubric. Default test.",
+          "description": "Use case (ADR 0016). Selects the Customer Agent's opening, the built-in Judge rubric (unless rubric is set), and the report's assessment section. All have built-in rubrics; demo is a rehearsal for a recorded demo (ADR 0031). Default test.",
           "default": "test"
         },
         "persona": {

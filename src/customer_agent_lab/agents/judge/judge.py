@@ -358,7 +358,8 @@ def section_times(manifest: dict[str, Any]) -> list[tuple[str, float]]:
 
 def to_assessment(purpose: str, data: dict[str, Any], ev: RunEvidence) -> dict[str, Any]:
     """The verdict's assessment for report.json: evidence numbers that exist only, and for
-    workshops the minutes per section from the section notes (code, not the model)."""
+    workshops and demo rehearsals the minutes per section from the section notes (code,
+    not the model)."""
 
     def clean(obj: Any) -> Any:
         if isinstance(obj, dict):
@@ -371,10 +372,13 @@ def to_assessment(purpose: str, data: dict[str, Any], ev: RunEvidence) -> dict[s
         return obj
 
     data = clean(data)
-    if purpose == "workshop":
+    timed = {"workshop": ("workshop", "sections", "name"), "demo": (None, "demo_plan", "step")}
+    if purpose in timed:
+        outer, key_list, name_key = timed[purpose]
+        holder = data[outer] if outer else data
         times = section_times(ev.manifest)
-        for section in data["workshop"]["sections"]:
-            key = _norm(section["name"])
+        for section in holder[key_list]:
+            key = _norm(section[name_key])
             match = next(
                 (m for name, m in times if key and (key in _norm(name) or _norm(name) in key)),
                 None,
@@ -387,7 +391,7 @@ def to_assessment(purpose: str, data: dict[str, Any], ev: RunEvidence) -> dict[s
                 for i in ev.manifest["items"]
                 if i["kind"] == "note" and i["data"].get("kind") == "section"
             )
-            data["workshop"]["total_minutes"] = _minutes(first, ev.manifest["ended_at"])
+            holder["total_minutes"] = _minutes(first, ev.manifest["ended_at"])
     return {"purpose": purpose, **data}
 
 

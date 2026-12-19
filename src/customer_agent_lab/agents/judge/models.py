@@ -186,11 +186,25 @@ class PermissionAssessment(BaseModel):
     permission_checks: list[PermissionCheck]
 
 
+class DemoStep(BaseModel):
+    step: str = Field(description="The journey step, as the agent's section note names it.")
+    filmable: Literal["yes", "route_around", "no", "not_reached"]
+    reason: str = Field(default="", description="Why, for route_around and no.")
+    end_screen: str = Field(default="", description="What the screen shows when it ends.")
+    notes: str = ""
+    evidence: list[int] = Field(default_factory=list)
+
+
+class DemoAssessment(BaseModel):
+    demo_plan: list[DemoStep] = Field(description="Every step of the journey, in order.")
+
+
 ASSESSMENTS: dict[str, type[BaseModel]] = {
     "doc-review": DocReviewAssessment,
     "reproduce": ReproduceAssessment,
     "workshop": WorkshopAssessment,
     "permission": PermissionAssessment,
+    "demo": DemoAssessment,
 }
 
 

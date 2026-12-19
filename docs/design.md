@@ -44,8 +44,9 @@ The first use case is product testing. The same framework is meant to support th
 
 Only three things change from one use case to another: **the charter**, **the Judge's
 rubric**, and **the output format**. `charter.purpose` selects the rubric and the output format: all
-of them except demo video recording have built-in ones
-([ADR 0016](decisions/0016-more-use-cases.md)).
+of them have built-in ones ([ADR 0016](decisions/0016-more-use-cases.md)). For demo video
+recording, the run is the rehearsal; takes are recorded with `customer-agent-lab demo`
+([ADR 0031](decisions/0031-demo-video-recording.md)).
 
 ## Core principles
 

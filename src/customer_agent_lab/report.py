@@ -547,6 +547,23 @@ def _render_assessment(w: Any, a: dict[str, Any]) -> None:
                 f"| {_cell(x['name'])} | {x['outcome']} | {minutes} | {_cell(stuck)} | "
                 f"{_seqs(x.get('evidence'))} |"
             )
+    elif purpose == "demo":
+        plan = a["demo_plan"]
+        ok = sum(1 for x in plan if x["filmable"] == "yes")
+        w("## Demo plan")
+        w("")
+        w(f"{ok} of {len(plan)} step(s) can be filmed as rehearsed (ADR 0031).")
+        if "total_minutes" in a:
+            w(f"Rehearsal time from the first step: {a['total_minutes']} minutes.")
+        w("")
+        w("| # | Step | Filmable | Minutes | Reason | Ends on | Evidence |")
+        w("|---|---|---|---|---|---|---|")
+        for n, x in enumerate(plan, 1):
+            w(
+                f"| {n} | {_cell(x['step'])} | {x['filmable']} | {x.get('minutes', '')} | "
+                f"{_cell(x.get('reason', ''))} | {_cell(x.get('end_screen', ''))} | "
+                f"{_seqs(x.get('evidence'))} |"
+            )
     elif purpose == "permission":
         checks = a["permission_checks"]
         gaps = [c for c in checks if c["expected"] == "denied" and c["observed"] == "allowed"]
