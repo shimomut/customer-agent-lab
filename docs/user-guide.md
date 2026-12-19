@@ -333,7 +333,8 @@ Other options:
   On the local backend they run on your machine, so they are off unless you set
   `shells: {local: true}`. Locally the browser can open a forwarded port when
   `allowed_domains` lists `localhost`; on AgentCore the browser cannot reach the sandbox,
-  so the agent checks the port with `curl` or reports the step as not tested.
+  so the agent checks the port with `curl` or reports the step as not tested. Port 8080 is
+  already in use in the AgentCore sandbox; the agent uses another port and says so.
 - `target.identity_center`: sign in to product UIs that accept only IAM Identity Center
   users, such as SageMaker Unified Studio (ADR 0030). The agent calls
   `sign_in_as_identity_center_user` with the URL the guide opens; the harness enters the
