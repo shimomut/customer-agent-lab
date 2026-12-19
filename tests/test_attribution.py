@@ -348,3 +348,16 @@ def test_a_resource_the_run_already_deleted_is_reported_as_gone():
     att.arns[arn] = "CreateRepository"
     [entry] = tag_attributed(Tagging(), {"r1": att}, None, dry_run=False)
     assert entry["status"] == "gone: already deleted"
+
+
+def test_sqs_queue_arn_comes_from_its_name():
+    from customer_agent_lab.lambdas.attribution import created_arns
+
+    event = {
+        "eventName": "CreateQueue",
+        "awsRegion": "us-west-2",
+        "recipientAccountId": "123456789012",
+        "requestParameters": {"queueName": "cal-q"},
+        "responseElements": {"queueUrl": "https://sqs.us-west-2.amazonaws.com/123456789012/cal-q"},
+    }
+    assert created_arns(event) == ["arn:aws:sqs:us-west-2:123456789012:cal-q"]

@@ -66,6 +66,7 @@ def lookup_write_events(
 ) -> Iterator[dict[str, Any]]:
     """Write management events between start and end, parsed (``CloudTrailEvent``),
     newest first. Stops after ``max_pages`` and appends True to ``truncated``."""
+    start = min(start, end)  # a run id with a clock ahead of CloudTrail's
     kw: dict[str, Any] = {
         "LookupAttributes": [{"AttributeKey": "ReadOnly", "AttributeValue": "false"}],
         "StartTime": start,
@@ -139,8 +140,8 @@ def _named(value: Any, noun: str, path: tuple[str, ...] = ()) -> Iterator[str]:
 
 
 def created_arns(event: dict[str, Any]) -> list[str]:
-    """ARNs of what a create event made. EC2 instances and S3 buckets, whose create
-    responses carry no ARN, are built from their IDs and names."""
+    """ARNs of what a create event made. EC2 instances, S3 buckets, and SQS queues, whose
+    create responses carry no ARN, are built from their IDs and names."""
     name = event.get("eventName", "")
     response = event.get("responseElements") or {}
     found = list(_named(response, _noun(name)))
@@ -157,6 +158,10 @@ def created_arns(event: dict[str, Any]) -> list[str]:
         bucket = (event.get("requestParameters") or {}).get("bucketName")
         if bucket:
             found.append(f"arn:aws:s3:::{bucket}")
+    if name == "CreateQueue":  # the response has the queue URL only
+        queue = (event.get("requestParameters") or {}).get("queueName")
+        if queue:
+            found.append(f"arn:aws:sqs:{region}:{account}:{queue}")
     return list(dict.fromkeys(found))
 
 
