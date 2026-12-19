@@ -538,3 +538,20 @@ def test_not_tested_steps_are_listed_apart_from_findings(run_dir, monkeypatch):
 def test_no_not_tested_section_without_steps(run_dir):
     manifest = json.loads((run_dir / "manifest.json").read_text())
     assert "## Not tested" not in render(manifest, _report([]))
+
+
+def test_steps_through_a_substitute_are_named_in_the_header(run_dir):
+    """ADR 0029: the report says which steps did not follow the customer's exact path."""
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    manifest["items"].append(
+        {
+            "seq": 50,
+            "kind": "command",
+            "summary": "build_image",
+            "recorded_at": manifest["items"][-1]["recorded_at"],
+            "path": None,
+            "data": {"substitute": "image_build", "status": "pushed"},
+        }
+    )
+    md = render(manifest, _report([]))
+    assert "- Substitutes (harness; not the customer's exact path): image_build pushed (#50)" in md

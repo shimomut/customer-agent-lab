@@ -40,6 +40,7 @@ from customer_agent_lab.tools.console import (
     make_console_tool,
 )
 from customer_agent_lab.tools.guide import USER_AGENT, Guide, GuideError, make_guide_tools
+from customer_agent_lab.tools.image_build import make_image_build_tools
 from customer_agent_lab.tools.journal import (
     ApprovalProvider,
     DenyAll,
@@ -571,6 +572,10 @@ def _run_once(
                     "observation: scripts are disabled on the local backend",
                     data={"kind": "observation", "detail": "allow_scripts ignored locally"},
                 )
+        if builds := product["target"].get("image_builds"):
+            tools += make_image_build_tools(
+                backend.command_runner, store, run_id, region, builds["project"], builds["bucket"]
+            )
         if backend.signin is not None:
             tools.append(make_console_tool(backend.signin, backend.browser, store, run_id, region))
         tools.append(
