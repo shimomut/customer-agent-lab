@@ -505,6 +505,10 @@ def attribute_runs(
     return found
 
 
+# Tagging errors that mean the resource no longer exists.
+_GONE = re.compile(r"does not exist|not found|NotFound|NoSuch", re.I)
+
+
 def tag_attributed(
     tagging: Any, attributions: dict[str, Any], deployment: str | None, dry_run: bool
 ) -> list[dict[str, Any]]:
@@ -549,7 +553,11 @@ def tag_attributed(
         for entry in report:
             if entry["arn"] in failed and entry["run_id"] == run_id:
                 why = failed[entry["arn"]].get("ErrorMessage", "")
-                entry["status"] = f"could not tag: {why}"[:300]
+                code = failed[entry["arn"]].get("ErrorCode", "")
+                if _GONE.search(f"{code} {why}"):
+                    entry["status"] = "gone: already deleted"  # usually by the run itself
+                else:
+                    entry["status"] = f"could not tag: {why}"[:300]
     return report
 
 

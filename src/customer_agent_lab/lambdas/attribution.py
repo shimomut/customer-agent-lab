@@ -33,6 +33,8 @@ SESSION_RE = re.compile(r":assumed-role/[^/]+/cal-([0-9]{8}T[0-9]{6}Z-[0-9a-f]{6
 ARN_RE = re.compile(r"^arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:.+")
 # Event names of calls that create something. Others (updates, deletes) name nothing new.
 CREATE_PREFIXES = ("Create", "Run", "Allocate", "Copy", "Import", "Register", "Request")
+# Calls named like creates that leave nothing behind: sign-in URLs, tokens, sessions.
+NOT_CREATES = re.compile(r"Presigned|^Create(Token|Session|AuthToken|OAuth2Token)$")
 LOOKUP_INTERVAL_SECONDS = 0.5  # LookupEvents allows 2 requests per second per region
 # Pages read per region and call (50 events each), so the Janitor stays within its Lambda
 # timeout in a busy account; a sweep reads the rest later.
@@ -180,7 +182,7 @@ def attribute(events: Iterable[dict[str, Any]], run_ids: set[str] | None = None)
             att = out.setdefault(run_id, Attribution(run_id))
             att.events += 1
             name = e.get("eventName", "")
-            if not name.startswith(CREATE_PREFIXES):
+            if not name.startswith(CREATE_PREFIXES) or NOT_CREATES.search(name):
                 continue
             arns = created_arns(e)
             for arn in arns:

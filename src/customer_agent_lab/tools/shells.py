@@ -53,6 +53,12 @@ MAX_WAIT_SECONDS = 240
 MAX_OUTPUT_TO_MODEL = 6000
 SHELL_PROGRAMS = frozenset({"bash", "sh"})
 KEYS = {"": b"", "enter": b"\n", "ctrl-c": b"\x03", "ctrl-d": b"\x04", "ctrl-z": b"\x1a"}
+AGENTCORE_SHELL_NOTE = """
+        In this sandbox, port 8080 is already in use. If a guide starts a server on 8080,
+        use another port and record an observation that you did. The browser cannot reach
+        this sandbox's ports: check them with curl here, and record a step that needs the
+        browser with record_not_tested (reason no_tool).
+        """
 _PORT_FORWARD = re.compile(r"PortForwardingSession|\bport-forward\b")
 
 Key = Literal["", "enter", "ctrl-c", "ctrl-d", "ctrl-z"]
@@ -227,6 +233,9 @@ def make_shell_tools(
             )
         r["evidence"] = record(shell, "open", "", r, purpose)
         return r
+
+    if backend == "agentcore":
+        open_shell.__doc__ = (open_shell.__doc__ or "") + AGENTCORE_SHELL_NOTE
 
     def shell_send(
         shell_id: str,

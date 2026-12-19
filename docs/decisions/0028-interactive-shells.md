@@ -58,3 +58,6 @@ Facts about AgentCore (official docs, checked 2026-12-18):
 - Whether the asynchronous-command approach behaves well with `start-session` on a real
   HyperPod cluster needs a cloud run after the platform is redeployed.
 - `run_on_nodes` stays for running one command on many nodes at once.
+- Observed in the first cloud run (2026-12-19): shell state and a REPL carried over
+  between calls, and port 8080 was already in use in the Code Interpreter sandbox, so
+  `open_shell` tells the agent to use another port there.

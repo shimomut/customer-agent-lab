@@ -313,3 +313,38 @@ def test_lookup_stops_after_max_pages():
         )
     )
     assert len(got) == 2 and truncated == [True]
+
+
+def test_sign_in_urls_and_tokens_are_not_creates():
+    """First cloud run: CreatePresignedDomainUrl was listed as an unattributed create."""
+    from customer_agent_lab.lambdas.attribution import NOT_CREATES
+
+    for name in ("CreatePresignedDomainUrl", "CreatePresignedMlflowAppUrl", "CreateToken"):
+        assert NOT_CREATES.search(name)
+    for name in ("CreateDomain", "CreateTrainingJob", "CreateSessionPolicy"):
+        assert not NOT_CREATES.search(name)
+
+
+def test_a_resource_the_run_already_deleted_is_reported_as_gone():
+    """First cloud run: the agent deleted its ECR repository before the Janitor ran."""
+    from customer_agent_lab.lambdas.attribution import Attribution
+    from customer_agent_lab.lambdas.janitor import tag_attributed
+
+    arn = "arn:aws:ecr:us-west-2:123456789012:repository/cal-x"
+
+    class Tagging:
+        def get_resources(self, ResourceARNList):
+            return {"ResourceTagMappingList": []}
+
+        def tag_resources(self, ResourceARNList, Tags):
+            msg = "The repository with name 'cal-x' does not exist in the registry"
+            return {
+                "FailedResourcesMap": {
+                    arn: {"ErrorCode": "InvalidParameterException", "ErrorMessage": msg}
+                }
+            }
+
+    att = Attribution("r1")
+    att.arns[arn] = "CreateRepository"
+    [entry] = tag_attributed(Tagging(), {"r1": att}, None, dry_run=False)
+    assert entry["status"] == "gone: already deleted"
