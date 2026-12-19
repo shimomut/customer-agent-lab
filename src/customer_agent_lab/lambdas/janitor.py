@@ -349,6 +349,11 @@ KEPT_ARN_TYPES = {
     "sagemaker:context/": "SageMaker lineage entity (created by SageMaker, no charge)",
     "sagemaker:action/": "SageMaker lineage entity (created by SageMaker, no charge)",
     "sagemaker:artifact/": "SageMaker lineage entity (created by SageMaker, no charge)",
+    # Finished jobs are records: they cannot be deleted and cost nothing once stopped.
+    "sagemaker:training-job/": "training job record (cannot be deleted, no charge when done)",
+    "sagemaker:processing-job/": "processing job record (cannot be deleted, no charge when done)",
+    "sagemaker:transform-job/": "transform job record (cannot be deleted, no charge when done)",
+    "sagemaker:experiment-trial-component/": "SageMaker experiment record of a job (no charge)",
 }
 
 
@@ -583,7 +588,14 @@ def tag_attributed(
 
 
 def delete_role(iam: Any, name: str) -> dict[str, str]:
-    """Delete an IAM role the run created: detach and delete its policies first."""
+    """Delete an IAM role the run created: detach and delete its policies first. A role
+    the run already deleted is reported as gone."""
+    try:
+        iam.get_role(RoleName=name)
+    except Exception as e:
+        if _GONE.search(f"{type(e).__name__} {e}"):
+            return {"status": "gone: already deleted"}
+        raise
     for page in iam.get_paginator("list_attached_role_policies").paginate(RoleName=name):
         for p in page.get("AttachedPolicies", []):
             iam.detach_role_policy(RoleName=name, PolicyArn=p["PolicyArn"])
