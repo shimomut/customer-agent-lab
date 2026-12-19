@@ -334,6 +334,31 @@ Other options:
   `shells: {local: true}`. Locally the browser can open a forwarded port when
   `allowed_domains` lists `localhost`; on AgentCore the browser cannot reach the sandbox,
   so the agent checks the port with `curl` or reports the step as not tested.
+- `target.identity_center`: sign in to product UIs that accept only IAM Identity Center
+  users, such as SageMaker Unified Studio (ADR 0030). The agent calls
+  `sign_in_as_identity_center_user` with the URL the guide opens; the harness enters the
+  user name, password, and an MFA code. Set up the test user once per test account:
+
+  1. Enable IAM Identity Center. An account instance keeps the change inside the test
+     account; it serves only products that support account instances (Amazon Managed
+     Grafana does not; use an organization instance for it).
+  2. Create a user, set its password, and sign in once as that user to register an
+     authenticator app. Keep the secret key the registration shows (the base32 text
+     behind the QR code).
+  3. Assign the user to the product (for example the Unified Studio domain).
+  4. Store `{"username": ..., "password": ..., "totp_secret": ...}` in Secrets Manager in
+     the test account and set `secret_id` to its name or ARN.
+
+  ```yaml
+  target:
+    identity_center:
+      secret_id: <secret-name>
+    allowed_domains: [signin.aws, awsapps.com, ...]   # plus the product's domain
+  ```
+
+  The values never reach the model or the evidence; the masker redacts the password and
+  secret in any output. Recorded video can show the user name and the one-time code as it
+  is typed.
 - `target.image_builds`: container image builds (ADR 0029). Guides that have the
   customer run `docker build` and `docker push` to Amazon ECR cannot do that in the
   sandbox, so the agent calls `build_image`: the harness zips the build context the agent

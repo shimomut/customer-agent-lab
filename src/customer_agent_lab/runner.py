@@ -40,6 +40,11 @@ from customer_agent_lab.tools.console import (
     make_console_tool,
 )
 from customer_agent_lab.tools.guide import USER_AGENT, Guide, GuideError, make_guide_tools
+from customer_agent_lab.tools.idc_signin import (
+    DEFAULT_SIGN_IN_HOSTS,
+    load_user,
+    make_idc_signin_tool,
+)
 from customer_agent_lab.tools.image_build import make_image_build_tools
 from customer_agent_lab.tools.journal import (
     ApprovalProvider,
@@ -572,6 +577,22 @@ def _run_once(
                     "observation: scripts are disabled on the local backend",
                     data={"kind": "observation", "detail": "allow_scripts ignored locally"},
                 )
+        if idc := product["target"].get("identity_center"):
+            session = customer.session() if customer.session else boto3.Session()
+            try:
+                idc_user = load_user(session, idc["secret_id"], idc.get("region", region))
+            except Exception as e:  # never with the secret's content
+                raise RunError(
+                    f"could not read the Identity Center test user: {type(e).__name__}"
+                ) from None
+            tools.append(
+                make_idc_signin_tool(
+                    backend.browser,
+                    store,
+                    idc_user,
+                    idc.get("sign_in_hosts") or DEFAULT_SIGN_IN_HOSTS,
+                )
+            )
         if builds := product["target"].get("image_builds"):
             tools += make_image_build_tools(
                 backend.command_runner, store, run_id, region, builds["project"], builds["bucket"]

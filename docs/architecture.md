@@ -47,6 +47,7 @@ In more detail: the resources in each account and the interface each user works 
 | `run_on_nodes` (if `node_commands`; ADR 0017) | `tools/node_command.py`, `tools/node_shell.py` | helper opens `aws ssm start-session` shells in a pseudo-terminal, one per node | same helper in Code Interpreter, plugin installed at start; one deadline per call below the client's read timeout (ADR 0022) |
 | `open_shell`, `shell_send`, `close_shell` (ADR 0028) | `tools/shells.py`, `tools/shell_host.py` | helper runs the program in a pseudo-terminal as a detached subprocess; off unless `target.shells.local` | same helper as an asynchronous Code Interpreter command; each call is a short command below the read timeout |
 | `build_image`, `get_image_build` (if `image_builds`; ADR 0029) | `tools/image_build.py` | zips the context, uploads it, and runs the test account's CodeBuild project (docker build and push) | same, the zip made in Code Interpreter |
+| `sign_in_as_identity_center_user` (if `identity_center`; ADR 0030) | `tools/idc_signin.py` | reads the test user from Secrets Manager at start, fills the IdC sign-in pages (user name, password, TOTP) in Playwright | same, in AgentCore Browser |
 | `run_script` (if `allow_scripts`) | `tools/scripts.py` | disabled | bash/python in Code Interpreter, below the client's read timeout like `run_cli` (ADR 0022) |
 | `wait` | `tools/journal.py` | sleep within the time budget | same |
 | `record_note`, `request_approval`, `finish` | `tools/journal.py` | terminal prompt | TBD |
