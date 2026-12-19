@@ -423,6 +423,27 @@ def scan_tagged(
     return leftovers, kept
 
 
+STACK_SETTLE_SECONDS = 180
+
+
+def delete_stack(cfn: Any, stack_id: str, sleep=None, clock=None) -> dict[str, str]:
+    """Delete a stack once it is stable. Tagging a stack (ADR 0027 attribution) starts a
+    stack update, and DeleteStack is refused until that update has finished."""
+    import time
+
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    deadline = clock() + STACK_SETTLE_SECONDS
+    while clock() < deadline:
+        try:
+            status = cfn.describe_stacks(StackName=stack_id)["Stacks"][0]["StackStatus"]
+        except Exception:  # let DeleteStack report the problem
+            break
+        if not status.endswith("_IN_PROGRESS"):
+            break
+        sleep(5)
+    return _started(cfn.delete_stack(StackName=stack_id))
+
+
 def _started(_response: Any) -> dict[str, str]:
     """Deletion was accepted and runs asynchronously; a later sweep reports what remains."""
     return {"status": "deleting"}
@@ -675,7 +696,7 @@ def run(
             d,
             "cloudformation-stack",
             dry_run,
-            lambda i: _started(cfn.delete_stack(StackName=i["id"])),
+            lambda i: delete_stack(cfn, i["id"]),
         )
         skipped += [{"type": "cloudformation-stack", **x} for x in sk]
 
