@@ -221,6 +221,7 @@ def test_delete_role_detaches_first():
     iam = FakeIAM()
     assert janitor.delete_role(iam, "r") == {"status": "deleted"}
     assert [c[0] for c in iam.calls] == [
+        "get_role",
         "detach_role_policy",
         "delete_role_policy",
         "remove_role_from_instance_profile",
@@ -385,3 +386,18 @@ def test_a_stack_being_updated_by_tagging_is_deleted_after_the_update():
     cfn, t = Cfn(), [0.0]
     out = delete_stack(cfn, "s1", sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
     assert out == {"status": "deleting"} and cfn.deleted == ["s1"] and t[0] == 10
+
+
+def test_findings_of_the_byoc_cloud_run():
+    """Second cloud run: log streams, finished job records, and a role the run deleted."""
+    from customer_agent_lab.lambdas.attribution import NOT_CREATES
+    from customer_agent_lab.lambdas.janitor import KEPT_ARN_TYPES, delete_role
+
+    assert NOT_CREATES.search("CreateLogStream") and not NOT_CREATES.search("CreateLogGroup")
+    assert "sagemaker:training-job/" in KEPT_ARN_TYPES
+
+    class Iam:
+        def get_role(self, RoleName):
+            raise type("NoSuchEntityException", (Exception,), {})(f"{RoleName} cannot be found")
+
+    assert delete_role(Iam(), "cal-x") == {"status": "gone: already deleted"}
