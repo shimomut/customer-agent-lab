@@ -361,3 +361,27 @@ def test_sqs_queue_arn_comes_from_its_name():
         "responseElements": {"queueUrl": "https://sqs.us-west-2.amazonaws.com/123456789012/cal-q"},
     }
     assert created_arns(event) == ["arn:aws:sqs:us-west-2:123456789012:cal-q"]
+
+
+def test_a_stack_being_updated_by_tagging_is_deleted_after_the_update():
+    """First cloud run: DeleteStack right after tagging failed (UPDATE_*_IN_PROGRESS)."""
+    from customer_agent_lab.lambdas.janitor import delete_stack
+
+    class Cfn:
+        def __init__(self):
+            self.statuses = [
+                "UPDATE_IN_PROGRESS",
+                "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS",
+                "UPDATE_COMPLETE",
+            ]
+            self.deleted = []
+
+        def describe_stacks(self, StackName):
+            return {"Stacks": [{"StackStatus": self.statuses.pop(0)}]}
+
+        def delete_stack(self, StackName):
+            self.deleted.append(StackName)
+
+    cfn, t = Cfn(), [0.0]
+    out = delete_stack(cfn, "s1", sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
+    assert out == {"status": "deleting"} and cfn.deleted == ["s1"] and t[0] == 10
