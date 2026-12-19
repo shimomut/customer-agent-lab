@@ -41,3 +41,4 @@ here (the next number), list it below, and update the current-state docs.
 | [0027](0027-attribute-runs-from-cloudtrail.md) | Attribute what a run created from CloudTrail, not only from tags | accepted |
 | [0028](0028-interactive-shells.md) | Interactive shells and port forwards | accepted |
 | [0029](0029-image-builds-through-codebuild.md) | Container image builds through CodeBuild | accepted |
+| [0030](0030-identity-center-sign-in.md) | Signing in as an IAM Identity Center user | accepted |

@@ -292,6 +292,29 @@ class PlaywrightBrowser:
 
         return self._call(run)
 
+    # -- harness-only form filling (sign-in, ADR 0030); never exposed to the operator --
+    def form_inputs(self) -> dict[str, Any]:
+        """The page's visible text-like inputs, numbered, and its leading text."""
+
+        def run() -> dict[str, Any]:
+            page = self._ensure()
+            state = self._state()
+            state.update(page.evaluate(_FORM_INPUTS_JS))
+            return state
+
+        return self._call(run)
+
+    def fill_input(self, index: int, text: str, submit: bool) -> dict[str, Any]:
+        """Fill the ``index``-th input that :meth:`form_inputs` listed."""
+
+        def act(p: Any) -> None:
+            loc = p.locator(f'[data-cal-input="{int(index)}"]').first
+            loc.fill(text)
+            if submit:
+                loc.press("Enter")
+
+        return self._guarded(act)
+
     def screenshot(self) -> bytes:
         def run() -> bytes:
             page = self._ensure()
@@ -316,6 +339,32 @@ class PlaywrightBrowser:
             self._call(run)
         finally:
             self._executor.shutdown(wait=True)
+
+
+_FORM_INPUTS_JS = """() => {
+  const out = [];
+  let n = 0;
+  for (const el of document.querySelectorAll('input')) {
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    if (!['text', 'email', 'password', 'tel', 'number'].includes(type)) continue;
+    const r = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (r.width === 0 || r.height === 0 || style.visibility === 'hidden' || el.disabled) continue;
+    el.setAttribute('data-cal-input', String(n));
+    let label = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    if (el.id) {
+      const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (l) label = l.innerText + ' ' + label;
+    }
+    out.push({index: n, type, name: el.name || '', id: el.id || '',
+              autocomplete: el.getAttribute('autocomplete') || '',
+              inputmode: el.getAttribute('inputmode') || '', label: label.trim().slice(0, 120),
+              filled: el.value !== ''});
+    n += 1;
+  }
+  const text = document.body ? document.body.innerText.slice(0, 1500) : '';
+  return {inputs: out, text};
+}"""
 
 
 OPERATOR_PROMPT = """\

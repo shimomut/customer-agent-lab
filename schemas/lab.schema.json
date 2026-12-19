@@ -203,6 +203,17 @@
             }
           }
         },
+        "identity_center": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["secret_id"],
+          "description": "Sign in to product UIs as an IAM Identity Center user (sign_in_as_identity_center_user; ADR 0030), for UIs that do not accept the customer IAM role, such as SageMaker Unified Studio or Amazon Managed Grafana. The harness reads the test user from Secrets Manager in the test account when the run starts and enters the user name, password, and a TOTP code itself; they never reach the model or the evidence.",
+          "properties": {
+            "secret_id": {"type": "string", "minLength": 1, "description": "Secrets Manager secret (name or ARN) in the test account holding JSON {\"username\", \"password\", \"totp_secret\"}; totp_secret is the base32 key shown when the authenticator app was registered."},
+            "region": {"type": "string", "description": "Region of the secret. Defaults to the run's region."},
+            "sign_in_hosts": {"type": "array", "items": {"type": "string"}, "description": "Hosts of the sign-in pages, where the harness fills forms. Default: signin.aws and awsapps.com (and their subdomains). Add them to allowed_domains too."}
+          }
+        },
         "image_builds": {
           "type": "object",
           "additionalProperties": false,
